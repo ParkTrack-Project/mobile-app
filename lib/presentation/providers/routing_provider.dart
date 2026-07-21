@@ -46,6 +46,8 @@ final searchBiasProvider = StateProvider<SearchBias?>((ref) => null);
 
 final searchQueryProvider = StateProvider<String>((ref) => '');
 
+final selectedZoneIdProvider = StateProvider<int?>((ref) => null);
+
 class RoutingNotifier extends StateNotifier<RoutingState> {
   RoutingNotifier(this._ref) : super(const RoutingState.idle());
 

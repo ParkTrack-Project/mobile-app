@@ -121,25 +121,14 @@ class _RoutePreviewSheetState extends ConsumerState<RoutePreviewSheet> {
                   Navigator.pop(context);
                   widget.onNavigateInApp!();
                 },
-                icon: const Icon(Icons.map_outlined),
-                label: Text(s.inAppRoute),
+                icon: const Icon(Icons.navigation),
+                label: Text(s.goAction),
               ),
             const SizedBox(height: 8),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: widget.onNavigateInApp != null
-                    ? Theme.of(context).colorScheme.surface
-                    : null,
-                foregroundColor: widget.onNavigateInApp != null
-                    ? AppColors.primary
-                    : null,
-                side: widget.onNavigateInApp != null
-                    ? const BorderSide(color: AppColors.primary)
-                    : null,
-              ),
+            FilledButton.tonalIcon(
               onPressed: _launching ? null : _launchNavigator,
-              icon: const Icon(Icons.navigation_outlined),
-              label: Text(_launching ? s.searching : s.yandexNavigator),
+              icon: const Icon(Icons.map_outlined),
+              label: Text(_launching ? s.searching : s.openInYandexMaps),
             ),
             const SizedBox(height: 8),
             TextButton(

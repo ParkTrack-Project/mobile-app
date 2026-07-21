@@ -1,0 +1,5 @@
+- Redesigned parking search results: view nearby parking with predicted availability, price, and distance.
+- Improved map selection: highlighted current parking and dimmed background zones for better focus.
+- Enhanced route preview: see the full route instantly with automatic camera fitting and clearer line visuals.
+- Renamed navigation actions for clarity: "Go" and "Open in Yandex Maps".
+- New destination pin marker for precise location targeting.
