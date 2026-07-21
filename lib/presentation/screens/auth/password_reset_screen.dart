@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 import '../../providers/auth_provider.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/localization/app_localizations.dart';
-import 'widgets/language_switcher.dart';
 
 class PasswordResetScreen extends ConsumerStatefulWidget {
   const PasswordResetScreen({super.key});
@@ -54,12 +53,6 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(s.resetPassword),
-        actions: const [
-          Padding(
-            padding: EdgeInsets.only(right: 12),
-            child: LanguageSwitcher(),
-          ),
-        ],
       ),
       body: SafeArea(
         child: Center(
