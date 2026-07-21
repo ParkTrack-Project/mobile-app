@@ -168,7 +168,7 @@
     }
 
     window.parkTrackYandexMaps = {
-        async create(elementId, locale, onCamera, onZoneTap) {
+        async create(elementId, locale, theme, onCamera, onZoneTap) {
             const entry = {
                 map: null,
                 onCamera,
@@ -188,10 +188,10 @@
                     location: {
                         center: [34.359757, 61.789114],
                         zoom: 14
-                    }
+                    },
+                    theme: theme || 'light'
                 });
 
-                // Correctly await and add explorer for interactions
                 map.addChild(new YMapDefaultExplorer({
                     poiInteractionsEnabled: false
                 }));
