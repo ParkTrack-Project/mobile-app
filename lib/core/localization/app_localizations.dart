@@ -146,6 +146,9 @@ class AppStrings {
   final String editProfile;
   final String save;
   final String profileUpdated;
+  final String installPwa;
+  final String pwaStep1;
+  final String pwaStep2;
 
   AppStrings({
     required this.appTitle,
@@ -291,6 +294,9 @@ class AppStrings {
     required this.editProfile,
     required this.save,
     required this.profileUpdated,
+    required this.installPwa,
+    required this.pwaStep1,
+    required this.pwaStep2,
   });
 
   static AppStrings ru = AppStrings(
@@ -454,6 +460,9 @@ class AppStrings {
     editProfile: 'Редактировать профиль',
     save: 'Сохранить',
     profileUpdated: 'Профиль обновлен',
+    installPwa: 'Установить ParkTrack',
+    pwaStep1: '1. Нажмите «Поделиться»',
+    pwaStep2: '2. Выберите «На экран Домой»',
   );
 
   static AppStrings en = AppStrings(
@@ -616,6 +625,9 @@ class AppStrings {
     editProfile: 'Edit Profile',
     save: 'Save',
     profileUpdated: 'Profile updated',
+    installPwa: 'Install ParkTrack',
+    pwaStep1: '1. Tap "Share"',
+    pwaStep2: '2. Select "Add to Home Screen"',
   );
 }
 
