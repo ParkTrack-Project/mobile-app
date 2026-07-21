@@ -221,10 +221,18 @@
         }
 
         if (state.route && state.route.length >= 2) {
-            entry.map.geoObjects.add(new ymaps.Polyline(state.route, {}, {
+            const outer = new ymaps.Polyline(state.route, {}, {
+                strokeColor: '#ffffff',
+                strokeWidth: 8,
+                strokeOpacity: 0.5
+            });
+            const inner = new ymaps.Polyline(state.route, {}, {
                 strokeColor: '#2196f3',
-                strokeWidth: 5
-            }));
+                strokeWidth: 5,
+                strokeOpacity: 0.9
+            });
+            entry.map.geoObjects.add(outer);
+            entry.map.geoObjects.add(inner);
         }
         if (state.user) {
             entry.map.geoObjects.add(new ymaps.Placemark(state.user, {}, {

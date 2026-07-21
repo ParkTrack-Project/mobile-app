@@ -149,6 +149,11 @@ class AppStrings {
   final String installPwa;
   final String pwaStep1;
   final String pwaStep2;
+  final String parkingNearby;
+  final String rankingPrinciple;
+  final String freeStatus;
+  final String goAction;
+  final String openInYandexMaps;
 
   AppStrings({
     required this.appTitle,
@@ -463,6 +468,11 @@ class AppStrings {
     installPwa: 'Установить ParkTrack',
     pwaStep1: '1. Нажмите «Поделиться»',
     pwaStep2: '2. Выберите «На экран Домой»',
+    parkingNearby: 'Парковки рядом',
+    rankingPrinciple: 'Ранжирование по времени и доступности',
+    freeStatus: 'Бесплатно',
+    goAction: 'В путь',
+    openInYandexMaps: 'Открыть в Яндекс Картах',
   );
 
   static AppStrings en = AppStrings(
@@ -628,6 +638,11 @@ class AppStrings {
     installPwa: 'Install ParkTrack',
     pwaStep1: '1. Tap "Share"',
     pwaStep2: '2. Select "Add to Home Screen"',
+    parkingNearby: 'Parking nearby',
+    rankingPrinciple: 'Ranked by time and availability',
+    freeStatus: 'Free',
+    goAction: 'Go',
+    openInYandexMaps: 'Open in Yandex Maps',
   );
 }
 
