@@ -161,7 +161,14 @@ class _WebMapViewState extends State<WebMapView> {
   }
 
   void _updateMap() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final lang = Localizations.localeOf(context).languageCode;
+    // For Yandex Maps en_RU is used to keep metric units but show English labels
+    final mapLocale = lang == 'ru' ? 'ru_RU' : 'en_RU';
+
     final state = <String, Object?>{
+      'theme': isDark ? 'dark' : 'light',
+      'locale': mapLocale,
       'zones': widget.zones
           .map((zone) {
             final color = zoneColor(zone);
