@@ -20,21 +20,28 @@ final routerProvider = Provider<GoRouter>((ref) {
       final isAuth = authState.maybeWhen(authenticated: (_) => true, orElse: () => false);
       final isUnauth = authState.maybeWhen(unauthenticated: () => true, orElse: () => false);
 
-      if (isLoading) {
-        return state.matchedLocation == '/' ? null : '/';
-      }
-
       final isLoginRoute = state.matchedLocation == '/login';
       final isRegisterRoute = state.matchedLocation == '/register';
       final isPasswordResetRoute = state.matchedLocation == '/password-reset';
       final isSplashRoute = state.matchedLocation == '/';
 
-      if (isUnauth) {
-        if (isSplashRoute) return '/login';
-        if (!isLoginRoute && !isRegisterRoute && !isPasswordResetRoute) return '/login';
+      if (isLoading) {
+        return isSplashRoute ? null : '/';
       }
 
-      if (isAuth && (isSplashRoute || isLoginRoute || isRegisterRoute)) return '/map';
+      if (isUnauth) {
+        if (isSplashRoute) return '/login';
+        if (!isLoginRoute && !isRegisterRoute && !isPasswordResetRoute) {
+          return '/login?from=${Uri.encodeComponent(state.uri.toString())}';
+        }
+      }
+
+      if (isAuth) {
+        if (isSplashRoute || isLoginRoute || isRegisterRoute) {
+          final from = state.uri.queryParameters['from'];
+          return from ?? '/map';
+        }
+      }
 
       return null;
     },
@@ -42,7 +49,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/', builder: (_, _) => const SplashScreen()),
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
       GoRoute(path: '/register', builder: (_, _) => const RegisterScreen()),
-      GoRoute(path: '/map', builder: (_, _) => const MapScreen()),
+      GoRoute(
+        path: '/map',
+        builder: (context, state) => MapScreen(
+          zoneId: int.tryParse(state.uri.queryParameters['zoneId'] ?? ''),
+          lat: double.tryParse(state.uri.queryParameters['lat'] ?? ''),
+          lon: double.tryParse(state.uri.queryParameters['lon'] ?? ''),
+        ),
+      ),
       GoRoute(path: '/profile', builder: (_, _) => const ProfileScreen(), routes: [
         GoRoute(path: 'edit', builder: (_, _) => const EditProfileScreen()),
       ]),
