@@ -302,6 +302,11 @@ class AppStrings {
     required this.installPwa,
     required this.pwaStep1,
     required this.pwaStep2,
+    required this.parkingNearby,
+    required this.rankingPrinciple,
+    required this.freeStatus,
+    required this.goAction,
+    required this.openInYandexMaps,
   });
 
   static AppStrings ru = AppStrings(

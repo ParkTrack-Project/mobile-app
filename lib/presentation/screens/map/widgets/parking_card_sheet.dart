@@ -8,13 +8,13 @@ import '../../../../presentation/providers/time_selector_provider.dart';
 import '../../../../presentation/providers/zones_provider.dart';
 import '../../../../core/localization/app_localizations.dart';
 
-Future<void> showParkingCard(
+Future<T?> showParkingCard<T>(
   BuildContext context,
   Zone zone, {
   VoidCallback? onBuildRoute,
   bool showBackButton = false,
 }) {
-  return showModalBottomSheet(
+  return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
     builder: (_) => PointerInterceptor(
