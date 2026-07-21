@@ -191,46 +191,63 @@ class _NavBottomBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(l10nProvider);
-    final speedColor = nav.speedKmh > 90
-        ? Colors.red.shade600
-        : Theme.of(context).colorScheme.onSurface;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final eta = nav.remainingSeconds > 0
+        ? DateTime.now().add(Duration(seconds: nav.remainingSeconds))
+        : DateTime.now();
+    final etaStr = '${eta.hour.toString().padLeft(2, '0')}:${eta.minute.toString().padLeft(2, '0')}';
+
     return Container(
-      color: Theme.of(context).colorScheme.surface,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.1),
+            blurRadius: 10,
+            offset: const Offset(0, -2),
+          ),
+        ],
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       padding: EdgeInsets.fromLTRB(
+        24,
+        16,
         12,
-        10,
-        4,
-        MediaQuery.of(context).padding.bottom + 10,
+        MediaQuery.of(context).padding.bottom + 16,
       ),
       child: Row(
         children: [
           Expanded(
-            child: _StatCell(
-              value: formatNavDuration(nav.remainingSeconds, s),
-              label: s.timeLabel,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _StatCell(
+                  value: formatNavDistance(nav.remainingMeters, s),
+                ),
+                _StatCell(
+                  value: etaStr,
+                  valueColor: Colors.green,
+                ),
+                _StatCell(
+                  value: formatNavDuration(nav.remainingSeconds, s),
+                  valueColor: Colors.grey,
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _StatCell(
-              value: formatNavDistance(nav.remainingMeters, s),
-              label: s.distanceLabel,
+          const SizedBox(width: 20),
+          GestureDetector(
+            onTap: () => _confirmFinish(context, s),
+            child: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: isDark ? Colors.grey[800] : Colors.grey[200],
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.close, size: 24),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _StatCell(
-              value: '${nav.speedKmh.round()}',
-              label: s.speedLabel,
-              valueColor: speedColor,
-            ),
-          ),
-          IconButton(
-            onPressed: () => _confirmFinish(context, s),
-            icon: const Icon(Icons.stop_circle_outlined),
-            color: Theme.of(context).hintColor,
-            iconSize: 28,
-            tooltip: s.finish,
           ),
         ],
       ),
@@ -239,39 +256,22 @@ class _NavBottomBar extends ConsumerWidget {
 }
 
 class _StatCell extends StatelessWidget {
-  const _StatCell({required this.value, required this.label, this.valueColor});
+  const _StatCell({required this.value, this.valueColor});
 
   final String value;
-  final String label;
   final Color? valueColor;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          value,
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-            color: valueColor ?? Theme.of(context).colorScheme.onSurface,
-            height: 1,
-          ),
-        ),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            color: Theme.of(context).hintColor,
-            height: 1.2,
-          ),
-        ),
-      ],
+    return Text(
+      value,
+      maxLines: 1,
+      style: TextStyle(
+        fontSize: 22,
+        fontWeight: FontWeight.bold,
+        color: valueColor ?? Theme.of(context).colorScheme.onSurface,
+        height: 1,
+      ),
     );
   }
 }
