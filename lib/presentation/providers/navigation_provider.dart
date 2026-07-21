@@ -9,6 +9,8 @@ import '../../core/utils/nav_math.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/services/yandex_web_route.dart';
 
+enum FollowMode { free, northUp, courseUp }
+
 class NavigationData {
   final int zoneId;
   final List<Point> route;
@@ -20,6 +22,7 @@ class NavigationData {
   final bool isRecalculating;
   final Point currentPosition;
   final double heading;
+  final FollowMode followMode;
 
   const NavigationData({
     required this.zoneId,
@@ -32,6 +35,7 @@ class NavigationData {
     this.nextTurn,
     this.isOffRoute = false,
     this.isRecalculating = false,
+    this.followMode = FollowMode.courseUp,
   });
 
   bool get hasArrived => remainingMeters < 30;
@@ -41,6 +45,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   StreamSubscription<Position>? _sub;
   Timer? _recalcDebounce;
   Timer? _arrivalTimer;
+  Timer? _animationTimer;
+  Timer? _freeModeTimer;
   DrivingSession? _drivingSession;
 
   int _segmentIndex = 0;
@@ -53,10 +59,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int _zoneId = 0;
   int _navigationGeneration = 0;
   int _offRouteSamples = 0;
+  FollowMode _followMode = FollowMode.courseUp;
 
-  double? _smoothLat;
-  double? _smoothLon;
-  double? _smoothHeading;
+  Point? _lastRawPos;
+  Point? _targetDisplayPos;
+  double? _targetHeading;
+  Point? _currentDisplayPos;
+  double? _currentDisplayHeading;
 
   @override
   NavigationData? build() {
@@ -85,31 +94,54 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (_totalMeters <= 0) {
       _totalMeters = _preparedRoute!.totalDistance;
     }
-    if (_totalSeconds <= 0 && _totalMeters > 0) {
-      _totalSeconds = _totalMeters / 10;
-    }
     _destLat = destLat;
     _destLon = destLon;
     _zoneId = zoneId;
-    _smoothLat = null;
-    _smoothLon = null;
-    _smoothHeading = null;
     _offRouteSamples = 0;
+    _followMode = FollowMode.courseUp;
 
-    final initialPosition = route.first;
+    final initial = route.first;
+    _currentDisplayPos = initial;
+    _targetDisplayPos = initial;
+    _currentDisplayHeading = 0;
+    _targetHeading = 0;
+    _lastRawPos = initial;
+
     state = NavigationData(
       zoneId: zoneId,
       route: route,
       remainingMeters: _totalMeters,
-      remainingSeconds: _totalSeconds.round(),
+      remainingSeconds: totalSeconds.round(),
       speedKmh: 0,
-      currentPosition: initialPosition,
+      currentPosition: initial,
       heading: 0,
+      followMode: _followMode,
     );
 
     _sub = Geolocator.getPositionStream(
-      locationSettings: _buildLocationSettings(s),
+      locationSettings: _buildLocationSettings(s, active: true),
     ).listen(_onPosition, onError: (_) {});
+
+    _animationTimer = Timer.periodic(
+      const Duration(milliseconds: 33),
+      (_) => _tick(),
+    );
+  }
+
+  void setFollowMode(FollowMode mode) {
+    _followMode = mode;
+    _freeModeTimer?.cancel();
+    _freeModeTimer = null;
+    _updateState();
+  }
+
+  void enterFreeMode() {
+    _followMode = FollowMode.free;
+    _freeModeTimer?.cancel();
+    _freeModeTimer = Timer(const Duration(seconds: 10), () {
+      if (state != null) setFollowMode(FollowMode.courseUp);
+    });
+    _updateState();
   }
 
   void stop() {
@@ -125,13 +157,21 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _drivingSession?.close();
     _drivingSession = null;
     _preparedRoute = null;
+    _animationTimer?.cancel();
+    _animationTimer = null;
+    _freeModeTimer?.cancel();
+    _freeModeTimer = null;
   }
 
-  LocationSettings _buildLocationSettings(AppStrings s) {
+  LocationSettings _buildLocationSettings(AppStrings s, {bool active = false}) {
+    final accuracy = active ? LocationAccuracy.high : LocationAccuracy.medium;
+    final distanceFilter = active ? 2 : 10;
+
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       return AndroidSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 5,
+        accuracy: accuracy,
+        distanceFilter: distanceFilter,
+        intervalDuration: active ? const Duration(milliseconds: 1000) : const Duration(seconds: 5),
         foregroundNotificationConfig: ForegroundNotificationConfig(
           notificationTitle: s.appTitle,
           notificationText: s.navigationActive,
@@ -139,9 +179,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         ),
       );
     }
-    return const LocationSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 5,
+    return LocationSettings(
+      accuracy: accuracy,
+      distanceFilter: distanceFilter,
     );
   }
 
@@ -152,80 +192,97 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _arrivalTimer = null;
   }
 
-  static const _kAlpha = 0.3;
-
-  double _ema(double raw, double? prev) =>
-      prev == null ? raw : prev * (1 - _kAlpha) + raw * _kAlpha;
-
-  double _emaCircular(double raw, double? prev) {
-    if (prev == null) return raw;
-    final diff = ((raw - prev + 540) % 360) - 180;
-    return (prev + _kAlpha * diff + 360) % 360;
-  }
-
   void _onPosition(Position pos) {
-    _smoothLat = _ema(pos.latitude, _smoothLat);
-    _smoothLon = _ema(pos.longitude, _smoothLon);
-    final rawHeading = pos.heading >= 0 ? pos.heading : 0.0;
-    _smoothHeading = _emaCircular(rawHeading, _smoothHeading);
-
-    final current = Point(latitude: _smoothLat!, longitude: _smoothLon!);
+    final rawPos = Point(latitude: pos.latitude, longitude: pos.longitude);
+    _lastRawPos = rawPos;
+    
     final preparedRoute = _preparedRoute;
     if (preparedRoute == null || !preparedRoute.isValid) return;
-    final closest = preparedRoute.match(current, hintSegment: _segmentIndex);
 
-    if (closest.segment > _segmentIndex) {
-      _segmentIndex = closest.segment;
-    }
+    final match = preparedRoute.match(rawPos, hintSegment: _segmentIndex);
+    if (match.segment > _segmentIndex) _segmentIndex = match.segment;
 
-    final remaining = preparedRoute.remainingDistance(closest);
-    final perp = closest.distanceFromRoute;
-    final remainingSecs = _totalMeters > 0
-        ? (_totalSeconds * remaining / _totalMeters).round()
-        : 0;
-    final nextTurn = preparedRoute.nextTurn(closest);
-    final offRouteThreshold = max(60.0, pos.accuracy * 1.5);
-    if (pos.accuracy <= 50 && perp > offRouteThreshold) {
+    final offRouteThreshold = max(40.0, pos.accuracy * 1.5);
+    final isSnapping = match.distanceFromRoute < offRouteThreshold;
+
+    if (!isSnapping) {
       _offRouteSamples++;
     } else {
       _offRouteSamples = 0;
     }
-    final isOff = _offRouteSamples >= 3;
+    final isOffRoute = _offRouteSamples >= 3;
+
+    _targetDisplayPos = isSnapping ? match.projectedPoint : rawPos;
+    
+    if (pos.heading >= 0 && pos.speed > 1.0) {
+      _targetHeading = pos.heading;
+    } else if (match.segment < preparedRoute.points.length - 1) {
+       _targetHeading = navBearingDeg(
+         preparedRoute.points[match.segment],
+         preparedRoute.points[match.segment + 1],
+       );
+    }
+
+    if (isOffRoute) {
+      _recalcDebounce ??= Timer(
+        const Duration(seconds: 3),
+        () => _recalculate(rawPos),
+      );
+    } else {
+      _recalcDebounce?.cancel();
+      _recalcDebounce = null;
+    }
+
+    _updateState(pos: pos, match: match, isOffRoute: isOffRoute);
+  }
+
+  void _tick() {
+    if (state == null || _targetDisplayPos == null) return;
+
+    const lerpFactor = 0.15;
+    final lat = _currentDisplayPos!.latitude + (_targetDisplayPos!.latitude - _currentDisplayPos!.latitude) * lerpFactor;
+    final lon = _currentDisplayPos!.longitude + (_targetDisplayPos!.longitude - _currentDisplayPos!.longitude) * lerpFactor;
+    _currentDisplayPos = Point(latitude: lat, longitude: lon);
+
+    if (_targetHeading != null) {
+      final diff = ((_targetHeading! - _currentDisplayHeading! + 540) % 360) - 180;
+      _currentDisplayHeading = (_currentDisplayHeading! + diff * lerpFactor + 360) % 360;
+    }
+
+    _updateState();
+  }
+
+  void _updateState({Position? pos, RouteMatch? match, bool? isOffRoute}) {
+    if (state == null) return;
+    
+    final preparedRoute = _preparedRoute;
+    if (preparedRoute == null) return;
+
+    final currentMatch = match ?? preparedRoute.match(_currentDisplayPos!, hintSegment: _segmentIndex);
+    final remainingMeters = preparedRoute.remainingDistance(currentMatch);
+    final remainingSeconds = _totalMeters > 0 
+        ? (_totalSeconds * remainingMeters / _totalMeters).round()
+        : 0;
+    
+    final nextTurn = preparedRoute.nextTurn(currentMatch);
+    final remainingRoute = preparedRoute.getRemainingPolyline(currentMatch);
 
     state = NavigationData(
       zoneId: _zoneId,
-      route: _route,
-      remainingMeters: remaining,
-      remainingSeconds: remainingSecs,
-      speedKmh: (pos.speed * 3.6).clamp(0.0, 300.0),
-      currentPosition: current,
-      heading: _smoothHeading!,
+      route: remainingRoute,
+      remainingMeters: remainingMeters,
+      remainingSeconds: remainingSeconds,
+      speedKmh: pos != null ? (pos.speed * 3.6) : (state?.speedKmh ?? 0),
+      currentPosition: _currentDisplayPos!,
+      heading: _currentDisplayHeading!,
       nextTurn: nextTurn,
-      isOffRoute: isOff,
-      isRecalculating: state?.isRecalculating ?? false,
+      isOffRoute: isOffRoute ?? state!.isOffRoute,
+      isRecalculating: state!.isRecalculating,
+      followMode: _followMode,
     );
 
-    // Auto-stop 3 s after arrival
-    if (remaining < 30) {
-      _recalcDebounce?.cancel();
-      _recalcDebounce = null;
-      _arrivalTimer ??= Timer(const Duration(seconds: 3), stop);
-    } else {
-      if (_arrivalTimer != null) {
-        _arrivalTimer?.cancel();
-        _arrivalTimer = null;
-      }
-
-      // Debounced off-route recalculation
-      if (isOff) {
-        _recalcDebounce ??= Timer(
-          const Duration(seconds: 5),
-          () => _recalculate(current),
-        );
-      } else {
-        _recalcDebounce?.cancel();
-        _recalcDebounce = null;
-      }
+    if (remainingMeters < 20) {
+      _arrivalTimer ??= Timer(const Duration(seconds: 5), stop);
     }
   }
 
@@ -245,6 +302,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       heading: current.heading,
       isOffRoute: true,
       isRecalculating: true,
+      followMode: current.followMode,
     );
 
     try {
@@ -315,6 +373,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         heading: s.heading,
         isOffRoute: false,
         isRecalculating: false,
+        followMode: _followMode,
       );
     } catch (_) {
       final s = state;
@@ -329,6 +388,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           heading: s.heading,
           isOffRoute: true,
           isRecalculating: false,
+          followMode: _followMode,
         );
       }
     }

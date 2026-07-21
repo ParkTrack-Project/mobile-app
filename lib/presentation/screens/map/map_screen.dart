@@ -15,6 +15,7 @@ import '../../providers/filters_provider.dart';
 import '../../providers/routing_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/time_selector_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/utils/navigation_deeplink.dart';
@@ -65,6 +66,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   bool _isCandidatesSheetOpen = false;
   bool _isRouteSheetOpen = false;
   bool _isParkingCardOpen = false;
+  bool _is3D = true;
 
   Map<int, Uint8List> _zoneLabelCache = {};
   final Map<int, Zone> _zonesById = {};
@@ -233,31 +235,31 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   Future<Uint8List> _buildNavArrowBitmap() async {
-    const size = 80.0;
+    const size = 120.0;
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
 
     // Drop shadow
     canvas.drawPath(
       Path()
-        ..moveTo(size / 2, 4)
-        ..lineTo(size * 0.78, size * 0.72)
-        ..lineTo(size / 2, size * 0.56)
-        ..lineTo(size * 0.22, size * 0.72)
+        ..moveTo(size / 2, 8)
+        ..lineTo(size * 0.85, size * 0.85)
+        ..lineTo(size / 2, size * 0.65)
+        ..lineTo(size * 0.15, size * 0.85)
         ..close(),
       Paint()
-        ..color = const Color(0x44000000)
-        ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 4),
+        ..color = const Color(0x66000000)
+        ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 6),
     );
 
     // Arrow fill
     final arrowPath = Path()
-      ..moveTo(size / 2, 4)
-      ..lineTo(size * 0.78, size * 0.72)
-      ..lineTo(size / 2, size * 0.56)
-      ..lineTo(size * 0.22, size * 0.72)
+      ..moveTo(size / 2, 8)
+      ..lineTo(size * 0.85, size * 0.85)
+      ..lineTo(size / 2, size * 0.65)
+      ..lineTo(size * 0.15, size * 0.85)
       ..close();
-    canvas.drawPath(arrowPath, Paint()..color = AppColors.primary);
+    canvas.drawPath(arrowPath, Paint()..color = const Color(0xFF007AFF));
 
     // White outline for contrast
     canvas.drawPath(
@@ -265,7 +267,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       Paint()
         ..color = Colors.white
         ..style = ui.PaintingStyle.stroke
-        ..strokeWidth = 2.5
+        ..strokeWidth = 5.0
         ..strokeJoin = ui.StrokeJoin.round,
     );
 
@@ -275,12 +277,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     return byteData!.buffer.asUint8List();
   }
 
-  void _onCameraPositionChanged(CameraPosition position, _, _) {
+  void _onCameraPositionChanged(CameraPosition position, _, isUserGesture) {
     _lastCameraTarget = position.target;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 400), _fetchZones);
     if ((position.azimuth - _currentAzimuth).abs() > 2) {
       setState(() => _currentAzimuth = position.azimuth);
+    }
+    if (isUserGesture && ref.read(navigationProvider) != null) {
+      ref.read(navigationProvider.notifier).enterFreeMode();
     }
   }
 
@@ -326,7 +331,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     if (mounted) {
       setState(() => _isParkingCardOpen = false);
       if (fromResults && result == 'back') {
-        // Re-open candidates sheet if they went back
         _showCandidatesSheet();
       }
     }
@@ -369,7 +373,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
              Navigator.pop(context);
              _startInAppNavigation(
                zoneId: candidate.zoneId,
-               toLat: candidate.routePolyline?.last.latitude ?? 0, // Need accurate coord
+               toLat: candidate.routePolyline?.last.latitude ?? 0,
                toLon: candidate.routePolyline?.last.longitude ?? 0,
              );
           },
@@ -449,7 +453,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   Future<void> _fetchZones({bool clearCache = false}) async {
     if (clearCache) {
       _zoneLabelCache.clear();
-      _zonesById.clear();
     }
     if (kIsWeb) {
       final camera = _webMapController.camera;
@@ -548,6 +551,18 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   Future<void> _goToMyLocation() async {
     final pos = await _getCurrentPosition();
     if (pos == null) return;
+
+    final nav = ref.read(navigationProvider);
+    if (nav != null) {
+      final nextMode = switch (nav.followMode) {
+        FollowMode.free => FollowMode.northUp,
+        FollowMode.northUp => FollowMode.courseUp,
+        FollowMode.courseUp => FollowMode.northUp,
+      };
+      ref.read(navigationProvider.notifier).setFollowMode(nextMode);
+      return;
+    }
+
     if (mounted) setState(() {});
     if (kIsWeb) {
       _webMapController.move(pos.latitude, pos.longitude, 16);
@@ -813,7 +828,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     ref.listen(timeSelectorProvider, (_, _) {
       ref.read(rawZonesProvider.notifier).clearZones();
       _zoneLabelCache.clear();
-      _zonesById.clear();
       _timeDebounce?.cancel();
       _timeDebounce = Timer(
         const Duration(milliseconds: 600),
@@ -827,6 +841,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       if (prev?.route != nav.route) {
         setState(() => _routePolyline = nav.route);
       }
+
+      if (nav.followMode == FollowMode.free) return;
+
       if (kIsWeb) {
         _webMapController.move(
           nav.currentPosition.latitude,
@@ -835,15 +852,21 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         );
         return;
       }
+
+      final isCourseUp = nav.followMode == FollowMode.courseUp;
+      final tilt = _is3D ? (isCourseUp ? 45.0 : 0.0) : 0.0;
+      final azimuth = isCourseUp ? nav.heading : 0.0;
+
       _mapController?.moveCamera(
         CameraUpdate.newCameraPosition(
           CameraPosition(
             target: nav.currentPosition,
             zoom: 17,
-            azimuth: nav.heading,
-            tilt: 40,
+            azimuth: azimuth,
+            tilt: tilt,
           ),
         ),
+        animation: const MapAnimation(duration: 0.5),
       );
     });
 
@@ -949,10 +972,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             double minLon = _routePolyline![0].longitude;
             double maxLon = _routePolyline![0].longitude;
             for (final p in _routePolyline!) {
-              if (p.latitude \u003c minLat) minLat = p.latitude;
-              if (p.latitude \u003e maxLat) maxLat = p.latitude;
-              if (p.longitude \u003c minLon) minLon = p.longitude;
-              if (p.longitude \u003e maxLon) maxLon = p.longitude;
+              if (p.latitude < minLat) minLat = p.latitude;
+              if (p.latitude > maxLat) maxLat = p.latitude;
+              if (p.longitude < minLon) minLon = p.longitude;
+              if (p.longitude > maxLon) maxLon = p.longitude;
             }
             final bounds = BoundingBox(
               southWest: Point(latitude: minLat, longitude: minLon),
@@ -1020,7 +1043,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         ),
       if (_activeRouteZoneId != null)
         ...buildHighlightZone(zones, _activeRouteZoneId!),
-      ?zoneLabels,
+      if (zoneLabels != null) zoneLabels,
       if (_userPosition != null && _userLocationBytes != null && !isNavigating)
         PlacemarkMapObject(
           mapId: const MapObjectId('user_location'),
@@ -1122,8 +1145,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   final pos = await _getCurrentPosition();
                   if (pos != null && mounted) {
                     final target = Point(
-                      latitude: pos.latitude,
-                      longitude: pos.longitude,
+                      latitude: 61.789114,
+                      longitude: 34.359757,
                     );
                     _lastCameraTarget = target;
                     await controller.moveCamera(
@@ -1211,14 +1234,56 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (isNavigating) ...[
+                        _MapButton(
+                          onTap: () {
+                            final notifier = ref.read(settingsProvider.notifier);
+                            final current = ref.read(settingsProvider).themeMode;
+                            notifier.setThemeMode(current == ThemeMode.dark
+                                ? ThemeMode.light
+                                : ThemeMode.dark);
+                          },
+                          icon: isDark ? Icons.light_mode : Icons.dark_mode,
+                        ),
+                        const SizedBox(height: 4),
+                        _MapButton(
+                          onTap: () => setState(() => _is3D = !_is3D),
+                          child: Text(
+                            _is3D ? '3D' : '2D',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                      ],
                       _MapButton(
                         onTap: _resetNorth,
                         child: Transform.rotate(
                           angle: -_currentAzimuth * math.pi / 180,
-                          child: Icon(
-                            Icons.explore,
-                            size: 22,
-                            color: Theme.of(context).colorScheme.onSurface,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              const Icon(Icons.explore, size: 24, color: Colors.grey),
+                              Positioned(
+                                top: 0,
+                                child: Text(
+                                  'N',
+                                  style: TextStyle(
+                                    color: Colors.red,
+                                    fontSize: 8,
+                                    fontWeight: FontWeight.bold,
+                                    shadows: [
+                                      Shadow(
+                                        color: isDark ? Colors.black : Colors.white,
+                                        blurRadius: 2,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -1228,14 +1293,61 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                       _MapButton(icon: Icons.remove, onTap: _zoomOut),
                       const SizedBox(height: 4),
                       _MapButton(
-                        icon: Icons.my_location,
                         onTap: _goToMyLocation,
+                        icon: navState?.followMode == FollowMode.courseUp
+                            ? Icons.navigation
+                            : navState?.followMode == FollowMode.northUp
+                                ? Icons.location_searching
+                                : Icons.my_location,
                       ),
                     ],
                   ),
                 ),
               ),
             ),
+            if (isNavigating && navState.speedKmh > 5)
+              Positioned(
+                top: 120,
+                right: 12,
+                child: PointerInterceptor(
+                  intercepting: kIsWeb,
+                  child: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: navState.speedKmh > 80 ? Colors.red : Colors.green,
+                        width: 2,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.1),
+                          blurRadius: 8,
+                        ),
+                      ],
+                    ),
+                    alignment: Alignment.center,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          navState.speedKmh.round().toString(),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                        ),
+                        Text(
+                          s.speedLabel,
+                          style: const TextStyle(fontSize: 8),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             if (destination == null && !isNavigating)
               Positioned(
                 bottom: bottomInset + 20,
@@ -1409,8 +1521,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 }
 
-// ───────────────────────────────────────────────────────────────────────────
-
 class _DestinationCard extends ConsumerWidget {
   const _DestinationCard({
     required this.destination,
@@ -1491,7 +1601,7 @@ class _DestinationCard extends ConsumerWidget {
                 child: FilledButton.icon(
                   onPressed: onNavigateInApp,
                   icon: const Icon(Icons.map_outlined, size: 16),
-                  label: Text(s.inAppRoute),
+                  label: Text(s.goAction),
                   style: FilledButton.styleFrom(
                     textStyle: const TextStyle(fontSize: 13),
                     padding: const EdgeInsets.symmetric(vertical: 10),
@@ -1516,8 +1626,6 @@ class _DestinationCard extends ConsumerWidget {
     );
   }
 }
-
-// ───────────────────────────────────────────────────────────────────────────
 
 class _MapButton extends StatelessWidget {
   const _MapButton({this.icon, required this.onTap, this.child});
@@ -1553,8 +1661,6 @@ class _MapButton extends StatelessWidget {
     );
   }
 }
-
-// ───────────────────────────────────────────────────────────────────────────
 
 class _FiltersSheet extends ConsumerWidget {
   const _FiltersSheet();
