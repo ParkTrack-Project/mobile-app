@@ -14,6 +14,7 @@ import 'web_map_types.dart';
 @JS('parkTrackYandexMaps.create')
 external void _createYandexMap(
   JSString elementId,
+  JSString locale,
   JSFunction cameraCallback,
   JSFunction zoneTapCallback,
 );
@@ -129,8 +130,12 @@ class _WebMapViewState extends State<WebMapView> {
       _setYandexMapZoom(_elementId.toJS, zoom.toJS);
     };
 
+    final lang = Localizations.localeOf(context).languageCode;
+    final mapLocale = lang == 'ru' ? 'ru_RU' : 'en_RU';
+
     _createYandexMap(
       _elementId.toJS,
+      mapLocale.toJS,
       ((JSString value) {
         final data = jsonDecode(value.toDart) as Map<String, dynamic>;
         final camera = WebMapCamera(
