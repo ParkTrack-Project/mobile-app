@@ -40,12 +40,13 @@ class ZonesNotifier extends StateNotifier<AsyncValue<List<Zone>>> {
       );
       if (generation != _requestGeneration || cancelToken.isCancelled) return;
       state = AsyncValue.data(zones);
-    } on DioException catch (e) {
+    } on DioException catch (e, st) {
       if (CancelToken.isCancel(e) || generation != _requestGeneration) return;
-      state = AsyncValue.error(e, e.stackTrace);
+      // Preserve cache on error, but update with error state
+      state = AsyncValue<List<Zone>>.error(e, st).copyWithPrevious(state);
     } catch (e, st) {
       if (generation != _requestGeneration) return;
-      state = AsyncValue.error(e, st);
+      state = AsyncValue<List<Zone>>.error(e, st).copyWithPrevious(state);
     } finally {
       if (identical(_cancelToken, cancelToken)) _cancelToken = null;
     }

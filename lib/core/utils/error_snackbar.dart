@@ -3,6 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import '../localization/app_localizations.dart';
+import '../network/api_exception.dart';
+
+DateTime? _lastErrorTime;
+String? _lastErrorMessage;
 
 void showErrorSnackBar(
   BuildContext context,
@@ -10,9 +14,23 @@ void showErrorSnackBar(
   Object? error,
   StackTrace? stackTrace,
   AppStrings? s,
+  VoidCallback? onRetry,
 }) {
-  final details = _buildDetails(error, stackTrace);
+  final now = DateTime.now();
+  final displayMessage = error is ApiException && s != null
+      ? error.getLocalizedMessage(s)
+      : message;
 
+  // Don't show same error too frequently
+  if (_lastErrorMessage == displayMessage &&
+      _lastErrorTime != null &&
+      now.difference(_lastErrorTime!).inSeconds < 5) {
+    return;
+  }
+  _lastErrorMessage = displayMessage;
+  _lastErrorTime = now;
+
+  final details = _buildDetails(error, stackTrace);
   final label = s?.moreInfo ?? 'Details';
 
   ScaffoldMessenger.of(context)
@@ -23,18 +41,23 @@ void showErrorSnackBar(
           children: [
             const Icon(Icons.error_outline, color: Colors.white70, size: 18),
             const SizedBox(width: 8),
-            Expanded(child: Text(message)),
+            Expanded(child: Text(displayMessage)),
           ],
         ),
-        action: details != null
+        action: onRetry != null
             ? SnackBarAction(
-                label: label,
-                onPressed: () =>
-                    _showDetailsDialog(context, message, details, s),
+                label: s?.reset ?? 'Retry',
+                onPressed: onRetry,
               )
-            : null,
+            : (details != null
+                ? SnackBarAction(
+                    label: label,
+                    onPressed: () =>
+                        _showDetailsDialog(context, displayMessage, details, s),
+                  )
+                : null),
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 6),
+        duration: const Duration(seconds: 5),
       ),
     );
 }

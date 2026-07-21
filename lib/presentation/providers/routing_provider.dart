@@ -65,7 +65,7 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
     try {
       final destination = _ref.read(destinationProvider);
       final filters = _ref.read(filtersProvider);
-      final useForecast = true;
+      const useForecast = true;
       final candidates = await _ref
           .read(routingRepositoryProvider)
           .searchParking(
@@ -86,13 +86,17 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
     } catch (e) {
       if (e is DioException && CancelToken.isCancel(e)) return;
       if (generation != _requestGeneration) return;
-      if (e is DioException && e.response != null) {
-        state = RoutingState.error(
-          '${e.response!.statusCode}: ${e.response!.data}',
-        );
-      } else {
-        state = RoutingState.error(e.toString());
+      
+      String message = e.toString();
+      if (e is DioException) {
+        if (e.type == DioExceptionType.connectionTimeout || 
+            e.type == DioExceptionType.receiveTimeout) {
+          message = 'timeout'; // Will be localized in UI
+        } else if (e.response != null) {
+          message = '${e.response!.statusCode}: ${e.response!.data}';
+        }
       }
+      state = RoutingState.error(message);
     }
   }
 
