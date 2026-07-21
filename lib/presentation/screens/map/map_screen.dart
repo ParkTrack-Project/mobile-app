@@ -16,6 +16,7 @@ import '../../providers/routing_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/time_selector_provider.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/network/api_exception.dart';
 import '../../../core/utils/navigation_deeplink.dart';
 import '../../../core/utils/error_snackbar.dart';
 import '../../../core/localization/app_localizations.dart';
@@ -29,9 +30,19 @@ import 'widgets/web_map_view.dart';
 import 'widgets/web_map_types.dart';
 import 'widgets/parking_card_sheet.dart';
 import 'widgets/route_preview_sheet.dart';
+import 'widgets/pwa_install_guide.dart';
 
 class MapScreen extends ConsumerStatefulWidget {
-  const MapScreen({super.key});
+  const MapScreen({
+    super.key,
+    this.zoneId,
+    this.lat,
+    this.lon,
+  });
+
+  final int? zoneId;
+  final double? lat;
+  final double? lon;
 
   @override
   ConsumerState<MapScreen> createState() => _MapScreenState();
@@ -56,7 +67,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   bool _isParkingCardOpen = false;
 
   Map<int, Uint8List> _zoneLabelCache = {};
-  Map<int, Zone> _zonesById = {};
+  final Map<int, Zone> _zonesById = {};
   final Map<({int? count, int color}), Uint8List> _zoneBitmapCache = {};
   Map<int, ({int? count, int color})> _zoneStylesById = {};
   int _bitmapGeneration = 0;
@@ -85,6 +96,30 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     _buildNavArrowBitmap().then((b) {
       if (mounted) setState(() => _navArrowBytes = b);
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _handleDeepLink());
+  }
+
+  @override
+  void didUpdateWidget(covariant MapScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.zoneId != widget.zoneId ||
+        oldWidget.lat != widget.lat ||
+        oldWidget.lon != widget.lon) {
+      _handleDeepLink();
+    }
+  }
+
+  void _handleDeepLink() {
+    if (widget.lat != null && widget.lon != null) {
+      ref.read(destinationProvider.notifier).state = Destination(
+        latitude: widget.lat!,
+        longitude: widget.lon!,
+        name: 'Deep Link Destination',
+      );
+    }
+    if (widget.zoneId != null) {
+      _buildRouteForZone(widget.zoneId!);
+    }
   }
 
   @override
@@ -135,7 +170,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     if (same) return;
     final generation = ++_bitmapGeneration;
     final newCache = <int, Uint8List>{};
-    final newById = <int, Zone>{};
     final usedStyles = <({int? count, int color})>{};
     for (final zone in zones) {
       if (_bitmapGeneration != generation) return;
@@ -149,13 +183,11 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         _zoneBitmapCache[style] = bitmap;
       }
       newCache[zone.zoneId] = bitmap;
-      newById[zone.zoneId] = zone;
     }
     if (_bitmapGeneration != generation) return;
     if (mounted) {
       setState(() {
         _zoneLabelCache = newCache;
-        _zonesById = newById;
         _zoneStylesById = styles;
         _zoneBitmapCache.removeWhere((key, _) => !usedStyles.contains(key));
       });
@@ -382,7 +414,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           return cached;
         }
       } catch (_) {
-        // Browsers may not implement last-known position; request a fresh fix.
       }
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
@@ -719,6 +750,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             error: e,
             stackTrace: st,
             s: ref.read(l10nProvider),
+            onRetry: () => ref.read(rawZonesProvider.notifier).refresh(),
           );
         },
       );
@@ -758,7 +790,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           showErrorSnackBar(
             context,
             ref.read(l10nProvider).errorCreatingRoute,
-            error: message,
+            error: message == 'timeout' 
+                ? ApiException.fromDioException(TimeoutException('timeout')) 
+                : message,
             s: ref.read(l10nProvider),
           );
         },
@@ -973,8 +1007,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   final pos = await _getCurrentPosition();
                   if (pos != null && mounted) {
                     final target = Point(
-                      latitude: 61.789114,
-                      longitude: 34.359757,
+                      latitude: pos.latitude,
+                      longitude: pos.longitude,
                     );
                     _lastCameraTarget = target;
                     await controller.moveCamera(
@@ -988,7 +1022,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                 },
                 onCameraPositionChanged: _onCameraPositionChanged,
               ),
-            // ─── Top bar ───────────────────────────────────────────────
             if (!isNavigating)
               PointerInterceptor(
                 intercepting: kIsWeb,
@@ -1088,7 +1121,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                 ),
               ),
             ),
-            // ─── Селектор времени: всегда левый край ──────────────
             if (destination == null && !isNavigating)
               Positioned(
                 bottom: bottomInset + 20,
@@ -1098,7 +1130,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   child: const TimeSelectorWidget(),
                 ),
               ),
-            // ─── FAB: всегда правый край ───────────────────────────
             if (destination == null && !isNavigating)
               Positioned(
                 bottom: bottomInset + 20,
@@ -1117,7 +1148,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   ),
                 ),
               ),
-            // ─── Карточка назначения ────────────────────────────────────
             if (destination != null && !isNavigating)
               Positioned(
                 bottom: bottomInset + 76,
@@ -1144,7 +1174,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   ),
                 ),
               ),
-            // ─── Loading indicators ─────────────────────────────────────
             if (zonesAsync is AsyncLoading)
               const Positioned(
                 top: 100,
@@ -1257,6 +1286,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   ),
                 ),
               ),
+            if (kIsWeb) const PwaInstallGuide(),
           ],
         ),
       ),
