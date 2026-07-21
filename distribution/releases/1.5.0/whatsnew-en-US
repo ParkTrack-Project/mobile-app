@@ -1,0 +1,5 @@
+- High-accuracy navigation engine: improved location tracking with smooth interpolation between updates.
+- Map matching: the navigation arrow now snaps precisely to the route polyline for a better guidance experience.
+- Automatic rerouting: instantly recalculates the path if you drift off-route.
+- Smart Camera: follows your movement with North-up or Course-up orientation, automatically returning after manual map interactions.
+- Optimized route display: showing only the remaining part of your journey.

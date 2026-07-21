@@ -275,12 +275,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     return byteData!.buffer.asUint8List();
   }
 
-  void _onCameraPositionChanged(CameraPosition position, _, _) {
+  void _onCameraPositionChanged(CameraPosition position, _, isUserGesture) {
     _lastCameraTarget = position.target;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 400), _fetchZones);
     if ((position.azimuth - _currentAzimuth).abs() > 2) {
       setState(() => _currentAzimuth = position.azimuth);
+    }
+    if (isUserGesture && ref.read(navigationProvider) != null) {
+      ref.read(navigationProvider.notifier).enterFreeMode();
     }
   }
 
@@ -548,6 +551,18 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   Future<void> _goToMyLocation() async {
     final pos = await _getCurrentPosition();
     if (pos == null) return;
+
+    final nav = ref.read(navigationProvider);
+    if (nav != null) {
+      final nextMode = switch (nav.followMode) {
+        FollowMode.free => FollowMode.northUp,
+        FollowMode.northUp => FollowMode.courseUp,
+        FollowMode.courseUp => FollowMode.northUp,
+      };
+      ref.read(navigationProvider.notifier).setFollowMode(nextMode);
+      return;
+    }
+
     if (mounted) setState(() {});
     if (kIsWeb) {
       _webMapController.move(pos.latitude, pos.longitude, 16);
@@ -827,6 +842,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       if (prev?.route != nav.route) {
         setState(() => _routePolyline = nav.route);
       }
+
+      if (nav.followMode == FollowMode.free) return;
+
       if (kIsWeb) {
         _webMapController.move(
           nav.currentPosition.latitude,
@@ -840,10 +858,11 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           CameraPosition(
             target: nav.currentPosition,
             zoom: 17,
-            azimuth: nav.heading,
-            tilt: 40,
+            azimuth: nav.followMode == FollowMode.courseUp ? nav.heading : 0,
+            tilt: nav.followMode == FollowMode.courseUp ? 40 : 0,
           ),
         ),
+        animation: const MapAnimation(duration: 0.5),
       );
     });
 

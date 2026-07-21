@@ -99,9 +99,19 @@ class PreparedRoute {
       if (turn.pointIndex < match.segment + 1) continue;
       final distance = remaining - _remainingAtPoint[turn.pointIndex];
       if (distance > 3000) return null;
-      return NavTurn(turn.direction, max(0, distance));
+      return NavTurn(turn.direction, max(0.0, distance));
     }
     return null;
+  }
+
+  List<Point> getRemainingPolyline(RouteMatch match) {
+    if (!isValid || match.segment >= points.length - 1) return [];
+    final result = <Point>[];
+    result.add(match.projectedPoint);
+    for (var i = match.segment + 1; i < points.length; i++) {
+      result.add(points[i]);
+    }
+    return result;
   }
 
   RouteMatch _matchRange(Point point, int start, int end) {
@@ -209,7 +219,8 @@ TurnDirection _classifyTurn(double diff) {
 String formatNavDistance(num meters, [AppStrings? s]) {
   final metersSign = s?.metersSign ?? 'm';
   final kmSign = s?.kmSign ?? 'km';
-  if (meters < 950) return '${meters.round()} $metersSign';
+  if (meters < 100) return '${(meters / 10).round() * 10} $metersSign';
+  if (meters < 1000) return '${(meters / 50).round() * 50} $metersSign';
   return '${(meters / 1000).toStringAsFixed(1)} $kmSign';
 }
 
