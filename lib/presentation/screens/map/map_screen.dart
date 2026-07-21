@@ -11,6 +11,7 @@ import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../providers/zones_provider.dart';
 import '../../../domain/models/zone.dart';
+import '../../../domain/models/route_result.dart';
 import '../../providers/filters_provider.dart';
 import '../../providers/routing_provider.dart';
 import '../../providers/navigation_provider.dart';
@@ -329,7 +330,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     );
 
     if (mounted) {
-      setState(() => _isParkingCardOpen = false);
+      setState(() {
+        _isParkingCardOpen = false;
+      });
       if (fromResults && result == 'back') {
         _showCandidatesSheet();
       }
