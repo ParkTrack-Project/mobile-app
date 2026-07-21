@@ -1089,12 +1089,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final lang = Localizations.localeOf(context).languageCode;
+
     return Scaffold(
       body: SafeArea(
         child: Stack(
           children: [
             if (kIsWeb)
               WebMapView(
+                key: ValueKey('web-map-$lang'),
                 controller: _webMapController,
                 zones: zones,
                 candidateIds: candidateIds,
