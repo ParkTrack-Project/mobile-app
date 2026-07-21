@@ -104,7 +104,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _targetDisplayPos = initial;
     _currentDisplayHeading = 0;
     _targetHeading = 0;
-    _lastRawPos = initial;
 
     state = NavigationData(
       zoneId: zoneId,

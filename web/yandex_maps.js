@@ -3,6 +3,7 @@
     const API_KEY = '8177fb59-0ad8-4b24-8045-22878697dfbd';
     let currentLocale = null;
     let apiReadyPromise = null;
+    let ymaps3Modules = {};
 
     function loadApi(locale) {
         const ymapsLocale = locale || 'ru_RU';
@@ -21,17 +22,30 @@
             script.onload = async () => {
                 try {
                     await ymaps3.ready;
-                    await Promise.all([
-                        ymaps3.import('@yandex/ymaps3-markers@0.0.1'),
-                        ymaps3.import('@yandex/ymaps3-controls@0.0.1'),
-                        ymaps3.import('@yandex/ymaps3-default-explorer@0.0.1')
-                    ]);
+                    // Try to load modules one by one to avoid total failure
+                    const modules = [
+                        { name: 'markers', pkg: '@yandex/ymaps3-markers@0.0.1' },
+                        { name: 'controls', pkg: '@yandex/ymaps3-controls@0.0.1' }
+                    ];
+
+                    for (const m of modules) {
+                        try {
+                            const result = await ymaps3.import(m.pkg);
+                            ymaps3Modules = { ...ymaps3Modules, ...result };
+                        } catch (e) {
+                            console.warn(`Failed to load Yandex Maps 3.0 module ${m.name}:`, e);
+                        }
+                    }
                     resolve();
                 } catch (e) {
+                    console.error('Error loading Yandex Maps 3.0 core:', e);
                     reject(e);
                 }
             };
-            script.onerror = reject;
+            script.onerror = (e) => {
+                console.error('Error loading Yandex Maps 3.0 script:', e);
+                reject(e);
+            };
             document.head.appendChild(script);
         });
         return apiReadyPromise;
@@ -146,7 +160,7 @@
                 coordinates: [state.destination[1], state.destination[0]]
             }, (element) => {
                 const div = document.createElement('div');
-                div.style.cssText = 'position:absolute;left:-8px;top:-8px;width:16px;height:16px;box-sizing:border-box;border:1px solid #fff;border-radius:50%;background:#2e7d32';
+                div.style.cssText = 'position:absolute;left:-8px;top:-8px;width:16px;height:16px;box-sizing:border-box;border:1.3px solid #fff;border-radius:50%;background:#2e7d32';
                 element.appendChild(div);
                 return element;
             });
@@ -168,7 +182,7 @@
     }
 
     window.parkTrackYandexMaps = {
-        async create(elementId, locale, onCamera, onZoneTap) {
+        async create(elementId, locale, theme, onCamera, onZoneTap) {
             const entry = {
                 map: null,
                 onCamera,
@@ -182,20 +196,27 @@
                 await ensureApi(locale);
 
                 const {YMap, YMapDefaultSchemeLayer, YMapDefaultFeaturesLayer, YMapListener} = ymaps3;
-                const {YMapDefaultExplorer} = await ymaps3.import('@yandex/ymaps3-default-explorer@0.0.1');
 
                 const map = new YMap(document.getElementById(elementId), {
                     location: {
                         center: [34.359757, 61.789114],
                         zoom: 14
-                    }
+                    },
+                    theme: theme || 'light',
+                    // This enables built-in behaviors like drag and scrollZoom
+                    behaviors: ['drag', 'scrollZoom', 'pinchZoom', 'dblClickZoom']
                 });
 
-                // Correctly await and add explorer for interactions
-                map.addChild(new YMapDefaultExplorer({
-                    poiInteractionsEnabled: false
+                // customization to hide POIs
+                const poiCustomization = [{
+                    tags: { any: ['poi'] },
+                    elements: ['label', 'icon'],
+                    stylers: [{ visibility: 'off' }]
+                }];
+
+                map.addChild(new YMapDefaultSchemeLayer({
+                    customization: poiCustomization
                 }));
-                map.addChild(new YMapDefaultSchemeLayer());
                 map.addChild(new YMapDefaultFeaturesLayer());
 
                 const listener = new YMapListener({
@@ -210,7 +231,11 @@
                 }
                 emitCamera(entry);
             } catch (error) {
-                console.error('Failed to initialize Yandex Maps 3.0', error);
+                console.error('Failed to initialize Yandex Maps 3.0:', error);
+                const element = document.getElementById(elementId);
+                if (element) {
+                    element.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;padding:24px;text-align:center;color:red;">Map Initialization Error: ${error.message}</div>`;
+                }
             }
         },
 

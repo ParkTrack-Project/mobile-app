@@ -15,6 +15,7 @@ import 'web_map_types.dart';
 external void _createYandexMap(
   JSString elementId,
   JSString locale,
+  JSString theme,
   JSFunction cameraCallback,
   JSFunction zoneTapCallback,
 );
@@ -130,12 +131,14 @@ class _WebMapViewState extends State<WebMapView> {
       _setYandexMapZoom(_elementId.toJS, zoom.toJS);
     };
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final lang = Localizations.localeOf(context).languageCode;
     final mapLocale = lang == 'ru' ? 'ru_RU' : 'en_RU';
 
     _createYandexMap(
       _elementId.toJS,
       mapLocale.toJS,
+      (isDark ? 'dark' : 'light').toJS,
       ((JSString value) {
         final data = jsonDecode(value.toDart) as Map<String, dynamic>;
         final camera = WebMapCamera(
