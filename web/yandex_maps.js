@@ -21,10 +21,10 @@
             script.onload = async () => {
                 try {
                     await ymaps3.ready;
-                    // Load required modules
                     await Promise.all([
                         ymaps3.import('@yandex/ymaps3-markers@0.0.1'),
-                        ymaps3.import('@yandex/ymaps3-controls@0.0.1')
+                        ymaps3.import('@yandex/ymaps3-controls@0.0.1'),
+                        ymaps3.import('@yandex/ymaps3-default-explorer@0.0.1')
                     ]);
                     resolve();
                 } catch (e) {
@@ -47,8 +47,6 @@
         const center = location.center;
         const zoom = location.zoom;
 
-        // In 3.0 location.bounds is often undefined unless explicitly set or calculated
-        // We'll estimate it for now if missing, or use a dummy for the bridge
         entry.onCamera(JSON.stringify({
             latitude: center[1],
             longitude: center[0],
@@ -80,7 +78,6 @@
             entry.map.update({ theme: state.theme });
         }
 
-        // Cleanup
         entry.objects.forEach(obj => entry.map.removeChild(obj));
         entry.objects = [];
 
@@ -95,14 +92,14 @@
                 feature = new YMapFeature({
                     geometry: { type: 'LineString', coordinates: linePoints },
                     style: { stroke: [{ color: zone.candidate ? '#ffffff' : zone.color, width: zone.candidate ? 9 : 6 }] },
-                    properties: { onClick: () => entry.onZoneTap(zone.id) }
+                    onClick: () => entry.onZoneTap(zone.id)
                 });
             } else {
                 const polyPoints = [zone.points.map(p => [p[1], p[0]])];
                 feature = new YMapFeature({
                     geometry: { type: 'Polygon', coordinates: polyPoints },
                     style: { fill: zone.color + '80', stroke: [{ color: zone.candidate ? '#ffffff' : zone.color, width: zone.candidate ? 4 : 2 }] },
-                    properties: { onClick: () => entry.onZoneTap(zone.id) }
+                    onClick: () => entry.onZoneTap(zone.id)
                 });
             }
             entry.map.addChild(feature);
@@ -110,7 +107,7 @@
 
             const marker = new YMapMarker({
                 coordinates: [zone.center[1], zone.center[0]],
-                properties: { onClick: () => entry.onZoneTap(zone.id) }
+                onClick: () => entry.onZoneTap(zone.id)
             }, (element) => {
                 element.style.cursor = 'pointer';
                 element.innerHTML = `<div style="position:absolute;left:-12px;top:-12px;width:24px;height:24px;box-sizing:border-box;border:0.7px solid #fff;border-radius:50%;background:${zone.color};display:flex;align-items:center;justify-content:center;color:#fff;font-family:Roboto,Arial,sans-serif;font-size:9.5px;font-weight:700;line-height:1">${zone.label || ''}</div>`;
@@ -135,7 +132,9 @@
             const userMarker = new YMapMarker({
                 coordinates: [state.user[1], state.user[0]]
             }, (element) => {
-                element.innerHTML = '<div style="position:absolute;left:-8px;top:-8px;width:16px;height:16px;box-sizing:border-box;border:1.3px solid #fff;border-radius:50%;background:#007aff"></div>';
+                const div = document.createElement('div');
+                div.style.cssText = 'position:absolute;left:-8px;top:-8px;width:16px;height:16px;box-sizing:border-box;border:1.3px solid #fff;border-radius:50%;background:#007aff';
+                element.appendChild(div);
                 return element;
             });
             entry.map.addChild(userMarker);
@@ -146,7 +145,9 @@
             const destMarker = new YMapMarker({
                 coordinates: [state.destination[1], state.destination[0]]
             }, (element) => {
-                element.innerHTML = '<div style="position:absolute;left:-8px;top:-8px;width:16px;height:16px;box-sizing:border-box;border:1px solid #fff;border-radius:50%;background:#2e7d32"></div>';
+                const div = document.createElement('div');
+                div.style.cssText = 'position:absolute;left:-8px;top:-8px;width:16px;height:16px;box-sizing:border-box;border:1px solid #fff;border-radius:50%;background:#2e7d32';
+                element.appendChild(div);
                 return element;
             });
             entry.map.addChild(destMarker);
@@ -181,6 +182,7 @@
                 await ensureApi(locale);
 
                 const {YMap, YMapDefaultSchemeLayer, YMapDefaultFeaturesLayer, YMapListener} = ymaps3;
+                const {YMapDefaultExplorer} = await ymaps3.import('@yandex/ymaps3-default-explorer@0.0.1');
 
                 const map = new YMap(document.getElementById(elementId), {
                     location: {
@@ -189,7 +191,10 @@
                     }
                 });
 
-                // Default layers without POI interactions
+                // Correctly await and add explorer for interactions
+                map.addChild(new YMapDefaultExplorer({
+                    poiInteractionsEnabled: false
+                }));
                 map.addChild(new YMapDefaultSchemeLayer());
                 map.addChild(new YMapDefaultFeaturesLayer());
 
@@ -237,9 +242,6 @@
         },
 
         async suggest(text, south, west, north, east) {
-            // For routing and geocoding, we can use simple fetch to Yandex REST API
-            // to avoid loading 2.1 concurrently if possible.
-            // But for now, returning empty to unblock.
             return JSON.stringify([]);
         },
 
