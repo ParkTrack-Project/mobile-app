@@ -12,13 +12,18 @@ Future<void> showParkingCard(
   BuildContext context,
   Zone zone, {
   VoidCallback? onBuildRoute,
+  bool showBackButton = false,
 }) {
   return showModalBottomSheet(
     context: context,
     isScrollControlled: true,
     builder: (_) => PointerInterceptor(
       intercepting: kIsWeb,
-      child: _ParkingCardSheet(zone: zone, onBuildRoute: onBuildRoute),
+      child: _ParkingCardSheet(
+        zone: zone,
+        onBuildRoute: onBuildRoute,
+        showBackButton: showBackButton,
+      ),
     ),
   );
 }
@@ -26,8 +31,13 @@ Future<void> showParkingCard(
 class _ParkingCardSheet extends ConsumerWidget {
   final Zone zone;
   final VoidCallback? onBuildRoute;
+  final bool showBackButton;
 
-  const _ParkingCardSheet({required this.zone, this.onBuildRoute});
+  const _ParkingCardSheet({
+    required this.zone,
+    this.onBuildRoute,
+    this.showBackButton = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -80,6 +90,11 @@ class _ParkingCardSheet extends ConsumerWidget {
               const SizedBox(height: 16),
               Row(
                 children: [
+                  if (showBackButton)
+                    IconButton(
+                      icon: const Icon(Icons.arrow_back),
+                      onPressed: () => Navigator.pop(context, 'back'),
+                    ),
                   Expanded(
                     child: Text(
                       '${s.parkingZone} #${currentZone.zoneId}',

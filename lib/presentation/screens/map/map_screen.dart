@@ -131,22 +131,43 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   Future<Uint8List> _buildDestinationPinBitmap() async {
-    const size = 48.0;
+    const size = 120.0;
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    canvas.drawCircle(
-      const Offset(size / 2, size / 2),
-      size / 2 - 2,
-      Paint()..color = AppColors.primary,
+    
+    final path = Path()
+      ..moveTo(size / 2, size * 0.9)
+      ..cubicTo(size * 0.2, size * 0.5, size * 0.2, size * 0.3, size / 2, size * 0.1)
+      ..cubicTo(size * 0.8, size * 0.3, size * 0.8, size * 0.5, size / 2, size * 0.9)
+      ..close();
+
+    // Shadow
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.3)
+        ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 4),
     );
-    canvas.drawCircle(
-      const Offset(size / 2, size / 2),
-      size / 2 - 2,
+
+    // Pin fill
+    canvas.drawPath(path, Paint()..color = Colors.red.shade700);
+    
+    // White outline
+    canvas.drawPath(
+      path,
       Paint()
         ..color = Colors.white
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 3,
+        ..strokeWidth = 4,
     );
+
+    // Inner circle
+    canvas.drawCircle(
+      Offset(size / 2, size * 0.35),
+      size * 0.12,
+      Paint()..color = Colors.white,
+    );
+
     final picture = recorder.endRecording();
     final image = await picture.toImage(size.toInt(), size.toInt());
     final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -268,15 +289,94 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       _buildRouteForZone(zone.zoneId);
       return;
     }
+
+    final isResult = _candidateIds.contains(zone.zoneId);
+    if (isResult) {
+      ref.read(selectedZoneIdProvider.notifier).state = zone.zoneId;
+      _openParkingCard(zone, fromResults: true);
+      return;
+    }
+
     if (_isParkingCardOpen) return;
+    _openParkingCard(zone);
+  }
+
+  Future<void> _openParkingCard(Zone zone, {bool fromResults = false}) async {
     setState(() => _isParkingCardOpen = true);
-    showParkingCard(
+
+    if (zone.geometry.isNotEmpty) {
+      final c = centroid(zone.geometry);
+      if (kIsWeb) {
+        _webMapController.move(c.latitude, c.longitude, 17);
+      } else {
+        _mapController?.moveCamera(
+          CameraUpdate.newCameraPosition(CameraPosition(target: c, zoom: 17)),
+          animation: const MapAnimation(duration: 0.5),
+        );
+      }
+    }
+
+    final result = await showParkingCard(
       context,
       zone,
       onBuildRoute: () => _buildRouteForZone(zone.zoneId),
-    ).then((_) {
-      if (mounted) setState(() => _isParkingCardOpen = false);
-    });
+      showBackButton: fromResults,
+    );
+
+    if (mounted) {
+      setState(() => _isParkingCardOpen = false);
+      if (fromResults && result == 'back') {
+        // Re-open candidates sheet if they went back
+        _showCandidatesSheet();
+      }
+    }
+  }
+
+  Future<void> _showCandidatesSheet() async {
+    final routingState = ref.read(routingProvider);
+    final candidates = routingState.maybeWhen(
+      candidates: (c) => c,
+      orElse: () => <RouteCandidate>[],
+    );
+    if (candidates.isEmpty || _isCandidatesSheetOpen) return;
+
+    _isCandidatesSheetOpen = true;
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => PointerInterceptor(
+        intercepting: kIsWeb,
+        child: CandidatesSheet(
+          candidates: candidates,
+          onSelectByList: (zoneId) {
+            Navigator.pop(context);
+            final zone = _cachedMapZones?.where((z) => z.zoneId == zoneId).firstOrNull;
+            if (zone != null) {
+              ref.read(selectedZoneIdProvider.notifier).state = zoneId;
+              _openParkingCard(zone, fromResults: true);
+            } else {
+               _buildRouteForZone(zoneId);
+            }
+          },
+          onSelectOnMap: () {
+            Navigator.pop(context);
+            setState(() => _isSelectingOnMap = true);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(ref.read(l10nProvider).pickZoneOnMap)),
+            );
+          },
+          onGo: (candidate) {
+             Navigator.pop(context);
+             _startInAppNavigation(
+               zoneId: candidate.zoneId,
+               toLat: candidate.routePolyline?.last.latitude ?? 0, // Need accurate coord
+               toLon: candidate.routePolyline?.last.longitude ?? 0,
+             );
+          },
+        ),
+      ),
+    );
+    _isCandidatesSheetOpen = false;
   }
 
   void _onClusterTap(_, Cluster cluster) {
@@ -308,14 +408,20 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     );
   }
 
-  List<MapObject> _zoneObjectsFor(List<Zone> zones, Set<int> candidateIds) {
+  List<MapObject> _zoneObjectsFor(
+    List<Zone> zones,
+    Set<int> candidateIds,
+    int? selectedId,
+  ) {
     if (!identical(_cachedMapZones, zones) ||
-        !setEquals(_cachedCandidateIds, candidateIds)) {
+        !setEquals(_cachedCandidateIds, candidateIds) ||
+        _activeRouteZoneId != selectedId) {
       _cachedMapZones = zones;
       _cachedCandidateIds = Set.unmodifiable(candidateIds);
       _cachedZoneObjects = buildZoneMapObjects(
         zones: zones,
-        highlightedIds: candidateIds,
+        resultIds: candidateIds,
+        selectedId: selectedId,
         onTap: _onZoneTap,
       );
       _cachedZoneLabels = null;
@@ -798,31 +904,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         },
         candidates: (candidates) async {
           if (_isCandidatesSheetOpen || candidates.isEmpty) return;
-          _isCandidatesSheetOpen = true;
-          await showModalBottomSheet(
-            context: context,
-            isScrollControlled: true,
-            builder: (_) => PointerInterceptor(
-              intercepting: kIsWeb,
-              child: CandidatesSheet(
-                candidates: candidates,
-                onSelectByList: (zoneId) {
-                  Navigator.pop(context);
-                  _buildRouteForZone(zoneId);
-                },
-                onSelectOnMap: () {
-                  Navigator.pop(context);
-                  setState(() => _isSelectingOnMap = true);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(ref.read(l10nProvider).pickZoneOnMap),
-                    ),
-                  );
-                },
-              ),
-            ),
-          );
-          _isCandidatesSheetOpen = false;
+          _showCandidatesSheet();
         },
         routePreview: (route) async {
           if (_isRouteSheetOpen) return;
@@ -861,6 +943,34 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             _activeRouteZoneId = route.selectedZoneId;
           });
 
+          if (_routePolyline != null && _routePolyline!.length >= 2) {
+            double minLat = _routePolyline![0].latitude;
+            double maxLat = _routePolyline![0].latitude;
+            double minLon = _routePolyline![0].longitude;
+            double maxLon = _routePolyline![0].longitude;
+            for (final p in _routePolyline!) {
+              if (p.latitude \u003c minLat) minLat = p.latitude;
+              if (p.latitude \u003e maxLat) maxLat = p.latitude;
+              if (p.longitude \u003c minLon) minLon = p.longitude;
+              if (p.longitude \u003e maxLon) maxLon = p.longitude;
+            }
+            final bounds = BoundingBox(
+              southWest: Point(latitude: minLat, longitude: minLon),
+              northEast: Point(latitude: maxLat, longitude: maxLon),
+            );
+
+            if (kIsWeb) {
+               _webMapController.move((minLat + maxLat) / 2, (minLon + maxLon) / 2, 14);
+            } else {
+              await _mapController?.moveCamera(
+                CameraUpdate.newGeometry(
+                  Geometry.fromBoundingBox(bounds),
+                ),
+                animation: const MapAnimation(duration: 0.8),
+              );
+            }
+          }
+
           if (!context.mounted) return;
           await showModalBottomSheet(
             context: context,
@@ -892,7 +1002,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     );
     _candidateIds = candidateIds;
 
-    final zoneObjects = _zoneObjectsFor(zones, candidateIds);
+    final selectedId = ref.watch(selectedZoneIdProvider);
+
+    final zoneObjects = _zoneObjectsFor(zones, candidateIds, selectedId);
     final zoneLabels = _zoneLabelsFor(zones);
 
     final mapObjects = <MapObject>[
@@ -901,8 +1013,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         PolylineMapObject(
           mapId: const MapObjectId('route_polyline'),
           polyline: Polyline(points: _routePolyline!),
-          strokeColor: Colors.blue,
-          strokeWidth: 5,
+          strokeColor: Colors.blue.withValues(alpha: 0.8),
+          strokeWidth: 8,
+          outlineColor: Colors.white.withValues(alpha: 0.6),
+          outlineWidth: 2,
         ),
       if (_activeRouteZoneId != null)
         ...buildHighlightZone(zones, _activeRouteZoneId!),
@@ -943,7 +1057,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           icon: PlacemarkIcon.single(
             PlacemarkIconStyle(
               image: BitmapDescriptor.fromBytes(_destinationPinBytes!),
-              scale: 1.0,
+              scale: 0.4,
+              anchor: const Offset(0.5, 0.9),
             ),
           ),
         ),

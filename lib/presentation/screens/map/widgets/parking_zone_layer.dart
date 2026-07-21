@@ -30,19 +30,29 @@ Future<Uint8List> _cachedClusterBitmap(
 List<MapObject> buildZoneMapObjects({
   required List<Zone> zones,
   required void Function(Zone) onTap,
-  Set<int> highlightedIds = const {},
+  Set<int> resultIds = const {},
+  int? selectedId,
 }) {
   final result = <MapObject>[];
+  final hasResults = resultIds.isNotEmpty;
+
   for (final zone in zones) {
     if (_isDegenerate(zone.geometry)) continue;
-    final color = zoneColor(zone);
-    final highlighted = highlightedIds.contains(zone.zoneId);
+
+    var color = zoneColor(zone);
+    final isResult = resultIds.contains(zone.zoneId);
+    final isSelected = zone.zoneId == selectedId;
+
+    if (hasResults && !isResult && !isSelected) {
+      color = color.withValues(alpha: 0.3);
+    }
+
     if (zone.zoneType == ZoneType.parallel) {
       result.add(
-        _buildParallelLine(zone, color, onTap, highlighted: highlighted),
+        _buildParallelLine(zone, color, onTap, highlighted: isSelected),
       );
     } else {
-      result.add(_buildPolygon(zone, color, onTap, highlighted: highlighted));
+      result.add(_buildPolygon(zone, color, onTap, highlighted: isSelected));
     }
   }
   return result;
