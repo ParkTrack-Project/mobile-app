@@ -61,7 +61,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int _offRouteSamples = 0;
   FollowMode _followMode = FollowMode.courseUp;
 
-  Point? _lastRawPos;
   Point? _targetDisplayPos;
   double? _targetHeading;
   Point? _currentDisplayPos;
@@ -105,7 +104,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _targetDisplayPos = initial;
     _currentDisplayHeading = 0;
     _targetHeading = 0;
-    _lastRawPos = initial;
 
     state = NavigationData(
       zoneId: zoneId,
@@ -194,7 +192,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
 
   void _onPosition(Position pos) {
     final rawPos = Point(latitude: pos.latitude, longitude: pos.longitude);
-    _lastRawPos = rawPos;
     
     final preparedRoute = _preparedRoute;
     if (preparedRoute == null || !preparedRoute.isValid) return;

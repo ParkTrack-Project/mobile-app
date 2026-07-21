@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/navigation_deeplink.dart';
 import '../../../../domain/models/route_result.dart';
 import '../../../../core/localization/app_localizations.dart';
