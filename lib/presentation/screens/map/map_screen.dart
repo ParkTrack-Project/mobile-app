@@ -1211,15 +1211,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     return true;
   }
 
-  ManeuverArrow? _maneuverArrow(NavigationData? navigation) {
-    final turn = navigation?.nextTurn;
-    if (turn == null || navigation!.isOffRoute) return null;
-    final input = (turn: turn, zoom: _maneuverZoomStep);
-    if (input != _cachedManeuverInput) {
-      _cachedManeuverInput = input;
-      _cachedManeuver = turn.arrowAtZoom(input.zoom / 8);
-    }
-    return _cachedManeuver;
+  List<List<Point>> _maneuverPaths(NavigationData? navigation) {
+    if (navigation == null || navigation.isOffRoute) return const [];
+    return navigation.nextTurn?.arrowAtZoom(_maneuverZoomStep / 8) ?? const [];
   }
 
   void _onCameraPositionChanged(
@@ -1241,9 +1235,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
       if (reason == CameraUpdateReason.gestures) {
         _pauseNavigationFollow(finished: cameraUpdateFinished);
       }
-      if (_navigationFollowing &&
-          _navigationHeadingUp &&
-          (position.azimuth - previousAzimuth).abs() > 0.01) {
+      if ((maneuverZoomChanged && navigation.nextTurn != null) ||
+          (_navigationFollowing &&
+              _navigationHeadingUp &&
+              (position.azimuth - previousAzimuth).abs() > 0.01)) {
         _dynamicMapRevision.value++;
       }
     }
@@ -2959,18 +2954,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
             outlineWidth: 1.5,
             zIndex: 30,
           ),
-      if (navState != null && !navState.isOffRoute)
-        for (final (index, path)
-            in (navState.nextTurn?.arrow ?? const <List<Point>>[]).indexed)
-          PolylineMapObject(
-            mapId: MapObjectId('navigation_maneuver_$index'),
-            polyline: Polyline(points: path),
-            strokeColor: Colors.white,
-            strokeWidth: 3.5,
-            outlineColor: const Color(0xff263945),
-            outlineWidth: 0.5,
-            zIndex: 32,
-          ),
       if (_activeRouteZoneId != null &&
           _activeRouteZoneId != selectedMarkerZoneId)
         ...buildHighlightZone(
@@ -2998,25 +2981,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
           : _deviceHeading ?? _validUserHeading(managedAndroidPosition) ?? 0;
       final maneuver = _maneuverArrow(navState);
       return <MapObject>[
-        if (maneuver != null) ...[
+        for (final (index, path) in _maneuverPaths(navState).indexed)
           PolylineMapObject(
-            mapId: const MapObjectId('navigation_maneuver_shaft'),
-            polyline: Polyline(points: maneuver.shaft),
+            mapId: MapObjectId('navigation_maneuver_$index'),
+            polyline: Polyline(points: path),
             strokeColor: Colors.white,
-            strokeWidth: 4.5,
+            strokeWidth: 3.5,
+            outlineColor: const Color(0xff263945),
+            outlineWidth: 0.5,
             zIndex: 32,
           ),
-          PolygonMapObject(
-            mapId: const MapObjectId('navigation_maneuver_head'),
-            polygon: Polygon(
-              outerRing: LinearRing(points: maneuver.head),
-              innerRings: const [],
-            ),
-            fillColor: Colors.white,
-            strokeWidth: 0,
-            zIndex: 33,
-          ),
-        ],
         if (managedAndroidPoint != null &&
             managedAndroidAccuracy != null &&
             shouldShowUserLocationAccuracyCircle(
@@ -3207,9 +3181,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 route: isNavigating ? null : _routePolyline,
                 navigationLines: navState?.lines ?? const [],
                 navigationMotionPath: _navigationMotionPath,
-                navigationManeuver: navState != null && !navState.isOffRoute
-                    ? navState.nextTurn?.arrow ?? const []
-                    : const [],
+                navigationManeuver: _maneuverPaths(navState),
                 activeRouteZoneId: _activeRouteZoneId,
                 userLatitude: isNavigating ? null : _userPosition?.latitude,
                 userLongitude: isNavigating ? null : _userPosition?.longitude,

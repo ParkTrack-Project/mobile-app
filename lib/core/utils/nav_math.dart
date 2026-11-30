@@ -17,8 +17,14 @@ enum TurnDirection {
 class NavTurn {
   final TurnDirection direction;
   final double distanceMeters;
-  final List<List<Point>> arrow;
-  const NavTurn(this.direction, this.distanceMeters, {this.arrow = const []});
+  final List<List<Point>> Function(double zoom)? _arrowAtZoom;
+
+  const NavTurn(this.direction, this.distanceMeters) : _arrowAtZoom = null;
+
+  NavTurn._(this.direction, this.distanceMeters, this._arrowAtZoom);
+
+  List<List<Point>> arrowAtZoom(double zoom) =>
+      _arrowAtZoom?.call(zoom) ?? const [];
 }
 
 enum RouteTraffic {
@@ -166,10 +172,10 @@ class PreparedRoute {
       if (turn.pointIndex < match.segment + 1) continue;
       final distance = remaining - _remainingAtPoint[turn.pointIndex];
       if (distance > 3000) return null;
-      return NavTurn(
+      return NavTurn._(
         turn.direction,
         max(0, distance),
-        arrow: _maneuverArrow(turn.pointIndex, remaining),
+        (zoom) => _maneuverArrow(turnIndex, remaining, zoom),
       );
     }
     return null;
@@ -201,10 +207,34 @@ class PreparedRoute {
     return lines;
   }
 
-  List<List<Point>> _maneuverArrow(int index, double remaining) {
+  List<List<Point>> _maneuverArrow(
+    int turnIndex,
+    double remaining,
+    double zoom,
+  ) {
+    final index = _turns[turnIndex].pointIndex;
     final turn = _remainingAtPoint[index];
-    final startDistance = min(remaining, turn + 16);
-    final endDistance = max(0.0, turn - 12);
+    final metersPerPixel =
+        2 *
+        pi *
+        _kEarthRadius *
+        cos(points[index].latitude * pi / 180) /
+        (256 * pow(2, zoom));
+    if (!metersPerPixel.isFinite || metersPerPixel <= 0) return const [];
+
+    final previousTurnDistance = turnIndex == 0
+        ? totalDistance
+        : _remainingAtPoint[_turns[turnIndex - 1].pointIndex];
+    final nextTurnDistance = turnIndex + 1 == _turns.length
+        ? 0.0
+        : _remainingAtPoint[_turns[turnIndex + 1].pointIndex];
+    final startDistance = min(
+      min(remaining, previousTurnDistance),
+      turn + 21 * metersPerPixel,
+    );
+    final endDistance = max(nextTurnDistance, turn - 17 * metersPerPixel);
+    // At overview scales, a short leg cannot fit a readable arrowhead.
+    if (turn - endDistance < 10 * metersPerPixel) return const [];
     final pointsAlongTurn = <Point>[
       _pointAtRemainingDistance(startDistance, index),
     ];
@@ -223,9 +253,9 @@ class PreparedRoute {
     return [
       pointsAlongTurn,
       [
-        _pointAlongBearing(tip, bearing + 145, 7),
+        _pointAlongBearing(tip, bearing + 145, 8 * metersPerPixel),
         tip,
-        _pointAlongBearing(tip, bearing - 145, 7),
+        _pointAlongBearing(tip, bearing - 145, 8 * metersPerPixel),
       ],
     ];
   }
