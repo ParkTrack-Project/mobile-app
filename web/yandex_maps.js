@@ -1038,13 +1038,16 @@
     entry.userAnimationFrame = requestAnimationFrame(tick);
   }
 
-  function navigationLineProperties(coordinates, color, width, outerWidth) {
+  function navigationLineProperties(coordinates, color, width, outerWidth, zIndex = 30) {
     return {
       geometry: { type: 'LineString', coordinates },
-      style: { stroke: [
-        { color, width },
-        { color: '#263945', width: outerWidth }
-      ] }
+      style: {
+        zIndex,
+        stroke: [
+          { color, width },
+          { color: '#263945', width: outerWidth }
+        ]
+      }
     };
   }
 
@@ -1116,12 +1119,12 @@
     if (!entry.map || !renderingApi) return;
     const features = entry.navigationFeatures;
     const activeKeys = new Set();
-    const updateLine = (key, coordinates, color, width, outerWidth) => {
+    const updateLine = (key, coordinates, color, width, outerWidth, zIndex) => {
       activeKeys.add(key);
       const signature = JSON.stringify([coordinates, color]);
       const existing = features.get(key);
       if (existing?.signature === signature) return;
-      const props = navigationLineProperties(coordinates, color, width, outerWidth);
+      const props = navigationLineProperties(coordinates, color, width, outerWidth, zIndex);
       if (existing) {
         updateMapObject(existing.object, props);
         existing.signature = signature;
@@ -1136,7 +1139,7 @@
       updateLine(`route-${segment}`, coordinates, color, 9, 12);
     }
     (state.navigationManeuver || []).forEach((coordinates, index) => {
-      updateLine(`maneuver-${index}`, coordinates, '#ffffff', 3.5, 4.5);
+      updateLine(`maneuver-${index}`, coordinates, '#ffffff', 3.5, 4.5, 32);
     });
     for (const [key, feature] of features) {
       if (!activeKeys.has(key)) {
