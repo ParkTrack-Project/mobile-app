@@ -1,6 +1,6 @@
 import 'yandex_web_route_models.dart';
 
-Future<YandexWebRoute?> requestYandexWebRoute({
+Future<YandexRoute?> requestYandexWebRoute({
   required double fromLatitude,
   required double fromLongitude,
   required double toLatitude,

@@ -13,7 +13,7 @@ external JSPromise<JSString> _requestRoute(
   JSNumber toLongitude,
 );
 
-Future<YandexWebRoute?> requestYandexWebRoute({
+Future<YandexRoute?> requestYandexWebRoute({
   required double fromLatitude,
   required double fromLongitude,
   required double toLatitude,
@@ -37,7 +37,7 @@ Future<YandexWebRoute?> requestYandexWebRoute({
       })
       .toList(growable: false);
   if (points.length < 2) return null;
-  return YandexWebRoute(
+  return YandexRoute(
     points: points,
     durationSeconds: (value['duration'] as num?)?.toDouble() ?? 0,
     distanceMeters: (value['distance'] as num?)?.toDouble() ?? 0,

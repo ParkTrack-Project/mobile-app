@@ -265,7 +265,10 @@ class PreferredLocationService {
 
     if (_preferAndroidNetwork) {
       _debugLog('watch source=android-network-first');
-      yield* _watchAndroidPositions(settings);
+      yield* _watchAndroidPositions(
+        settings,
+        fallbackOnSilence: preferNetworkInitialFix,
+      );
       return;
     }
 
@@ -278,7 +281,10 @@ class PreferredLocationService {
         });
   }
 
-  Stream<Position> _watchAndroidPositions(LocationSettings fallbackSettings) {
+  Stream<Position> _watchAndroidPositions(
+    LocationSettings fallbackSettings, {
+    required bool fallbackOnSilence,
+  }) {
     late final StreamController<Position> controller;
     StreamSubscription<NetworkPositionUpdate>? networkSubscription;
     StreamSubscription<Position>? fallbackSubscription;
@@ -370,6 +376,7 @@ class PreferredLocationService {
         unawaited(cancelFallbackSubscription());
         unawaited(_rememberNetwork(position!));
         if (!controller.isClosed) controller.add(position);
+        if (fallbackOnSilence) armFallback();
         return;
       }
 
@@ -379,7 +386,7 @@ class PreferredLocationService {
         return;
       }
 
-      if (hasNetworkPosition && !fallbackActive) {
+      if (hasNetworkPosition && !fallbackActive && !fallbackOnSilence) {
         _debugLog('watch network silent providerAvailable=true stale=false');
         fallbackTimer?.cancel();
       }

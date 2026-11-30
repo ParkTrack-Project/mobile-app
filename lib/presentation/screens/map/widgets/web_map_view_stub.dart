@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
+import '../../../../core/utils/nav_math.dart';
 import '../../../../domain/models/zone.dart';
 import 'web_map_types.dart';
 
@@ -25,6 +26,11 @@ class WebMapView extends StatelessWidget {
     this.navigationLatitude,
     this.navigationLongitude,
     this.navigationHeading,
+    this.navigationHeadingUp = false,
+    this.navigationLines = const [],
+    this.navigationManeuver = const [],
+    this.navigationMotionPath = const [],
+    this.onDeviceHeading,
     this.destinationLatitude,
     this.destinationLongitude,
   });
@@ -47,6 +53,11 @@ class WebMapView extends StatelessWidget {
   final double? navigationLatitude;
   final double? navigationLongitude;
   final double? navigationHeading;
+  final bool navigationHeadingUp;
+  final List<NavigationRouteLine> navigationLines;
+  final List<List<Point>> navigationManeuver;
+  final List<Point> navigationMotionPath;
+  final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
   final double? destinationLongitude;
 

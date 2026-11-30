@@ -186,7 +186,7 @@ class _RoutePreviewSheetState extends ConsumerState<RoutePreviewSheet> {
                   label: s.fromYou,
                   value: [
                     if (routeDistance != null)
-                      formatNavDistance(routeDistance, s),
+                      formatPreviewDistance(routeDistance, s),
                     if (routeDuration != null)
                       formatNavDuration(routeDuration, s),
                   ].join(' • '),
@@ -196,7 +196,7 @@ class _RoutePreviewSheetState extends ConsumerState<RoutePreviewSheet> {
                   icon: Icons.directions_walk,
                   label: s.toDestination,
                   value: [
-                    formatNavDistance(destinationDistance, s),
+                    formatPreviewDistance(destinationDistance, s),
                     ?formatParkingWalkingDuration(destinationDistance, s),
                   ].join(' • '),
                 ),

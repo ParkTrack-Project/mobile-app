@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
+import '../../../../core/utils/nav_math.dart';
 import '../../../../domain/models/zone.dart';
 import 'parking_zone_layer.dart';
 import 'web_map_types.dart';
@@ -20,6 +21,7 @@ external void _createYandexMap(
   JSFunction zoneTapCallback,
   JSFunction mapTapCallback,
   JSFunction errorCallback,
+  JSFunction headingCallback,
 );
 
 @JS('parkTrackYandexMaps.update')
@@ -132,6 +134,11 @@ class WebMapView extends StatefulWidget {
     this.navigationLatitude,
     this.navigationLongitude,
     this.navigationHeading,
+    this.navigationHeadingUp = false,
+    this.navigationLines = const [],
+    this.navigationManeuver = const [],
+    this.navigationMotionPath = const [],
+    this.onDeviceHeading,
     this.destinationLatitude,
     this.destinationLongitude,
   });
@@ -154,6 +161,11 @@ class WebMapView extends StatefulWidget {
   final double? navigationLatitude;
   final double? navigationLongitude;
   final double? navigationHeading;
+  final bool navigationHeadingUp;
+  final List<NavigationRouteLine> navigationLines;
+  final List<List<Point>> navigationManeuver;
+  final List<Point> navigationMotionPath;
+  final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
   final double? destinationLongitude;
 
@@ -243,6 +255,13 @@ class _WebMapViewState extends State<WebMapView> {
         oldWidget.navigationLatitude != widget.navigationLatitude ||
         oldWidget.navigationLongitude != widget.navigationLongitude ||
         oldWidget.navigationHeading != widget.navigationHeading ||
+        oldWidget.navigationHeadingUp != widget.navigationHeadingUp ||
+        !identical(oldWidget.navigationLines, widget.navigationLines) ||
+        !identical(oldWidget.navigationManeuver, widget.navigationManeuver) ||
+        !identical(
+          oldWidget.navigationMotionPath,
+          widget.navigationMotionPath,
+        ) ||
         oldWidget.destinationLatitude != widget.destinationLatitude ||
         oldWidget.destinationLongitude != widget.destinationLongitude;
   }
@@ -374,6 +393,9 @@ class _WebMapViewState extends State<WebMapView> {
         debugPrint('Yandex Maps Error: ${error.toDart}');
         widget.onError(error.toDart);
       }).toJS,
+      ((JSNumber heading) => widget.onDeviceHeading?.call(
+        heading.toDartDouble,
+      )).toJS,
     );
     _updateMap();
   }
@@ -428,9 +450,22 @@ class _WebMapViewState extends State<WebMapView> {
         ? [
             widget.navigationLatitude,
             widget.navigationLongitude,
-            widget.navigationHeading ?? 0,
+            widget.navigationHeading,
+            widget.navigationHeadingUp,
           ]
         : null,
+    'navigationLines': [
+      for (final line in widget.navigationLines)
+        [
+          line.startSegment,
+          '#${(line.traffic.argb & 0x00ffffff).toRadixString(16).padLeft(6, '0')}',
+          _mapCoordinates(line.points),
+        ],
+    ],
+    'navigationMotionPath': _mapCoordinates(widget.navigationMotionPath),
+    'navigationManeuver': [
+      for (final path in widget.navigationManeuver) _mapCoordinates(path),
+    ],
     'destination':
         widget.destinationLatitude != null &&
             widget.destinationLongitude != null
@@ -508,6 +543,10 @@ class _WebMapViewState extends State<WebMapView> {
     final rgb = (value & 0xFFFFFF).toRadixString(16).padLeft(6, '0');
     return '#$rgb$alpha';
   }
+
+  List<List<double>> _mapCoordinates(List<Point> points) => [
+    for (final point in points) [point.longitude, point.latitude],
+  ];
 
   List<List<double>>? _routeState() {
     if (identical(_serializedRouteSource, widget.route)) {
