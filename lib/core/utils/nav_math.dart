@@ -17,14 +17,20 @@ enum TurnDirection {
 class NavTurn {
   final TurnDirection direction;
   final double distanceMeters;
-  final List<List<Point>> Function(double zoom)? _arrowAtZoom;
+  final ManeuverArrow? Function(double zoom)? _arrowAtZoom;
 
   const NavTurn(this.direction, this.distanceMeters) : _arrowAtZoom = null;
 
   NavTurn._(this.direction, this.distanceMeters, this._arrowAtZoom);
 
-  List<List<Point>> arrowAtZoom(double zoom) =>
-      _arrowAtZoom?.call(zoom) ?? const [];
+  ManeuverArrow? arrowAtZoom(double zoom) => _arrowAtZoom?.call(zoom);
+}
+
+class ManeuverArrow {
+  const ManeuverArrow({required this.shaft, required this.head});
+
+  final List<Point> shaft;
+  final List<Point> head;
 }
 
 enum RouteTraffic {
@@ -207,11 +213,7 @@ class PreparedRoute {
     return lines;
   }
 
-  List<List<Point>> _maneuverArrow(
-    int turnIndex,
-    double remaining,
-    double zoom,
-  ) {
+  ManeuverArrow? _maneuverArrow(int turnIndex, double remaining, double zoom) {
     final index = _turns[turnIndex].pointIndex;
     final turn = _remainingAtPoint[index];
     final metersPerPixel =
@@ -220,7 +222,7 @@ class PreparedRoute {
         _kEarthRadius *
         cos(points[index].latitude * pi / 180) /
         (256 * pow(2, zoom));
-    if (!metersPerPixel.isFinite || metersPerPixel <= 0) return const [];
+    if (!metersPerPixel.isFinite || metersPerPixel <= 0) return null;
 
     final previousTurnDistance = turnIndex == 0
         ? totalDistance
@@ -234,7 +236,9 @@ class PreparedRoute {
     );
     final endDistance = max(nextTurnDistance, turn - 17 * metersPerPixel);
     // At overview scales, a short leg cannot fit a readable arrowhead.
-    if (turn - endDistance < 10 * metersPerPixel) return const [];
+    if (turn - endDistance < 12 * metersPerPixel) return null;
+    final headBaseDistance = endDistance + 10 * metersPerPixel;
+    final shaftEndDistance = endDistance + 8 * metersPerPixel;
     final pointsAlongTurn = <Point>[
       _pointAtRemainingDistance(startDistance, index),
     ];
@@ -244,20 +248,21 @@ class PreparedRoute {
     }
     for (var i = first; i < points.length; i++) {
       final distance = _remainingAtPoint[i];
-      if (distance <= endDistance) break;
+      if (distance <= shaftEndDistance) break;
       if (distance < startDistance) pointsAlongTurn.add(points[i]);
     }
     final tip = _pointAtRemainingDistance(endDistance, index);
-    final bearing = navBearingDeg(pointsAlongTurn.last, tip);
-    pointsAlongTurn.add(tip);
-    return [
-      pointsAlongTurn,
-      [
-        _pointAlongBearing(tip, bearing + 145, 8 * metersPerPixel),
+    final base = _pointAtRemainingDistance(headBaseDistance, index);
+    final bearing = navBearingDeg(base, tip);
+    pointsAlongTurn.add(_pointAtRemainingDistance(shaftEndDistance, index));
+    return ManeuverArrow(
+      shaft: pointsAlongTurn,
+      head: [
         tip,
-        _pointAlongBearing(tip, bearing - 145, 8 * metersPerPixel),
+        _pointAlongBearing(base, bearing - 90, 6 * metersPerPixel),
+        _pointAlongBearing(base, bearing + 90, 6 * metersPerPixel),
       ],
-    ];
+    );
   }
 
   Point _pointAtRemainingDistance(double distance, int hint) {

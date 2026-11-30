@@ -66,8 +66,11 @@ void main() {
       expect(turn, isNotNull);
       expect(turn!.direction, TurnDirection.right);
       expect(turn.distanceMeters, closeTo(89, 2));
-      expect(turn.arrowAtZoom(17).first, contains(route.points[1]));
-      expect(turn.arrowAtZoom(17).last[1], turn.arrowAtZoom(17).first.last);
+      final arrow = turn.arrowAtZoom(17)!;
+      expect(arrow.shaft, contains(route.points[1]));
+      expect(arrow.head, hasLength(3));
+      expect(arrow.shaft.last.longitude, greaterThan(arrow.head[1].longitude));
+      expect(arrow.shaft.last.longitude, lessThan(arrow.head.first.longitude));
     });
 
     test('keeps the maneuver arrow the same screen size across zooms', () {
@@ -77,14 +80,14 @@ void main() {
         Point(latitude: 0.003, longitude: 0.003),
       ]);
       final turn = route.nextTurn(route.match(route.points.first))!;
-      final overview = turn.arrowAtZoom(15);
-      final close = turn.arrowAtZoom(19);
+      final overview = turn.arrowAtZoom(15)!;
+      final close = turn.arrowAtZoom(19)!;
 
-      expect(overview.first, contains(route.points[1]));
-      expect(close.first, contains(route.points[1]));
+      expect(overview.shaft, contains(route.points[1]));
+      expect(close.shaft, contains(route.points[1]));
       expect(
-        navDistanceM(overview.last.first, overview.last[1]) /
-            navDistanceM(close.last.first, close.last[1]),
+        navDistanceM(overview.head[1], overview.head[2]) /
+            navDistanceM(close.head[1], close.head[2]),
         closeTo(16, 0.01),
       );
     });
@@ -100,10 +103,9 @@ void main() {
         ]);
         final turn = route.nextTurn(route.match(route.points.first))!;
 
-        expect(turn.arrowAtZoom(15), isEmpty);
-        final close = turn.arrowAtZoom(17);
-        expect(close, hasLength(2));
-        expect(navDistanceM(close.first.last, route.points[2]), lessThan(0.01));
+        expect(turn.arrowAtZoom(15), isNull);
+        final close = turn.arrowAtZoom(17)!;
+        expect(navDistanceM(close.head.first, route.points[2]), lessThan(0.01));
       },
     );
 

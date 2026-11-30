@@ -1223,9 +1223,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     return true;
   }
 
-  List<List<Point>> _maneuverPaths(NavigationData? navigation) {
-    if (navigation == null || navigation.isOffRoute) return const [];
-    return navigation.nextTurn?.arrowAtZoom(_maneuverZoomStep / 8) ?? const [];
+  ManeuverArrow? _maneuverArrow(NavigationData? navigation) {
+    if (navigation == null || navigation.isOffRoute) return null;
+    return navigation.nextTurn?.arrowAtZoom(_maneuverZoomStep / 8);
   }
 
   void _onCameraPositionChanged(
@@ -2993,16 +2993,25 @@ class _MapScreenState extends ConsumerState<MapScreen>
           : _deviceHeading ?? _validUserHeading(managedAndroidPosition) ?? 0;
       final maneuver = _maneuverArrow(navState);
       return <MapObject>[
-        for (final (index, path) in _maneuverPaths(navState).indexed)
+        if (maneuver != null) ...[
           PolylineMapObject(
-            mapId: MapObjectId('navigation_maneuver_$index'),
-            polyline: Polyline(points: path),
+            mapId: const MapObjectId('navigation_maneuver_shaft'),
+            polyline: Polyline(points: maneuver.shaft),
             strokeColor: Colors.white,
-            strokeWidth: 3.5,
-            outlineColor: const Color(0xff263945),
-            outlineWidth: 0.5,
+            strokeWidth: 4.5,
             zIndex: 32,
           ),
+          PolygonMapObject(
+            mapId: const MapObjectId('navigation_maneuver_head'),
+            polygon: Polygon(
+              outerRing: LinearRing(points: maneuver.head),
+              innerRings: const [],
+            ),
+            fillColor: Colors.white,
+            strokeWidth: 0,
+            zIndex: 33,
+          ),
+        ],
         if (managedAndroidPoint != null &&
             managedAndroidAccuracy != null &&
             shouldShowUserLocationAccuracyCircle(
@@ -3193,7 +3202,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 route: isNavigating ? null : _routePolyline,
                 navigationLines: navState?.lines ?? const [],
                 navigationMotionPath: _navigationMotionPath,
-                navigationManeuver: _maneuverPaths(navState),
+                navigationManeuver: _maneuverArrow(navState),
                 activeRouteZoneId: _activeRouteZoneId,
                 userLatitude: isNavigating ? null : _userPosition?.latitude,
                 userLongitude: isNavigating ? null : _userPosition?.longitude,
