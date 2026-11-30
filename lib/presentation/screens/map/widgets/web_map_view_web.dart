@@ -136,7 +136,7 @@ class WebMapView extends StatefulWidget {
     this.navigationHeading,
     this.navigationHeadingUp = false,
     this.navigationLines = const [],
-    this.navigationManeuver = const [],
+    this.navigationManeuver,
     this.navigationMotionPath = const [],
     this.onDeviceHeading,
     this.destinationLatitude,
@@ -163,7 +163,7 @@ class WebMapView extends StatefulWidget {
   final double? navigationHeading;
   final bool navigationHeadingUp;
   final List<NavigationRouteLine> navigationLines;
-  final List<List<Point>> navigationManeuver;
+  final ManeuverArrow? navigationManeuver;
   final List<Point> navigationMotionPath;
   final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
@@ -463,9 +463,13 @@ class _WebMapViewState extends State<WebMapView> {
         ],
     ],
     'navigationMotionPath': _mapCoordinates(widget.navigationMotionPath),
-    'navigationManeuver': [
-      for (final path in widget.navigationManeuver) _mapCoordinates(path),
-    ],
+    'navigationManeuver': switch (widget.navigationManeuver) {
+      final arrow? => {
+        'shaft': _mapCoordinates(arrow.shaft),
+        'head': _mapCoordinates([...arrow.head, arrow.head.first]),
+      },
+      null => null,
+    },
     'destination':
         widget.destinationLatitude != null &&
             widget.destinationLongitude != null

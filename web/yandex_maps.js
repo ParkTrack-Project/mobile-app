@@ -1122,12 +1122,11 @@
     if (!entry.map || !renderingApi) return;
     const features = entry.navigationFeatures;
     const activeKeys = new Set();
-    const updateLine = (key, coordinates, color, width, outerWidth, zIndex) => {
+    const updateFeature = (key, props) => {
       activeKeys.add(key);
-      const signature = JSON.stringify([coordinates, color]);
+      const signature = JSON.stringify(props);
       const existing = features.get(key);
       if (existing?.signature === signature) return;
-      const props = navigationLineProperties(coordinates, color, width, outerWidth, zIndex);
       if (existing) {
         updateMapObject(existing.object, props);
         existing.signature = signature;
@@ -1139,11 +1138,25 @@
     };
 
     for (const [segment, color, coordinates] of state.navigationLines || []) {
-      updateLine(`route-${segment}`, coordinates, color, 9, 12);
+      updateFeature(`route-${segment}`, navigationLineProperties(coordinates, color, 9, 12));
     }
-    (state.navigationManeuver || []).forEach((coordinates, index) => {
-      updateLine(`maneuver-${index}`, coordinates, '#ffffff', 3.5, 4.5, 32);
-    });
+    const maneuver = state.navigationManeuver;
+    if (maneuver) {
+      updateFeature('maneuver-shaft', {
+        geometry: { type: 'LineString', coordinates: maneuver.shaft },
+        style: { zIndex: 32, simplificationRate: 0, stroke: [{ color: '#ffffff', width: 4.5 }] }
+      });
+      updateFeature('maneuver-head', {
+        geometry: { type: 'Polygon', coordinates: [maneuver.head] },
+        disableRoundCoordinates: true,
+        style: {
+          zIndex: 33,
+          simplificationRate: 0,
+          fill: '#ffffff',
+          stroke: [{ color: 'transparent', width: 0 }]
+        }
+      });
+    }
     for (const [key, feature] of features) {
       if (!activeKeys.has(key)) {
         removeMapObject(entry, feature.object);
