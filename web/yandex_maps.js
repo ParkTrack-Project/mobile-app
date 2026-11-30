@@ -537,7 +537,10 @@
         return;
       }
       entry.deviceHeading = heading;
-      entry.onHeading?.(heading);
+      if (entry.onHeading) {
+        entry.onHeading(heading);
+        return;
+      }
       entry.positionSignature = null;
       if (entry.latestState) renderPositions(entry, entry.latestState);
     };
