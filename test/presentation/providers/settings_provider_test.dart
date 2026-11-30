@@ -7,10 +7,19 @@ import 'package:mobile/presentation/providers/settings_provider.dart';
 
 class _DelayedSettingsStorage extends SettingsStorage {
   final saveCompleter = Completer<void>();
+  final themeWrite = Completer<void>();
+  final themeRead = Completer<ThemeMode>();
+  final savedThemes = <ThemeMode>[];
   String? savedLanguage;
 
   @override
-  Future<ThemeMode> getThemeMode() async => ThemeMode.system;
+  Future<ThemeMode> getThemeMode() => themeRead.future;
+
+  @override
+  Future<void> saveThemeMode(ThemeMode mode) async {
+    savedThemes.add(mode);
+    await themeWrite.future;
+  }
 
   @override
   Future<String?> getLanguage() async => null;
@@ -24,7 +33,8 @@ class _DelayedSettingsStorage extends SettingsStorage {
 
 void main() {
   test('updates locale before persistence completes', () async {
-    final storage = _DelayedSettingsStorage();
+    final storage = _DelayedSettingsStorage()
+      ..themeRead.complete(ThemeMode.system);
     final notifier = SettingsNotifier(storage);
     await Future<void>.delayed(Duration.zero);
 
@@ -36,4 +46,27 @@ void main() {
     await pendingSave;
     notifier.dispose();
   });
+
+  test(
+    'applies theme immediately and persists rapid changes in order',
+    () async {
+      final storage = _DelayedSettingsStorage();
+      final notifier = SettingsNotifier(storage);
+
+      final dark = notifier.setThemeMode(ThemeMode.dark);
+      expect(notifier.state.themeMode, ThemeMode.dark);
+      final light = notifier.setThemeMode(ThemeMode.light);
+      expect(notifier.state.themeMode, ThemeMode.light);
+
+      storage.themeRead.complete(ThemeMode.system);
+      await Future<void>.delayed(Duration.zero);
+      expect(notifier.state.themeMode, ThemeMode.light);
+      expect(storage.savedThemes, [ThemeMode.dark]);
+
+      storage.themeWrite.complete();
+      await Future.wait([dark, light]);
+      expect(storage.savedThemes, [ThemeMode.dark, ThemeMode.light]);
+      notifier.dispose();
+    },
+  );
 }
