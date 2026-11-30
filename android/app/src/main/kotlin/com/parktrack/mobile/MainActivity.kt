@@ -2,6 +2,7 @@ package com.parktrack.mobile
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -10,11 +11,13 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.Surface
 import androidx.core.view.WindowCompat
@@ -90,6 +93,24 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getNetworkPosition" -> getNetworkPosition(result)
+                "isWifiEnabled" -> {
+                    val wifi = applicationContext.getSystemService(WifiManager::class.java)
+                    result.success(wifi?.isWifiEnabled)
+                }
+                "openWifiSettings" -> {
+                    val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        Settings.Panel.ACTION_WIFI
+                    } else {
+                        Settings.ACTION_WIFI_SETTINGS
+                    }
+                    val intent = Intent(action)
+                    if (intent.resolveActivity(packageManager) != null) {
+                        startActivity(intent)
+                    } else {
+                        startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                    }
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -426,8 +447,8 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val NETWORK_CACHE_MAX_AGE_MS = 30_000L
         private const val NETWORK_REQUEST_TIMEOUT_MS = 3_500L
-        private const val NETWORK_UPDATE_INTERVAL_MS = 1_000L
-        private const val NETWORK_UPDATE_MIN_DISTANCE_METERS = 1F
+        private const val NETWORK_UPDATE_INTERVAL_MS = 500L
+        private const val NETWORK_UPDATE_MIN_DISTANCE_METERS = 0F
         private const val HEADING_EMIT_INTERVAL_MS = 16L
         private const val MIN_HEADING_CHANGE_DEGREES = 0.25
     }

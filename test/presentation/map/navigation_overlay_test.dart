@@ -7,9 +7,7 @@ import 'package:mobile/presentation/screens/map/widgets/navigation_overlay.dart'
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 void main() {
-  testWidgets('bottom bar shows icons for all navigation stats', (
-    tester,
-  ) async {
+  testWidgets('bottom bar shows distance, duration and ETA', (tester) async {
     await _pumpBottomBar(
       tester,
       const NavigationData(
@@ -23,13 +21,15 @@ void main() {
       ),
     );
 
-    expect(find.byIcon(Icons.schedule_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.route_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.speed_rounded), findsOneWidget);
+    expect(find.text('15 мин'), findsOneWidget);
     expect(find.text('1,6 км'), findsOneWidget);
+    expect(find.bySemanticsLabel(AppStrings.ru.arrival), findsOneWidget);
+    expect(find.byIcon(Icons.speed_rounded), findsNothing);
   });
 
-  testWidgets('speed icon and value become red above 90 km/h', (tester) async {
+  testWidgets('speed badge above the map highlights speed above 90 km/h', (
+    tester,
+  ) async {
     await _pumpBottomBar(
       tester,
       const NavigationData(
@@ -43,11 +43,9 @@ void main() {
       ),
     );
 
-    final speedIcon = tester.widget<Icon>(find.byIcon(Icons.speed_rounded));
-    final speedText = tester.widget<Text>(find.text('91 км/ч'));
-
-    expect(speedIcon.color, Colors.red.shade600);
+    final speedText = tester.widget<Text>(find.text('91'));
     expect(speedText.style?.color, Colors.red.shade600);
+    expect(find.bySemanticsLabel('91 км/ч'), findsOneWidget);
   });
 
   testWidgets('long navigation stats fit without ellipsis on narrow screens', (
@@ -72,9 +70,8 @@ void main() {
     );
 
     expect(tester.takeException(), isNull);
-    for (final text in ['9 ч 50 мин', '9,9 км', '999 км/ч']) {
+    for (final text in ['9 ч 50 мин', '10 км']) {
       final widget = tester.widget<Text>(find.text(text));
-      expect(widget.style?.fontSize, 14);
       expect(widget.overflow, isNot(TextOverflow.ellipsis));
       final fitted = tester.widget<FittedBox>(
         find.ancestor(of: find.text(text), matching: find.byType(FittedBox)),
@@ -92,7 +89,14 @@ Future<void> _pumpBottomBar(WidgetTester tester, NavigationData data) async {
         navigationProvider.overrideWith(() => _TestNavigationNotifier(data)),
       ],
       child: MaterialApp(
-        home: Scaffold(body: NavigationBottomBar(onFinish: () {})),
+        home: Scaffold(
+          body: Column(
+            children: [
+              const NavigationSpeed(),
+              NavigationBottomBar(onFinish: () {}),
+            ],
+          ),
+        ),
       ),
     ),
   );

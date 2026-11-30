@@ -173,26 +173,30 @@ void main() {
     );
     expect(
       headingTrackingSource,
-      contains('? heading\n          : smoothCircularHeading'),
+      contains('smoothCircularHeading(heading, _deviceHeading)'),
     );
     expect(headingTrackingSource, contains('_scheduleFollowingCamera();'));
   });
 
-  test('web navigation location button uses active navigation position', () {
+  test('navigation location button resumes the camera on both platforms', () {
     final source = File(
       'lib/presentation/screens/map/map_screen.dart',
     ).readAsStringSync();
+    final button = source
+        .split('Future<void> _goToMyLocation()')[1]
+        .split('Position? pos;')
+        .first;
+    final camera = source
+        .split('void _moveNavigationCamera(')[1]
+        .split('void _pauseNavigationFollow')
+        .first;
 
-    const navigationRead =
-        'final navigation = kIsWeb ? ref.read(navigationProvider) : null;';
-    expect(source, contains(navigationRead));
-    expect(source, contains('navigation.currentPosition.latitude'));
-    expect(source, contains('navigation.currentPosition.longitude'));
-    expect(source, contains('navigation.heading'));
-    expect(
-      source.indexOf(navigationRead),
-      lessThan(source.indexOf('Position? pos;')),
-    );
+    expect(button, contains('ref.read(navigationProvider) != null'));
+    expect(button, contains('_resumeNavigationFollow();'));
+    expect(camera, contains('nav.currentPosition'));
+    expect(camera, contains('_navigationHeading(nav)'));
+    expect(camera, contains('_webMapController.follow('));
+    expect(camera, contains('_mapController?.moveCamera('));
   });
 
   test(

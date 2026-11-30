@@ -36,6 +36,11 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
       Map<String, Object> resultRoute = new HashMap<>();
       resultRoute.put("polyline", Utils.polylineToJson(route.getGeometry()));
       resultRoute.put("metadata", resultMetadata);
+      List<String> jamTypes = new ArrayList<>();
+      for (com.yandex.mapkit.navigation.JamSegment segment : route.getJamSegments()) {
+        jamTypes.add(segment.getJamType().name());
+      }
+      resultRoute.put("jamTypes", jamTypes);
 
       resultRoutes.add(resultRoute);
     }

@@ -10,20 +10,23 @@ void main() {
 
       expect(formatNavDistance(0, s), '0 м');
       expect(formatNavDistance(9, s), '10 м');
-      expect(formatNavDistance(237, s), '230 м');
-      expect(formatNavDistance(999, s), '990 м');
+      expect(formatNavDistance(237, s), '240 м');
+      expect(formatNavDistance(999, s), '1000 м');
       expect(formatNavDistance(1000, s), '1,0 км');
       expect(formatNavDistance(1600, s), '1,6 км');
-      expect(formatNavDistance(9999, s), '9,9 км');
+      expect(formatNavDistance(2400, s), '2,4 км');
+      expect(formatNavDistance(3000, s), '3,0 км');
+      expect(formatNavDistance(3001, s), '3 км');
+      expect(formatNavDistance(9999, s), '10 км');
       expect(formatNavDistance(10000, s), '10 км');
-      expect(formatNavDistance(10600, s), '10 км');
+      expect(formatNavDistance(10600, s), '11 км');
     });
 
     test('uses an English decimal separator', () {
       final s = AppStrings.en;
 
       expect(formatNavDistance(1600, s), '1.6 km');
-      expect(formatNavDistance(10600, s), '10 km');
+      expect(formatNavDistance(10600, s), '11 km');
     });
   });
 
@@ -63,7 +66,39 @@ void main() {
       expect(turn, isNotNull);
       expect(turn!.direction, TurnDirection.right);
       expect(turn.distanceMeters, closeTo(89, 2));
+      expect(turn.arrow.first, contains(route.points[1]));
+      expect(turn.arrow.last[1], turn.arrow.first.last);
     });
+
+    test(
+      'clips the traversed line and preserves traffic on remaining edges',
+      () {
+        final route = PreparedRoute(
+          const [
+            Point(latitude: 0, longitude: 0),
+            Point(latitude: 0, longitude: 0.001),
+            Point(latitude: 0, longitude: 0.002),
+            Point(latitude: 0, longitude: 0.003),
+          ],
+          traffic: const [
+            RouteTraffic.free,
+            RouteTraffic.free,
+            RouteTraffic.heavy,
+          ],
+        );
+        final match = route.match(
+          const Point(latitude: 0.0002, longitude: 0.0015),
+        );
+        final lines = route.remainingLines(match);
+        expect(lines.map((line) => line.traffic), [
+          RouteTraffic.free,
+          RouteTraffic.heavy,
+        ]);
+        expect(lines.first.startSegment, 0);
+        expect(lines.first.points, [match.projectedPoint, route.points[2]]);
+        expect(lines.last.points.last, route.points.last);
+      },
+    );
 
     test('falls back to a full scan after a large position jump', () {
       final points = List.generate(

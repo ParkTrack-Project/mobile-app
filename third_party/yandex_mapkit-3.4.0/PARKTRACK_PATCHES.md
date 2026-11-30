@@ -9,6 +9,8 @@ fixes that are not present in that published package.
 - The Java bridge is adapted to MapKit 4.19.0 API signatures.
 - Placemark bitmap decoding always uses `BitmapFactory.Options`, performs a
   bounds pass, and applies power-of-two downsampling above 1024 px.
+- The Android driving bridge includes MapKit traffic levels for each edge of
+  the route geometry.
 - Android compile SDK is 36 and minimum SDK is 26.
 
 Keep the `full` native MapKit variant when updating this fork. Re-run release

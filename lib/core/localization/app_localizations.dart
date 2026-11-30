@@ -3,6 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
+  String get navigationHeadingUp =>
+      identical(this, ru) ? 'Следование по курсу' : 'Heading-up follow';
+  String get navigationNorthUp =>
+      identical(this, ru) ? 'Следование, север сверху' : 'North-up follow';
+  String get enableWifi =>
+      identical(this, ru) ? 'Включить Wi-Fi' : 'Enable Wi-Fi';
+  String get wifiLocationHint => identical(this, ru)
+      ? 'Wi-Fi улучшает точность геолокации'
+      : 'Wi-Fi improves location accuracy';
+
   final String appTitle;
   final String findParking;
   final String noInternet;
