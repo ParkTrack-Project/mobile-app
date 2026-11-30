@@ -2646,31 +2646,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
   }
 
-  Future<void> _loadNavigationTraffic(
-    NavigationNotifier notifier,
-    List<Point> active,
-    Point origin,
-    Point target,
-  ) async {
-    try {
-      final geometry = await _requestRouteGeometry(origin, target);
-      if (!mounted ||
-          geometry == null ||
-          !identical(ref.read(navigationProvider)?.route, active)) {
-        return;
-      }
-      final matchingRoute = PreparedRoute(geometry.points, traffic: _traffic);
-      notifier.setTraffic(active, matchingRoute.trafficAlong(active));
-    } catch (_) {
-      // The chosen route remains usable when traffic data is unavailable.
-    }
-  }
-
   void _toggleMapTheme(bool isDark) {
-    final controller = _mapController;
-    if (controller != null) {
-      unawaited(controller.setNightModeEnabled(!isDark));
-    }
     unawaited(
       ref
           .read(settingsProvider.notifier)
@@ -3856,11 +3832,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             const SizedBox(width: 8),
                             _RoundMapControl(
                               tooltip: isDark ? s.themeLight : s.themeDark,
-                              onTap: () => ref
-                                  .read(settingsProvider.notifier)
-                                  .setThemeMode(
-                                    isDark ? ThemeMode.light : ThemeMode.dark,
-                                  ),
+                              onTap: () => _toggleMapTheme(isDark),
                               child: Icon(
                                 isDark
                                     ? Icons.light_mode_outlined
@@ -3878,7 +3850,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               Positioned(
                 key: const ValueKey('wifi_location_hint'),
                 top: isNavigating ? _navigationHeaderHeight + 17 : 76,
-                right: 12,
+                right: isNavigating ? 12 : 72,
                 child: WifiLocationHint(visible: !_navBuilding),
               ),
             if (_usesManagedAndroidLocation && viewportHeight >= 290)
