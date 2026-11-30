@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/network/api_exception.dart';
 import '../../domain/models/zone.dart';
 import 'app_providers.dart';
 import 'time_selector_provider.dart';
 import 'filters_provider.dart';
+
+const zoneAutoRefreshInterval = Duration(seconds: 20);
 
 final rawZonesProvider =
     StateNotifierProvider<ZonesNotifier, AsyncValue<List<Zone>>>(
@@ -11,9 +16,12 @@ final rawZonesProvider =
     );
 
 class ZonesNotifier extends StateNotifier<AsyncValue<List<Zone>>> {
-  ZonesNotifier(this._ref) : super(const AsyncValue.data([]));
+  ZonesNotifier(this._ref) : super(const AsyncValue.loading()) {
+    _refreshTimer = Timer.periodic(zoneAutoRefreshInterval, (_) => refresh());
+  }
 
   final Ref _ref;
+  Timer? _refreshTimer;
   String? _lastBbox;
   String? _lastRequestKey;
   CancelToken? _cancelToken;
@@ -21,7 +29,8 @@ class ZonesNotifier extends StateNotifier<AsyncValue<List<Zone>>> {
 
   Future<void> fetchZones(String bbox, {bool force = false}) async {
     final timeMode = _ref.read(timeSelectorProvider);
-    final requestKey = '$bbox|$timeMode';
+    final isActive = _ref.read(filtersProvider).hideInactive ? true : null;
+    final requestKey = '$bbox|$timeMode|isActive=$isActive';
     if (!force && requestKey == _lastRequestKey && state.hasValue) return;
 
     _lastBbox = bbox;
@@ -34,19 +43,32 @@ class ZonesNotifier extends StateNotifier<AsyncValue<List<Zone>>> {
     try {
       final repo = _ref.read(zonesRepositoryProvider);
       final zones = await timeMode.when(
-        now: () => repo.getZonesNow(bbox, cancelToken: cancelToken),
-        past: (at) => repo.getZonesPast(bbox, at, cancelToken: cancelToken),
-        future: (at) => repo.getZonesFuture(bbox, at, cancelToken: cancelToken),
+        now: () => repo.getZonesNow(
+          bbox,
+          isActive: isActive,
+          cancelToken: cancelToken,
+        ),
+        past: (at) => repo.getZonesPast(
+          bbox,
+          at,
+          isActive: isActive,
+          cancelToken: cancelToken,
+        ),
+        future: (at) => repo.getZonesFuture(
+          bbox,
+          at,
+          isActive: isActive,
+          cancelToken: cancelToken,
+        ),
       );
       if (generation != _requestGeneration || cancelToken.isCancelled) return;
       state = AsyncValue.data(zones);
-    } on DioException catch (e, st) {
-      if (CancelToken.isCancel(e) || generation != _requestGeneration) return;
-      // Preserve cache on error, but update with error state
-      state = AsyncValue<List<Zone>>.error(e, st).copyWithPrevious(state);
     } catch (e, st) {
       if (generation != _requestGeneration) return;
-      state = AsyncValue<List<Zone>>.error(e, st).copyWithPrevious(state);
+      if (e is DioException && CancelToken.isCancel(e)) return;
+
+      final failure = AppFailure.from(e);
+      state = AsyncValue<List<Zone>>.error(failure, st).copyWithPrevious(state);
     } finally {
       if (identical(_cancelToken, cancelToken)) _cancelToken = null;
     }
@@ -56,12 +78,25 @@ class ZonesNotifier extends StateNotifier<AsyncValue<List<Zone>>> {
     if (_lastBbox != null) await fetchZones(_lastBbox!, force: true);
   }
 
-  void clearZones() {
+  void markAvailabilityPending() {
     _requestGeneration++;
-    _cancelToken?.cancel('Zone state cleared');
+    _cancelToken?.cancel('Parking time changed');
     _cancelToken = null;
     _lastRequestKey = null;
-    state = const AsyncValue.loading();
+    final zones = state.valueOrNull;
+    if (zones == null) {
+      state = const AsyncValue.loading();
+      return;
+    }
+    state = AsyncValue.data([
+      for (final zone in zones)
+        zone.copyWith(
+          hasForecast: false,
+          occupancyUpdatedAt: null,
+          forecastFor: null,
+          forecastGeneratedAt: null,
+        ),
+    ]);
   }
 
   void setErrorState(Object error, StackTrace stackTrace) {
@@ -70,21 +105,25 @@ class ZonesNotifier extends StateNotifier<AsyncValue<List<Zone>>> {
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
     _cancelToken?.cancel('Zones provider disposed');
     super.dispose();
   }
 }
 
 final filteredZonesProvider = Provider<List<Zone>>((ref) {
-  final zonesAsync = ref.watch(rawZonesProvider);
+  final zones =
+      ref.watch(rawZonesProvider.select((value) => value.valueOrNull)) ??
+      const <Zone>[];
   final filters = ref.watch(filtersProvider);
 
-  final zones = zonesAsync.valueOrNull ?? [];
   return zones.where((z) {
     if (filters.hideInactive && !z.isActive) return false;
-    if (filters.hideNoFreeSpots && z.freeCount == 0) return false;
-    if (filters.minFreeCount > 0 && z.freeCount < filters.minFreeCount) {
-      return false;
+    if (z.hasForecast) {
+      if (filters.hideNoFreeSpots && z.freeCount == 0) return false;
+      if (filters.minFreeCount > 0 && z.freeCount < filters.minFreeCount) {
+        return false;
+      }
     }
     if (z.confidence < filters.minConfidence) return false;
     if (filters.maxPayPerHour != null && z.pay > filters.maxPayPerHour!) {

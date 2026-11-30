@@ -1,15 +1,14 @@
 import 'dart:async';
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, protected;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/services/yandex_web_route.dart';
-
-enum FollowMode { free, northUp, courseUp }
+import 'app_providers.dart';
 
 class NavigationData {
   final int zoneId;
@@ -22,7 +21,11 @@ class NavigationData {
   final bool isRecalculating;
   final Point currentPosition;
   final double heading;
-  final FollowMode followMode;
+  final bool hasMoved;
+  final bool isSnapped;
+  final bool isNearDestination;
+  final List<NavigationRouteLine> lines;
+  final RouteMatch? routeMatch;
 
   const NavigationData({
     required this.zoneId,
@@ -32,21 +35,41 @@ class NavigationData {
     required this.speedKmh,
     required this.currentPosition,
     required this.heading,
+    this.hasMoved = false,
+    this.isSnapped = false,
+    this.isNearDestination = true,
+    this.lines = const [],
+    this.routeMatch,
     this.nextTurn,
     this.isOffRoute = false,
     this.isRecalculating = false,
-    this.followMode = FollowMode.courseUp,
   });
 
-  bool get hasArrived => remainingMeters < 30;
+  bool get hasArrived => isNearDestination && remainingMeters < 30;
+
+  List<Point> advancedAlongRouteFrom(NavigationData? previous) {
+    final from = previous?.routeMatch;
+    final to = routeMatch;
+    if (previous == null ||
+        from == null ||
+        to == null ||
+        !identical(route, previous.route) ||
+        !previous.isSnapped ||
+        !isSnapped ||
+        to.segment + to.t <= from.segment + from.t) {
+      return const [];
+    }
+    return [
+      previous.currentPosition,
+      ...route.getRange(from.segment + 1, to.segment + 1),
+      currentPosition,
+    ];
+  }
 }
 
 class NavigationNotifier extends Notifier<NavigationData?> {
   StreamSubscription<Position>? _sub;
-  Timer? _recalcDebounce;
   Timer? _arrivalTimer;
-  Timer? _animationTimer;
-  Timer? _freeModeTimer;
   DrivingSession? _drivingSession;
 
   int _segmentIndex = 0;
@@ -54,17 +77,17 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   double _totalMeters = 0;
   List<Point> _route = [];
   PreparedRoute? _preparedRoute;
-  double _destLat = 0;
-  double _destLon = 0;
+  Point? _destination;
   int _zoneId = 0;
   int _navigationGeneration = 0;
-  int _offRouteSamples = 0;
-  FollowMode _followMode = FollowMode.courseUp;
-
-  Point? _targetDisplayPos;
-  double? _targetHeading;
-  Point? _currentDisplayPos;
-  double? _currentDisplayHeading;
+  bool _snapped = false;
+  bool _recalculating = false;
+  DateTime? _retryAfter;
+  Position? _headingOrigin;
+  double? _course;
+  Point? _lastPosition;
+  DateTime? _lastFixAt;
+  double _speedKmh = 0;
 
   @override
   NavigationData? build() {
@@ -75,101 +98,68 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   Future<void> startNavigation({
     required int zoneId,
     required List<Point> route,
+    List<RouteTraffic> traffic = const [],
+    required Point initialPosition,
     required double totalSeconds,
     required double totalMeters,
     required double destLat,
     required double destLon,
     required AppStrings s,
   }) async {
-    _navigationGeneration++;
-    _cleanupTimers();
-    await _sub?.cancel();
+    final generation = ++_navigationGeneration;
+    _arrivalTimer?.cancel();
+    _arrivalTimer = null;
+    final subscription = _sub;
+    _sub = null;
+    final session = _drivingSession;
+    _drivingSession = null;
+    if (session != null) unawaited(session.close());
+    await subscription?.cancel();
+    if (generation != _navigationGeneration) return;
 
-    _segmentIndex = 0;
-    _totalSeconds = totalSeconds;
-    _totalMeters = totalMeters;
-    _route = route;
-    _preparedRoute = PreparedRoute(route);
-    if (_totalMeters <= 0) {
-      _totalMeters = _preparedRoute!.totalDistance;
-    }
-    _destLat = destLat;
-    _destLon = destLon;
+    _destination = Point(latitude: destLat, longitude: destLon);
     _zoneId = zoneId;
-    _offRouteSamples = 0;
-    _followMode = FollowMode.courseUp;
+    _headingOrigin = null;
+    _course = null;
+    _lastPosition = initialPosition;
+    _lastFixAt = null;
+    _speedKmh = 0;
+    _recalculating = false;
+    _retryAfter = null;
+    _setRoute(route, totalSeconds, totalMeters, traffic);
+    _publishPosition(initialPosition);
 
-    final initial = route.first;
-    _currentDisplayPos = initial;
-    _targetDisplayPos = initial;
-    _currentDisplayHeading = 0;
-    _targetHeading = 0;
-
-    state = NavigationData(
-      zoneId: zoneId,
-      route: route,
-      remainingMeters: _totalMeters,
-      remainingSeconds: totalSeconds.round(),
-      speedKmh: 0,
-      currentPosition: initial,
-      heading: 0,
-      followMode: _followMode,
-    );
-
-    _sub = Geolocator.getPositionStream(
-      locationSettings: _buildLocationSettings(s, active: true),
-    ).listen(_onPosition, onError: (_) {});
-
-    _animationTimer = Timer.periodic(
-      const Duration(milliseconds: 33),
-      (_) => _tick(),
-    );
-  }
-
-  void setFollowMode(FollowMode mode) {
-    _followMode = mode;
-    _freeModeTimer?.cancel();
-    _freeModeTimer = null;
-    _updateState();
-  }
-
-  void enterFreeMode() {
-    _followMode = FollowMode.free;
-    _freeModeTimer?.cancel();
-    _freeModeTimer = Timer(const Duration(seconds: 10), () {
-      if (state != null) setFollowMode(FollowMode.courseUp);
-    });
-    _updateState();
+    _sub = ref
+        .read(preferredLocationServiceProvider)
+        .watchCurrentPosition(
+          locationSettings: _buildLocationSettings(s),
+          preferNetworkInitialFix: true,
+        )
+        .listen(_onPosition, onError: (_) {});
   }
 
   void stop() {
-    _navigationGeneration++;
     _disposeResources();
     state = null;
   }
 
   void _disposeResources() {
-    _cleanupTimers();
+    _navigationGeneration++;
+    _arrivalTimer?.cancel();
+    _arrivalTimer = null;
     _sub?.cancel();
     _sub = null;
     _drivingSession?.close();
     _drivingSession = null;
     _preparedRoute = null;
-    _animationTimer?.cancel();
-    _animationTimer = null;
-    _freeModeTimer?.cancel();
-    _freeModeTimer = null;
   }
 
-  LocationSettings _buildLocationSettings(AppStrings s, {bool active = false}) {
-    final accuracy = active ? LocationAccuracy.high : LocationAccuracy.medium;
-    final distanceFilter = active ? 2 : 10;
-
+  LocationSettings _buildLocationSettings(AppStrings s) {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       return AndroidSettings(
-        accuracy: accuracy,
-        distanceFilter: distanceFilter,
-        intervalDuration: active ? const Duration(milliseconds: 1000) : const Duration(seconds: 5),
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 0,
+        intervalDuration: const Duration(milliseconds: 500),
         foregroundNotificationConfig: ForegroundNotificationConfig(
           notificationTitle: s.appTitle,
           notificationText: s.navigationActive,
@@ -177,216 +167,198 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         ),
       );
     }
-    return LocationSettings(
-      accuracy: accuracy,
-      distanceFilter: distanceFilter,
+    return const LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 0,
     );
   }
 
-  void _cleanupTimers() {
-    _recalcDebounce?.cancel();
-    _recalcDebounce = null;
+  void _setRoute(
+    List<Point> points,
+    double seconds,
+    double meters,
+    List<RouteTraffic> traffic,
+  ) {
+    final prepared = PreparedRoute(points, traffic: traffic);
+    _route = prepared.points;
+    _preparedRoute = prepared;
+    _totalMeters = meters > 0 ? meters : prepared.totalDistance;
+    _totalSeconds = seconds > 0 ? seconds : _totalMeters / 10;
+    _segmentIndex = 0;
+    _snapped = true;
+  }
+
+  void setTraffic(List<Point> route, List<RouteTraffic> traffic) {
+    final current = _lastPosition;
+    if (!identical(state?.route, route) || traffic.isEmpty || current == null) {
+      return;
+    }
+    _preparedRoute = PreparedRoute(route, traffic: traffic);
+    _publishPosition(current);
+  }
+
+  void _onPosition(Position position) {
+    final lastFixAt = _lastFixAt;
+    if ((lastFixAt != null && !position.timestamp.isAfter(lastFixAt)) ||
+        DateTime.now().difference(position.timestamp) >
+            const Duration(seconds: 15)) {
+      return;
+    }
+    _lastFixAt = position.timestamp;
+    final current = Point(
+      latitude: position.latitude,
+      longitude: position.longitude,
+    );
+    _lastPosition = current;
+    final speed = position.speed.isFinite ? max(0.0, position.speed) : 0.0;
+    _speedKmh = min(300.0, speed * 3.6);
+    _updateCourse(position, current, speed);
+    _publishPosition(current);
+
+    final nav = state;
+    if (nav == null) return;
+    if (nav.hasArrived) {
+      _arrivalTimer ??= Timer(const Duration(seconds: 3), stop);
+      return;
+    }
     _arrivalTimer?.cancel();
     _arrivalTimer = null;
+
+    final retryAfter = _retryAfter;
+    if (nav.isOffRoute &&
+        !_recalculating &&
+        (retryAfter == null || !DateTime.now().isBefore(retryAfter))) {
+      unawaited(_recalculate(current));
+    }
   }
 
-  void _onPosition(Position pos) {
-    final rawPos = Point(latitude: pos.latitude, longitude: pos.longitude);
-    
-    final preparedRoute = _preparedRoute;
-    if (preparedRoute == null || !preparedRoute.isValid) return;
-
-    final match = preparedRoute.match(rawPos, hintSegment: _segmentIndex);
-    if (match.segment > _segmentIndex) _segmentIndex = match.segment;
-
-    final offRouteThreshold = max(40.0, pos.accuracy * 1.5);
-    final isSnapping = match.distanceFromRoute < offRouteThreshold;
-
-    if (!isSnapping) {
-      _offRouteSamples++;
-    } else {
-      _offRouteSamples = 0;
-    }
-    final isOffRoute = _offRouteSamples >= 3;
-
-    _targetDisplayPos = isSnapping ? match.projectedPoint : rawPos;
-    
-    if (pos.heading >= 0 && pos.speed > 1.0) {
-      _targetHeading = pos.heading;
-    } else if (match.segment < preparedRoute.points.length - 1) {
-       _targetHeading = navBearingDeg(
-         preparedRoute.points[match.segment],
-         preparedRoute.points[match.segment + 1],
-       );
+  void _updateCourse(Position position, Point current, double speed) {
+    final origin = _headingOrigin;
+    if (origin == null || !position.timestamp.isAfter(origin.timestamp)) {
+      _headingOrigin ??= position;
+      if (speed >= 1.2 && _hasTravelBearing(position)) {
+        _course = position.heading;
+      }
+      return;
     }
 
-    if (isOffRoute) {
-      _recalcDebounce ??= Timer(
-        const Duration(seconds: 3),
-        () => _recalculate(rawPos),
-      );
-    } else {
-      _recalcDebounce?.cancel();
-      _recalcDebounce = null;
+    final previous = Point(
+      latitude: origin.latitude,
+      longitude: origin.longitude,
+    );
+    final displacement = navDistanceM(previous, current);
+    final elapsed = position.timestamp.difference(origin.timestamp);
+    final measuredSpeed = displacement * 1000000 / elapsed.inMicroseconds;
+    final error = max(
+      origin.accuracy.isFinite ? origin.accuracy : 20.0,
+      position.accuracy.isFinite ? position.accuracy : 20.0,
+    );
+    if (speed >= 1.2 && _hasTravelBearing(position)) {
+      _course = position.heading;
+      _headingOrigin = position;
+    } else if (displacement >= max(3.0, error) && measuredSpeed >= 1.2) {
+      _course = navBearingDeg(previous, current);
+      _headingOrigin = position;
+      if (speed == 0) _speedKmh = min(300.0, measuredSpeed * 3.6);
+    } else if (elapsed > const Duration(seconds: 4)) {
+      _headingOrigin = position;
     }
-
-    _updateState(pos: pos, match: match, isOffRoute: isOffRoute);
   }
 
-  void _tick() {
-    if (state == null || _targetDisplayPos == null) return;
+  bool _hasTravelBearing(Position position) =>
+      position.heading.isFinite &&
+      position.heading >= 0 &&
+      position.heading < 360 &&
+      (position.headingAccuracy <= 45 || !position.headingAccuracy.isFinite);
 
-    const lerpFactor = 0.15;
-    final lat = _currentDisplayPos!.latitude + (_targetDisplayPos!.latitude - _currentDisplayPos!.latitude) * lerpFactor;
-    final lon = _currentDisplayPos!.longitude + (_targetDisplayPos!.longitude - _currentDisplayPos!.longitude) * lerpFactor;
-    _currentDisplayPos = Point(latitude: lat, longitude: lon);
-
-    if (_targetHeading != null) {
-      final diff = ((_targetHeading! - _currentDisplayHeading! + 540) % 360) - 180;
-      _currentDisplayHeading = (_currentDisplayHeading! + diff * lerpFactor + 360) % 360;
-    }
-
-    _updateState();
-  }
-
-  void _updateState({Position? pos, RouteMatch? match, bool? isOffRoute}) {
-    if (state == null) return;
-    
-    final preparedRoute = _preparedRoute;
-    if (preparedRoute == null) return;
-
-    final currentMatch = match ?? preparedRoute.match(_currentDisplayPos!, hintSegment: _segmentIndex);
-    final remainingMeters = preparedRoute.remainingDistance(currentMatch);
-    final remainingSeconds = _totalMeters > 0 
-        ? (_totalSeconds * remainingMeters / _totalMeters).round()
-        : 0;
-    
-    final nextTurn = preparedRoute.nextTurn(currentMatch);
-    final remainingRoute = preparedRoute.getRemainingPolyline(currentMatch);
+  void _publishPosition(Point point) {
+    final prepared = _preparedRoute;
+    if (prepared == null || !prepared.isValid) return;
+    final match = prepared.match(point, hintSegment: _segmentIndex);
+    _segmentIndex = match.segment;
+    final offset = match.distanceFromRoute;
+    _snapped = _snapped ? offset <= 40 : offset <= 30;
+    final remaining = prepared.remainingDistance(match);
+    final fraction = prepared.totalDistance > 0
+        ? remaining / prepared.totalDistance
+        : 0.0;
 
     state = NavigationData(
       zoneId: _zoneId,
-      route: remainingRoute,
-      remainingMeters: remainingMeters,
-      remainingSeconds: remainingSeconds,
-      speedKmh: pos != null ? (pos.speed * 3.6) : (state?.speedKmh ?? 0),
-      currentPosition: _currentDisplayPos!,
-      heading: _currentDisplayHeading!,
-      nextTurn: nextTurn,
-      isOffRoute: isOffRoute ?? state!.isOffRoute,
-      isRecalculating: state!.isRecalculating,
-      followMode: _followMode,
+      route: _route,
+      lines: prepared.remainingLines(match),
+      routeMatch: match,
+      remainingMeters: remaining,
+      remainingSeconds: (_totalSeconds * fraction).round(),
+      speedKmh: _speedKmh,
+      currentPosition: _snapped ? match.projectedPoint : point,
+      heading: _course ?? 0,
+      hasMoved: _course != null,
+      isSnapped: _snapped,
+      isNearDestination: navDistanceM(point, prepared.points.last) < 30,
+      nextTurn: prepared.nextTurn(match),
+      isOffRoute: offset > 60,
+      isRecalculating: _recalculating,
     );
-
-    if (remainingMeters < 20) {
-      _arrivalTimer ??= Timer(const Duration(seconds: 5), stop);
-    }
   }
 
   Future<void> _recalculate(Point from) async {
-    _recalcDebounce = null;
     final generation = _navigationGeneration;
-    final current = state;
-    if (current == null) return;
-
-    state = NavigationData(
-      zoneId: current.zoneId,
-      route: current.route,
-      remainingMeters: current.remainingMeters,
-      remainingSeconds: current.remainingSeconds,
-      speedKmh: current.speedKmh,
-      currentPosition: current.currentPosition,
-      heading: current.heading,
-      isOffRoute: true,
-      isRecalculating: true,
-      followMode: current.followMode,
-    );
-
+    final destination = _destination;
+    if (destination == null) return;
+    _recalculating = true;
+    _publishPosition(from);
     try {
-      if (kIsWeb) {
-        final webRoute = await requestYandexWebRoute(
-          fromLatitude: from.latitude,
-          fromLongitude: from.longitude,
-          toLatitude: _destLat,
-          toLongitude: _destLon,
-        );
-        if (webRoute == null) {
-          throw StateError('Yandex Maps did not return a route');
-        }
-        if (state == null || generation != _navigationGeneration) {
-          return;
-        }
-        _route = webRoute.points;
-        _totalSeconds = webRoute.durationSeconds;
-        _totalMeters = webRoute.distanceMeters;
-      } else {
-        await _drivingSession?.close();
-        final rws = YandexDriving.requestRoutes(
-          points: [
-            RequestPoint(
-              point: from,
-              requestPointType: RequestPointType.wayPoint,
-            ),
-            RequestPoint(
-              point: Point(latitude: _destLat, longitude: _destLon),
-              requestPointType: RequestPointType.wayPoint,
-            ),
-          ],
-          drivingOptions: const DrivingOptions(routesCount: 1),
-        );
-        _drivingSession = rws.session;
-        final result = await rws.result;
-        await rws.session.close();
-        _drivingSession = null;
-
-        final dr = result.routes?.firstOrNull;
-        if (dr == null) {
-          throw StateError('Yandex MapKit did not return a route');
-        }
-        if (state == null || generation != _navigationGeneration) {
-          return;
-        }
-        _route = dr.geometry;
-        _totalSeconds =
-            dr.metadata.weight.timeWithTraffic.value ?? _totalSeconds;
-        _totalMeters = dr.metadata.weight.distance.value ?? _totalMeters;
+      final route = await requestRoute(from, destination);
+      if (generation != _navigationGeneration) return;
+      if (route == null || route.points.length < 2) {
+        throw StateError('The routing service did not return a driving route');
       }
-      _preparedRoute = PreparedRoute(_route);
-      _segmentIndex = 0;
-
-      if (_totalMeters == 0 && _preparedRoute!.isValid) {
-        _totalMeters = _preparedRoute!.totalDistance;
-        _totalSeconds = _totalMeters / 10;
-      }
-
-      final s = state!;
-      state = NavigationData(
-        zoneId: s.zoneId,
-        route: _route,
-        remainingMeters: _totalMeters,
-        remainingSeconds: _totalSeconds.round(),
-        speedKmh: s.speedKmh,
-        currentPosition: s.currentPosition,
-        heading: s.heading,
-        isOffRoute: false,
-        isRecalculating: false,
-        followMode: _followMode,
+      _setRoute(
+        route.points,
+        route.durationSeconds,
+        route.distanceMeters,
+        route.traffic,
       );
+      _retryAfter = null;
     } catch (_) {
-      final s = state;
-      if (s != null) {
-        state = NavigationData(
-          zoneId: s.zoneId,
-          route: s.route,
-          remainingMeters: s.remainingMeters,
-          remainingSeconds: s.remainingSeconds,
-          speedKmh: s.speedKmh,
-          currentPosition: s.currentPosition,
-          heading: s.heading,
-          isOffRoute: true,
-          isRecalculating: false,
-          followMode: _followMode,
-        );
+      if (generation != _navigationGeneration) return;
+      _retryAfter = DateTime.now().add(const Duration(seconds: 3));
+    } finally {
+      if (generation == _navigationGeneration) {
+        _recalculating = false;
+        _publishPosition(_lastPosition ?? from);
+      }
+    }
+  }
+
+  @protected
+  Future<YandexRoute?> requestRoute(Point from, Point to) async {
+    if (kIsWeb) {
+      return requestYandexWebRoute(
+        fromLatitude: from.latitude,
+        fromLongitude: from.longitude,
+        toLatitude: to.latitude,
+        toLongitude: to.longitude,
+      );
+    }
+    final request = YandexDriving.requestRoutes(
+      points: [
+        RequestPoint(point: from, requestPointType: RequestPointType.wayPoint),
+        RequestPoint(point: to, requestPointType: RequestPointType.wayPoint),
+      ],
+      drivingOptions: const DrivingOptions(routesCount: 1),
+    );
+    _drivingSession = request.session;
+    try {
+      final result = await request.result.timeout(const Duration(seconds: 15));
+      final route = result.routes?.firstOrNull;
+      if (route == null) return null;
+      return YandexRoute.fromMapKit(route);
+    } finally {
+      if (identical(_drivingSession, request.session)) {
+        _drivingSession = null;
+        await request.session.close();
       }
     }
   }

@@ -1,8 +1,8 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:web/web.dart' as web;
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 import '../../../../core/localization/app_localizations.dart';
+import '../../../../core/utils/pwa_install_eligibility.dart';
 
 class PwaInstallGuide extends ConsumerStatefulWidget {
   const PwaInstallGuide({super.key});
@@ -13,34 +13,15 @@ class PwaInstallGuide extends ConsumerStatefulWidget {
 
 class _PwaInstallGuideState extends ConsumerState<PwaInstallGuide> {
   bool _isVisible = false;
-  static const _storageKey = 'parktrack_pwa_dismissed_v1';
 
   @override
   void initState() {
     super.initState();
-    if (kIsWeb) {
-      _checkEligibility();
-    }
-  }
-
-  void _checkEligibility() {
-    final userAgent = web.window.navigator.userAgent.toLowerCase();
-    final isIos = userAgent.contains('iphone') || userAgent.contains('ipad');
-    if (!isIos) return;
-
-    // Check if already in standalone mode
-    final isStandalone = web.window.matchMedia('(display-mode: standalone)').matches;
-    if (isStandalone) return;
-
-    // Check if dismissed before
-    final dismissed = web.window.localStorage.getItem(_storageKey);
-    if (dismissed != null) return;
-
-    setState(() => _isVisible = true);
+    _isVisible = isIosPwaEligible();
   }
 
   void _dismiss() {
-    web.window.localStorage.setItem(_storageKey, 'true');
+    dismissIosPwaGuide();
     setState(() => _isVisible = false);
   }
 
@@ -50,74 +31,88 @@ class _PwaInstallGuideState extends ConsumerState<PwaInstallGuide> {
 
     final s = ref.watch(l10nProvider);
 
-    return Positioned(
-      bottom: 100,
-      left: 16,
-      right: 16,
-      child: Material(
-        elevation: 8,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.install_mobile, color: Colors.blue),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      s.installPwa,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+        child: PointerInterceptor(
+          child: RepaintBoundary(
+            child: Material(
+              elevation: 8,
+              borderRadius: BorderRadius.circular(16),
+              color: Theme.of(context).colorScheme.surface,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 400),
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.install_mobile, color: Colors.blue),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            s.pwaInstallTitle,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: _dismiss,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ],
                     ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 20),
-                    onPressed: _dismiss,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              _buildStep(
-                icon: Icons.ios_share,
-                text: s.pwaStep1,
-              ),
-              const SizedBox(height: 8),
-              _buildStep(
-                icon: Icons.add_box_outlined,
-                text: s.pwaStep2,
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: _dismiss,
-                  child: Text(s.close),
+                    const SizedBox(height: 16),
+                    _StepRow(icon: Icons.ios_share, text: s.pwaInstallStep1),
+                    const SizedBox(height: 12),
+                    _StepRow(
+                      icon: Icons.add_box_outlined,
+                      text: s.pwaInstallStep2,
+                    ),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: _dismiss,
+                        child: const Text('OK'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildStep({required IconData icon, required String text}) {
+class _StepRow extends StatelessWidget {
+  const _StepRow({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, size: 20, color: Theme.of(context).hintColor),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(fontSize: 14),
+        Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(8),
           ),
+          child: Icon(icon, size: 20),
         ),
+        const SizedBox(width: 16),
+        Expanded(child: Text(text, style: const TextStyle(fontSize: 14))),
       ],
     );
   }

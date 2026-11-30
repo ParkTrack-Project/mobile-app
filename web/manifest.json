@@ -1,6 +1,7 @@
 {
     "name": "ParkTrack",
     "short_name": "ParkTrack",
+    "id": "/",
     "start_url": "/map",
     "scope": "/",
     "display": "standalone",

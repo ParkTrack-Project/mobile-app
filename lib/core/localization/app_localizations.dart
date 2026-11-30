@@ -3,9 +3,33 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
+  String get navigationHeadingUp =>
+      identical(this, ru) ? 'Следование по курсу' : 'Heading-up follow';
+  String get navigationNorthUp =>
+      identical(this, ru) ? 'Следование, север сверху' : 'North-up follow';
+  String get enableWifi =>
+      identical(this, ru) ? 'Включить Wi-Fi' : 'Enable Wi-Fi';
+  String get wifiLocationHint => identical(this, ru)
+      ? 'Wi-Fi улучшает точность геолокации'
+      : 'Wi-Fi improves location accuracy';
+
   final String appTitle;
   final String findParking;
+  final String noInternet;
+  final String requestTimedOut;
+  final String networkFailure;
+  final String mapLoadError;
+  final String routeLoadError;
+  final String unknownError;
+  final String retry;
+  final String pwaInstallTitle;
+  final String pwaInstallStep1;
+  final String pwaInstallStep2;
+  final String serviceUnavailable;
+  final String locationServicesDisabled;
   final String searching;
+  final String startingNavigation;
+  final String routeBuilding;
   final String routeReady;
   final String selectParking;
   final String parkingZone;
@@ -41,7 +65,6 @@ class AppStrings {
   final String logoutConfirm;
   final String cancel;
   final String inAppRoute;
-  final String yandexNavigator;
   final String buildRoute;
   final String searchParkingNear;
   final String selectedPlace;
@@ -105,6 +128,10 @@ class AppStrings {
   final String invalidData;
   final String serverError;
   final String requestError;
+  final String installPwa;
+  final String pwaStep1;
+  final String pwaStep2;
+  final String ok;
   final String searchTimeout;
   final String pointLookupError;
   final String pointLookupTimeout;
@@ -146,19 +173,47 @@ class AppStrings {
   final String editProfile;
   final String save;
   final String profileUpdated;
-  final String installPwa;
-  final String pwaStep1;
-  final String pwaStep2;
   final String parkingNearby;
   final String rankingPrinciple;
+  final String availablePlaces;
+  final String parkingSpaceOne;
+  final String parkingSpaceFew;
+  final String parkingSpaceMany;
   final String freeStatus;
   final String goAction;
   final String openInYandexMaps;
+  final String externalMapOpenError;
+  final String backToResults;
+  final String accessibleParking;
+  final String parkingNumber;
+  final String addressLoading;
+  final String drivingTime;
+  final String walkingTime;
+  final String fromYou;
+  final String toDestination;
+  final String expectedAvailability;
+  final String previousParking;
+  final String nextParking;
+  final String share;
 
   AppStrings({
     required this.appTitle,
     required this.findParking,
+    required this.noInternet,
+    required this.requestTimedOut,
+    required this.networkFailure,
+    required this.mapLoadError,
+    required this.routeLoadError,
+    required this.unknownError,
+    required this.retry,
+    required this.pwaInstallTitle,
+    required this.pwaInstallStep1,
+    required this.pwaInstallStep2,
+    required this.serviceUnavailable,
+    required this.locationServicesDisabled,
     required this.searching,
+    required this.startingNavigation,
+    required this.routeBuilding,
     required this.routeReady,
     required this.selectParking,
     required this.parkingZone,
@@ -195,7 +250,6 @@ class AppStrings {
     required this.logoutConfirm,
     required this.cancel,
     required this.inAppRoute,
-    required this.yandexNavigator,
     required this.buildRoute,
     required this.searchParkingNear,
     required this.selectedPlace,
@@ -258,6 +312,10 @@ class AppStrings {
     required this.invalidData,
     required this.serverError,
     required this.requestError,
+    required this.installPwa,
+    required this.pwaStep1,
+    required this.pwaStep2,
+    required this.ok,
     required this.searchTimeout,
     required this.pointLookupError,
     required this.pointLookupTimeout,
@@ -299,20 +357,48 @@ class AppStrings {
     required this.editProfile,
     required this.save,
     required this.profileUpdated,
-    required this.installPwa,
-    required this.pwaStep1,
-    required this.pwaStep2,
     required this.parkingNearby,
     required this.rankingPrinciple,
+    required this.availablePlaces,
+    required this.parkingSpaceOne,
+    required this.parkingSpaceFew,
+    required this.parkingSpaceMany,
     required this.freeStatus,
     required this.goAction,
     required this.openInYandexMaps,
+    required this.externalMapOpenError,
+    required this.backToResults,
+    required this.accessibleParking,
+    required this.parkingNumber,
+    required this.addressLoading,
+    required this.drivingTime,
+    required this.walkingTime,
+    required this.fromYou,
+    required this.toDestination,
+    required this.expectedAvailability,
+    required this.previousParking,
+    required this.nextParking,
+    required this.share,
   });
 
   static AppStrings ru = AppStrings(
     appTitle: 'ParkTrack',
     findParking: 'Припарковаться',
+    noInternet: 'Нет интернета',
+    requestTimedOut: 'Время ожидания истекло',
+    networkFailure: 'Ошибка сети',
+    mapLoadError: 'Ошибка загрузки карты',
+    routeLoadError: 'Ошибка загрузки маршрута',
+    unknownError: 'Что-то пошло не так',
+    retry: 'Повторить',
+    pwaInstallTitle: 'Установка приложения',
+    pwaInstallStep1: 'Нажмите кнопку «Поделиться» в браузере',
+    pwaInstallStep2: 'Выберите «На экран Домой»',
+    serviceUnavailable: 'Сервис временно недоступен',
+    locationServicesDisabled: 'Геолокация отключена',
     searching: 'Ищем...',
+    startingNavigation: 'Запускаем навигацию...',
+    routeBuilding: 'Строим маршрут...',
     routeReady: 'Маршрут готов',
     selectParking: 'Выберите парковку',
     parkingZone: 'Парковка',
@@ -329,7 +415,8 @@ class AppStrings {
     filters: 'Фильтры',
     apply: 'Применить',
     reset: 'Сбросить',
-    passwordResetInstructions: 'Введите свой email чтобы получить инструкции по сбросу пароля.',
+    passwordResetInstructions:
+        'Введите свой email чтобы получить инструкции по сбросу пароля.',
     logout: 'Выйти',
     settings: 'Настройки',
     appearance: 'Внешний вид',
@@ -348,9 +435,8 @@ class AppStrings {
     notAuthenticated: 'Неверные данные для входа',
     logoutConfirm: 'Вы уверены, что хотите выйти из аккаунта?',
     cancel: 'Отмена',
-    inAppRoute: 'В приложении',
-    yandexNavigator: 'Яндекс',
-    buildRoute: 'Построить маршрут',
+    inAppRoute: 'В путь',
+    buildRoute: 'Маршрут',
     searchParkingNear: 'Искать парковку рядом',
     selectedPlace: 'Выбранное место',
     myLocation: 'Мое местоположение',
@@ -406,13 +492,17 @@ class AppStrings {
         'Для поиска парковок рядом с вами необходим доступ к местоположению.',
     pickZoneOnMap: 'Выберите парковочную зону на карте',
     navigationActive: 'Навигация активна',
-    unauthorized: 'Не авторизован',
+    unauthorized: 'Неверные данные для входа',
     forbidden: 'Нет доступа',
     notFound: 'Не найдено',
     emailAlreadyExists: 'Пользователь с таким email уже существует',
     invalidData: 'Неверные данные',
     serverError: 'Ошибка сервера',
     requestError: 'Ошибка запроса',
+    installPwa: 'Установить ParkTrack',
+    pwaStep1: '1. Нажмите «Поделиться»',
+    pwaStep2: '2. Выберите «На экран Домой»',
+    ok: 'ОК',
     searchTimeout: 'Поиск занял слишком много времени',
     pointLookupError: 'Не удалось определить координаты места',
     pointLookupTimeout: 'Определение точки заняло слишком много времени',
@@ -470,20 +560,48 @@ class AppStrings {
     editProfile: 'Редактировать профиль',
     save: 'Сохранить',
     profileUpdated: 'Профиль обновлен',
-    installPwa: 'Установить ParkTrack',
-    pwaStep1: '1. Нажмите «Поделиться»',
-    pwaStep2: '2. Выберите «На экран Домой»',
     parkingNearby: 'Парковки рядом',
-    rankingPrinciple: 'Ранжирование по времени и доступности',
+    rankingPrinciple: 'Подобраны по времени и расстоянию',
+    availablePlaces: 'свободных мест',
+    parkingSpaceOne: 'место',
+    parkingSpaceFew: 'места',
+    parkingSpaceMany: 'мест',
     freeStatus: 'Бесплатно',
     goAction: 'В путь',
-    openInYandexMaps: 'Открыть в Яндекс Картах',
+    openInYandexMaps: 'Яндекс Карты',
+    externalMapOpenError: 'Не удалось открыть Яндекс Карты',
+    backToResults: 'Назад к результатам',
+    accessibleParking: 'Доступная парковка',
+    parkingNumber: 'Парковка №',
+    addressLoading: 'Определяем адрес…',
+    drivingTime: 'на машине',
+    walkingTime: 'пешком',
+    fromYou: 'от вас',
+    toDestination: 'до места',
+    expectedAvailability: 'к',
+    previousParking: 'Предыдущая',
+    nextParking: 'Следующая',
+    share: 'Поделиться',
   );
 
   static AppStrings en = AppStrings(
     appTitle: 'ParkTrack',
     findParking: 'Park Now',
+    noInternet: 'No internet',
+    requestTimedOut: 'Request timed out',
+    networkFailure: 'Network failure',
+    mapLoadError: 'Map load error',
+    routeLoadError: 'Route load error',
+    unknownError: 'Something went wrong',
+    retry: 'Retry',
+    pwaInstallTitle: 'Install App',
+    pwaInstallStep1: 'Tap the Share button in your browser',
+    pwaInstallStep2: 'Select "Add to Home Screen"',
+    serviceUnavailable: 'Service temporarily unavailable',
+    locationServicesDisabled: 'Location services disabled',
     searching: 'Searching...',
+    startingNavigation: 'Starting navigation...',
+    routeBuilding: 'Building route...',
     routeReady: 'Route Ready',
     selectParking: 'Select Parking',
     parkingZone: 'Parking',
@@ -500,7 +618,8 @@ class AppStrings {
     filters: 'Filters',
     apply: 'Apply',
     reset: 'Reset',
-    passwordResetInstructions: 'Enter your email to receive password reset instructions.',
+    passwordResetInstructions:
+        'Enter your email to receive password reset instructions.',
     logout: 'Logout',
     settings: 'Settings',
     appearance: 'Appearance',
@@ -519,9 +638,8 @@ class AppStrings {
     notAuthenticated: 'Invalid login credentials',
     logoutConfirm: 'Are you sure you want to sign out?',
     cancel: 'Cancel',
-    inAppRoute: 'In-app',
-    yandexNavigator: 'Yandex',
-    buildRoute: 'Build Route',
+    inAppRoute: 'Go',
+    buildRoute: 'Route',
     searchParkingNear: 'Search parking nearby',
     selectedPlace: 'Selected place',
     myLocation: 'My location',
@@ -577,13 +695,17 @@ class AppStrings {
         'Location access is required to find parking near you.',
     pickZoneOnMap: 'Select a parking zone on the map',
     navigationActive: 'Navigation active',
-    unauthorized: 'Unauthorized',
+    unauthorized: 'Invalid login credentials',
     forbidden: 'Forbidden',
     notFound: 'Not found',
     emailAlreadyExists: 'User with this email already exists',
     invalidData: 'Invalid data',
     serverError: 'Server error',
     requestError: 'Request error',
+    installPwa: 'Install ParkTrack',
+    pwaStep1: '1. Tap “Share”',
+    pwaStep2: '2. Choose “Add to Home Screen”',
+    ok: 'OK',
     searchTimeout: 'Search timeout',
     pointLookupError: 'Could not determine coordinates',
     pointLookupTimeout: 'Point lookup timeout',
@@ -640,14 +762,28 @@ class AppStrings {
     editProfile: 'Edit Profile',
     save: 'Save',
     profileUpdated: 'Profile updated',
-    installPwa: 'Install ParkTrack',
-    pwaStep1: '1. Tap "Share"',
-    pwaStep2: '2. Select "Add to Home Screen"',
     parkingNearby: 'Parking nearby',
-    rankingPrinciple: 'Ranked by time and availability',
+    rankingPrinciple: 'Ranked by time and distance',
+    availablePlaces: 'spaces available',
+    parkingSpaceOne: 'space',
+    parkingSpaceFew: 'spaces',
+    parkingSpaceMany: 'spaces',
     freeStatus: 'Free',
     goAction: 'Go',
-    openInYandexMaps: 'Open in Yandex Maps',
+    openInYandexMaps: 'Yandex Maps',
+    externalMapOpenError: 'Could not open Yandex Maps',
+    backToResults: 'Back to results',
+    accessibleParking: 'Accessible parking',
+    parkingNumber: 'Parking #',
+    addressLoading: 'Finding address…',
+    drivingTime: 'by car',
+    walkingTime: 'walk',
+    fromYou: 'from you',
+    toDestination: 'to destination',
+    expectedAvailability: 'by',
+    previousParking: 'Previous',
+    nextParking: 'Next',
+    share: 'Share',
   );
 }
 
