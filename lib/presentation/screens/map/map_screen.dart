@@ -2660,6 +2660,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   void _toggleMapTheme(bool isDark) {
+    final controller = _mapController;
+    if (controller != null) {
+      unawaited(controller.setNightModeEnabled(!isDark));
+    }
     unawaited(
       ref
           .read(settingsProvider.notifier)

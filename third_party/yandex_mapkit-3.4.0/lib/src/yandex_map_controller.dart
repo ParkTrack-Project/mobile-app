@@ -7,6 +7,7 @@ class YandexMapController extends ChangeNotifier {
 
   final MethodChannel _channel;
   final _YandexMapState _yandexMapState;
+  bool? _requestedNightMode;
 
   static Future<YandexMapController> _init(int id, _YandexMapState yandexMapState) async {
     final methodChannel = MethodChannel('yandex_mapkit/yandex_map_$id');
@@ -201,9 +202,25 @@ class YandexMapController extends ChangeNotifier {
     return VisibleRegion._fromJson(result['focusRegion']);
   }
 
+  /// Changes the basemap theme without waiting for a widget rebuild.
+  Future<void> setNightModeEnabled(bool enabled) =>
+    _updateMapOptions({'nightModeEnabled': enabled});
+
   /// Changes current map options
   Future<void> _updateMapOptions(Map<String, dynamic> options) async {
-    await _channel.invokeMethod('updateMapOptions', options);
+    final nightMode = options['nightModeEnabled'] as bool?;
+    if (nightMode != null && nightMode == _requestedNightMode) {
+      options = Map.of(options)..remove('nightModeEnabled');
+    } else if (nightMode != null) {
+      _requestedNightMode = nightMode;
+    }
+    if (options.isEmpty) return;
+    try {
+      await _channel.invokeMethod('updateMapOptions', options);
+    } catch (_) {
+      if (nightMode == _requestedNightMode) _requestedNightMode = null;
+      rethrow;
+    }
   }
 
   /// Changes map objects on the map
