@@ -267,6 +267,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   int _locationTrackingGeneration = 0;
   int _locationRetryAttempt = 0;
   DateTime? _lastLiveLocationAt;
+  static const _compassUpdateInterval = Duration(milliseconds: 100);
+  static const _compassAnimationSeconds = 0.1;
+  final _compassHeadingFilter = CompassHeadingFilter();
+  Timer? _compassHeadingTimer;
   double? _deviceHeading;
   bool _navigationFollowing = true;
   bool _navigationHeadingUp = true;
@@ -488,6 +492,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _locationTrackingGeneration++;
     _userPositionSubscription?.cancel();
     _headingSubscription?.cancel();
+    _compassHeadingTimer?.cancel();
     _userLocationAnimation?.dispose();
     _navigationFollowTimer?.cancel();
     _navigationCameraTransition?.cancel();
@@ -754,24 +759,36 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   void _onDeviceHeading(double heading) {
-    if (!mounted) return;
-    final nav = ref.read(navigationProvider);
-    if (nav != null) {
-      final previous = _deviceHeading;
-      _deviceHeading = heading;
-      if (!nav.hasMoved &&
-          (previous == null ||
-              ((heading - previous + 540) % 360 - 180).abs() >= 0.5)) {
-        if (!kIsWeb) _dynamicMapRevision.value++;
-        if (_navigationHeadingUp) _scheduleNavigationCamera();
-      }
+    if (!mounted || !_compassHeadingFilter.addSample(heading)) return;
+    if (_deviceHeading == null) {
+      _updateDeviceHeading(_compassHeadingFilter.advance()!);
       return;
     }
-    _deviceHeading = _myLocationCameraMode == MyLocationCameraMode.following
-        ? heading
-        : smoothCircularHeading(heading, _deviceHeading);
-    if (!kIsWeb) _dynamicMapRevision.value++;
-    _scheduleFollowingCamera();
+    _compassHeadingTimer ??= Timer.periodic(_compassUpdateInterval, (timer) {
+      final heading = _compassHeadingFilter.advance();
+      if (heading == null || !mounted) {
+        timer.cancel();
+        _compassHeadingTimer = null;
+        return;
+      }
+      _updateDeviceHeading(heading);
+    });
+  }
+
+  void _updateDeviceHeading(double heading) {
+    _deviceHeading = heading;
+    final nav = ref.read(navigationProvider);
+    if (nav?.hasMoved == true) return;
+    if (kIsWeb) {
+      setState(() {});
+    } else {
+      _dynamicMapRevision.value++;
+    }
+    if (nav == null) {
+      _scheduleFollowingCamera(durationSeconds: _compassAnimationSeconds);
+    } else if (_navigationHeadingUp) {
+      _scheduleNavigationCamera(seconds: _compassAnimationSeconds);
+    }
   }
 
   void _applyUserPosition(
@@ -1020,7 +1037,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   bool _followingCameraScheduled = false;
 
-  void _scheduleFollowingCamera() {
+  void _scheduleFollowingCamera({double durationSeconds = 0}) {
     if (_followingCameraScheduled ||
         _zoomMoveInFlight ||
         _userLocationAnimation != null ||
@@ -1031,8 +1048,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _followingCameraScheduled = false;
       if (!mounted) return;
-      unawaited(_syncFollowingCamera(durationSeconds: 0));
+      unawaited(_syncFollowingCamera(durationSeconds: durationSeconds));
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _resetMyLocationCameraMode() {
@@ -1055,7 +1073,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  void _scheduleNavigationCamera() {
+  void _scheduleNavigationCamera({double seconds = 0.44}) {
     if (_navigationFrameScheduled ||
         !_navigationFollowing ||
         (_navigationCameraTransition?.isActive ?? false)) {
@@ -1064,7 +1082,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _navigationFrameScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _navigationFrameScheduled = false;
-      if (mounted) _moveNavigationCamera();
+      if (mounted) _moveNavigationCamera(seconds: seconds);
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -3226,9 +3244,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 activeRouteZoneId: _activeRouteZoneId,
                 userLatitude: isNavigating ? null : _userPosition?.latitude,
                 userLongitude: isNavigating ? null : _userPosition?.longitude,
-                userHeading: isNavigating
-                    ? null
-                    : _validUserHeading(_userPosition),
+                userHeading: isNavigating ? null : _currentUserHeading(),
                 userAccuracy: isNavigating ? null : _userPosition?.accuracy,
                 navigationLatitude: isNavigating
                     ? navState.currentPosition.latitude
@@ -3238,7 +3254,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     : null,
                 navigationHeading: navState?.hasMoved == true
                     ? navState!.heading
-                    : null,
+                    : _deviceHeading,
                 navigationHeadingUp:
                     _navigationFollowing && _navigationHeadingUp,
                 destinationLatitude:

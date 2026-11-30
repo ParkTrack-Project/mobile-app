@@ -173,9 +173,14 @@ void main() {
     );
     expect(
       headingTrackingSource,
-      contains('smoothCircularHeading(heading, _deviceHeading)'),
+      contains('_compassHeadingFilter.addSample(heading)'),
     );
-    expect(headingTrackingSource, contains('_scheduleFollowingCamera();'));
+    expect(
+      headingTrackingSource,
+      contains(
+        '_scheduleFollowingCamera(durationSeconds: _compassAnimationSeconds);',
+      ),
+    );
   });
 
   test('navigation location button resumes the camera on both platforms', () {
