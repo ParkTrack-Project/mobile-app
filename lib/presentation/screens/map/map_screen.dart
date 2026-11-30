@@ -283,6 +283,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   bool _androidLocationTrackingStarted = false;
   Point? _lastCameraTarget;
   double _currentZoom = 14;
+  int _maneuverZoomStep = 112;
   double _currentAzimuth = 0;
   double _currentTilt = 0;
   bool _showCompass = false;
@@ -1196,6 +1197,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
     return byteData!.buffer.asUint8List();
   }
 
+  bool _updateManeuverZoom(double zoom) {
+    final step = (zoom * 8).round();
+    if (step == _maneuverZoomStep) return false;
+    _maneuverZoomStep = step;
+    return true;
+  }
+
+  List<List<Point>> _maneuverPaths(NavigationData? navigation) {
+    if (navigation == null || navigation.isOffRoute) return const [];
+    return navigation.nextTurn?.arrowAtZoom(_maneuverZoomStep / 8) ?? const [];
+  }
+
   void _onCameraPositionChanged(
     CameraPosition position,
     CameraUpdateReason reason,
@@ -1206,6 +1219,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final previousAzimuth = _currentAzimuth;
     _lastCameraTarget = position.target;
     _currentZoom = position.zoom;
+    final maneuverZoomChanged = _updateManeuverZoom(position.zoom);
     _currentTilt = position.tilt;
     _currentAzimuth = position.azimuth;
     _compassAzimuth.value = position.azimuth;
@@ -1214,9 +1228,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
       if (reason == CameraUpdateReason.gestures) {
         _pauseNavigationFollow(finished: cameraUpdateFinished);
       }
-      if (_navigationFollowing &&
-          _navigationHeadingUp &&
-          (position.azimuth - previousAzimuth).abs() > 0.01) {
+      if ((maneuverZoomChanged && navigation.nextTurn != null) ||
+          (_navigationFollowing &&
+              _navigationHeadingUp &&
+              (position.azimuth - previousAzimuth).abs() > 0.01)) {
         _dynamicMapRevision.value++;
       }
     }
@@ -1739,6 +1754,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
       longitude: camera.longitude,
     );
     _currentZoom = camera.zoom;
+    final maneuverZoomChanged =
+        _updateManeuverZoom(camera.zoom) &&
+        ref.read(navigationProvider)?.nextTurn != null;
     _currentAzimuth = camera.azimuth;
     _compassAzimuth.value = camera.azimuth;
     if (camera.userGesture && ref.read(navigationProvider) != null) {
@@ -1758,7 +1776,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final showCompass =
         !isMapNorthUp(camera.azimuth) ||
         (!camera.cameraUpdateFinished && _showCompass);
-    if (previousZoomBucket != nextZoomBucket ||
+    if (maneuverZoomChanged ||
+        previousZoomBucket != nextZoomBucket ||
         showCompass != _showCompass ||
         nextLocationMode != _myLocationCameraMode) {
       setState(() {
@@ -2968,18 +2987,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
             outlineWidth: 1.5,
             zIndex: 30,
           ),
-      if (navState != null && !navState.isOffRoute)
-        for (final (index, path)
-            in (navState.nextTurn?.arrow ?? const <List<Point>>[]).indexed)
-          PolylineMapObject(
-            mapId: MapObjectId('navigation_maneuver_$index'),
-            polyline: Polyline(points: path),
-            strokeColor: Colors.white,
-            strokeWidth: 3.5,
-            outlineColor: const Color(0xff263945),
-            outlineWidth: 0.5,
-            zIndex: 32,
-          ),
       if (_activeRouteZoneId != null &&
           _activeRouteZoneId != selectedMarkerZoneId)
         ...buildHighlightZone(
@@ -3006,6 +3013,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
           ? _currentAzimuth
           : _deviceHeading ?? _validUserHeading(managedAndroidPosition) ?? 0;
       return <MapObject>[
+        for (final (index, path) in _maneuverPaths(navState).indexed)
+          PolylineMapObject(
+            mapId: MapObjectId('navigation_maneuver_$index'),
+            polyline: Polyline(points: path),
+            strokeColor: Colors.white,
+            strokeWidth: 3.5,
+            outlineColor: const Color(0xff263945),
+            outlineWidth: 0.5,
+            zIndex: 32,
+          ),
         if (managedAndroidPoint != null &&
             managedAndroidAccuracy != null &&
             shouldShowUserLocationAccuracyCircle(
@@ -3205,9 +3222,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 route: isNavigating ? null : _routePolyline,
                 navigationLines: navState?.lines ?? const [],
                 navigationMotionPath: _navigationMotionPath,
-                navigationManeuver: navState != null && !navState.isOffRoute
-                    ? navState.nextTurn?.arrow ?? const []
-                    : const [],
+                navigationManeuver: _maneuverPaths(navState),
                 activeRouteZoneId: _activeRouteZoneId,
                 userLatitude: isNavigating ? null : _userPosition?.latitude,
                 userLongitude: isNavigating ? null : _userPosition?.longitude,

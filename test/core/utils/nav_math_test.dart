@@ -66,9 +66,46 @@ void main() {
       expect(turn, isNotNull);
       expect(turn!.direction, TurnDirection.right);
       expect(turn.distanceMeters, closeTo(89, 2));
-      expect(turn.arrow.first, contains(route.points[1]));
-      expect(turn.arrow.last[1], turn.arrow.first.last);
+      expect(turn.arrowAtZoom(17).first, contains(route.points[1]));
+      expect(turn.arrowAtZoom(17).last[1], turn.arrowAtZoom(17).first.last);
     });
+
+    test('keeps the maneuver arrow the same screen size across zooms', () {
+      final route = PreparedRoute(const [
+        Point(latitude: 0, longitude: 0),
+        Point(latitude: 0.003, longitude: 0),
+        Point(latitude: 0.003, longitude: 0.003),
+      ]);
+      final turn = route.nextTurn(route.match(route.points.first))!;
+      final overview = turn.arrowAtZoom(15);
+      final close = turn.arrowAtZoom(19);
+
+      expect(overview.first, contains(route.points[1]));
+      expect(close.first, contains(route.points[1]));
+      expect(
+        navDistanceM(overview.last.first, overview.last[1]) /
+            navDistanceM(close.last.first, close.last[1]),
+        closeTo(16, 0.01),
+      );
+    });
+
+    test(
+      'hides a short maneuver at overview zoom and stops at the next bend',
+      () {
+        final route = PreparedRoute(const [
+          Point(latitude: 0, longitude: 0),
+          Point(latitude: 0.003, longitude: 0),
+          Point(latitude: 0.003, longitude: 0.00015),
+          Point(latitude: 0.006, longitude: 0.00015),
+        ]);
+        final turn = route.nextTurn(route.match(route.points.first))!;
+
+        expect(turn.arrowAtZoom(15), isEmpty);
+        final close = turn.arrowAtZoom(17);
+        expect(close, hasLength(2));
+        expect(navDistanceM(close.first.last, route.points[2]), lessThan(0.01));
+      },
+    );
 
     test(
       'clips the traversed line and preserves traffic on remaining edges',
