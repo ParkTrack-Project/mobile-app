@@ -300,14 +300,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   int _parkingFocusGeneration = 0;
   int _routeFitGeneration = 0;
   final ValueNotifier<int> _dynamicMapRevision = ValueNotifier(0);
-  ({double west, double south, double east, double north})?
-  _nativeVisibleBounds;
   String? _lastZoneFetchBbox;
   String? _zoneFetchInFlightBbox;
-  List<Zone>? _cachedViewportZonesSource;
-  ({double west, double south, double east, double north})?
-  _cachedViewportBounds;
-  List<Zone> _cachedViewportZones = const [];
   UserLocationMarkerBitmaps? _userLocationMarkerBitmaps;
   PlacemarkIcon? _destinationPinIcon;
   PlacemarkIcon? _navArrowIcon;
@@ -327,11 +321,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
   double _destinationPanelHeight = 168;
   double _navigationPanelHeight = 86;
   double _navigationHeaderHeight = 70;
-  Brightness? _markerBrightness;
+  Brightness? _requestedMarkerBrightness;
 
   Map<int, Uint8List> _zoneLabelCache = {};
   Map<int, Zone> _zonesById = {};
-  final Map<({int? count, int color, int textColor}), Uint8List>
+  final Map<({int? count, int color, int textColor}), Future<Uint8List>>
   _zoneBitmapCache = {};
   Map<int, ({int? count, int color, int textColor})> _zoneStylesById = {};
   int _bitmapGeneration = 0;
@@ -366,6 +360,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
   List<int> _cachedMergedResultOrder = const [];
   List<Zone> _cachedMergedZones = const [];
   List<Zone>? _canonicalMapZones;
+  ({
+    List<MapObject> zones,
+    List<MapObject> labels,
+    List<Point>? preview,
+    List<NavigationRouteLine>? route,
+    int? highlight,
+  })?
+  _cachedStaticMapInput;
+  List<MapObject> _cachedStaticMapObjects = const [];
+  ({NavTurn turn, int zoom})? _cachedManeuverInput;
+  ManeuverArrow? _cachedManeuver;
 
   @override
   void initState() {
@@ -507,11 +512,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
     List<Zone> zones, {
     Brightness brightness = Brightness.light,
   }) async {
+    if (kIsWeb) return;
+    _requestedMarkerBrightness = brightness;
     final styles = <int, ({int? count, int color, int textColor})>{};
     final textColor = brightness == Brightness.dark
         ? const Color(0xFF09090B)
         : Colors.white;
     for (final zone in zones) {
+      if (zone.geometry.length < 3) continue;
       final color = zoneColor(zone, brightness: brightness);
       styles[zone.zoneId] = (
         count: zone.selectedTimeFreeCount,
@@ -524,48 +532,41 @@ class _MapScreenState extends ConsumerState<MapScreen>
         styles.entries.every(
           (entry) => _zoneStylesById[entry.key] == entry.value,
         );
-    if (same) return;
     final generation = ++_bitmapGeneration;
-    final newById = <int, Zone>{};
-    final usedStyles = <({int? count, int color, int textColor})>{};
-    for (final zone in zones) {
-      if (zone.geometry.length < 3) continue;
-      final style = styles[zone.zoneId]!;
-      usedStyles.add(style);
-      newById[zone.zoneId] = zone;
-    }
+    if (same) return;
 
-    final missingStyles = usedStyles
-        .where((style) => !_zoneBitmapCache.containsKey(style))
-        .toList(growable: false);
-    final generated = await Future.wait(
-      missingStyles.map(
-        (style) async => MapEntry(
-          style,
-          await buildCountBitmap(
-            style.count,
-            Color(style.color),
-            textColor: Color(style.textColor),
-          ),
-        ),
-      ),
+    final usedStyles = styles.values.toSet();
+    final bitmaps = <({int? count, int color, int textColor}), Uint8List>{};
+    await Future.wait(
+      usedStyles.map((style) async {
+        final pending =
+            _zoneBitmapCache.remove(style) ??
+            buildCountBitmap(
+              style.count,
+              Color(style.color),
+              textColor: Color(style.textColor),
+            );
+        _zoneBitmapCache[style] = pending;
+        try {
+          bitmaps[style] = await pending;
+        } catch (_) {
+          if (identical(_zoneBitmapCache[style], pending)) {
+            _zoneBitmapCache.remove(style);
+          }
+          rethrow;
+        }
+      }),
     );
-    if (_bitmapGeneration != generation) return;
-    _zoneBitmapCache.addEntries(generated);
-
-    final newCache = <int, Uint8List>{
-      for (final entry in newById.entries)
-        entry.key: _zoneBitmapCache[styles[entry.key]!]!,
-    };
-    if (mounted) {
-      setState(() {
-        _markerBrightness = brightness;
-        _zoneLabelCache = newCache;
-        _zonesById = newById;
-        _zoneStylesById = styles;
-        _zoneBitmapCache.removeWhere((key, _) => !usedStyles.contains(key));
-      });
+    while (_zoneBitmapCache.length > 256) {
+      _zoneBitmapCache.remove(_zoneBitmapCache.keys.first);
     }
+    if (!mounted || _bitmapGeneration != generation) return;
+    setState(() {
+      _zoneLabelCache = {
+        for (final entry in styles.entries) entry.key: bitmaps[entry.value]!,
+      };
+      _zoneStylesById = styles;
+    });
   }
 
   bool get _usesManagedAndroidLocation =>
@@ -1223,8 +1224,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   ManeuverArrow? _maneuverArrow(NavigationData? navigation) {
-    if (navigation == null || navigation.isOffRoute) return null;
-    return navigation.nextTurn?.arrowAtZoom(_maneuverZoomStep / 8);
+    final turn = navigation?.nextTurn;
+    if (turn == null || navigation!.isOffRoute) return null;
+    final input = (turn: turn, zoom: _maneuverZoomStep);
+    if (input != _cachedManeuverInput) {
+      _cachedManeuverInput = input;
+      _cachedManeuver = turn.arrowAtZoom(input.zoom / 8);
+    }
+    return _cachedManeuver;
   }
 
   void _onCameraPositionChanged(
@@ -1687,15 +1694,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final visibleRegion = await _mapController!.getVisibleRegion();
       final bottomLeft = visibleRegion.bottomLeft;
       final topRight = visibleRegion.topRight;
-      final nextBounds = (
-        west: bottomLeft.longitude,
-        south: bottomLeft.latitude,
-        east: topRight.longitude,
-        north: topRight.latitude,
-      );
-      if (_nativeVisibleBounds != nextBounds && mounted) {
-        setState(() => _nativeVisibleBounds = nextBounds);
-      }
       final dLon = (topRight.longitude - bottomLeft.longitude) * 0.5;
       final dLat = (topRight.latitude - bottomLeft.latitude) * 0.5;
       final bbox = _expandedBboxString(
@@ -1729,19 +1727,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }) {
     String fixed(double value) => value.toStringAsFixed(5);
     return '${fixed(west)},${fixed(south)},${fixed(east)},${fixed(north)}';
-  }
-
-  List<Zone> _zonesInsideNativeViewport(List<Zone> zones) {
-    final bounds = _nativeVisibleBounds;
-    if (bounds == null) return zones;
-    if (identical(_cachedViewportZonesSource, zones) &&
-        _cachedViewportBounds == bounds) {
-      return _cachedViewportZones;
-    }
-    _cachedViewportZonesSource = zones;
-    _cachedViewportBounds = bounds;
-    _cachedViewportZones = zones;
-    return _cachedViewportZones;
   }
 
   Future<void> _fetchWebZones(WebMapCamera camera) async {
@@ -2219,6 +2204,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
       return previous;
     }
     _canonicalMapZones = zones;
+    _zonesById = {
+      for (final zone in zones)
+        if (zone.geometry.length >= 3) zone.zoneId: zone,
+    };
     return zones;
   }
 
@@ -2695,7 +2684,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final s = ref.watch(l10nProvider);
     final visibleZones = ref.watch(filteredZonesProvider);
     final zones = _mergeResultZones(visibleZones);
-    final zonesAsync = ref.watch(rawZonesProvider);
+    final isInitialZonesLoading = ref.watch(
+      rawZonesProvider.select((zones) => zones.isLoading && !zones.hasValue),
+    );
     final routingState = ref.watch(routingProvider);
     final destination = ref.watch(destinationProvider);
     final navState = ref.watch(navigationProvider);
@@ -2941,61 +2932,79 @@ class _MapScreenState extends ConsumerState<MapScreen>
         selectedMapZoneId ?? (routePreview != null ? _activeRouteZoneId : null);
 
     final mapZones = _canonicalizeMapZones(zones);
-    final renderedZones = kIsWeb
-        ? mapZones
-        : _zonesInsideNativeViewport(mapZones);
-    final clustering = kIsWeb
-        ? ParkingClusteringResult(
-            zoom: parkingClusterZoomBucket(_currentZoom),
-            clusters: const [],
-            singletonIds: Set.unmodifiable(
-              renderedZones.map((zone) => zone.zoneId).toSet(),
-            ),
-          )
-        : _clusteringFor(renderedZones);
-    final zoneObjects = _zoneObjectsFor(
-      renderedZones,
-      clustering.singletonIds,
-      candidateIds,
-      selectedMarkerZoneId,
-      Theme.of(context).brightness,
-    );
-    final zoneLabels = _zoneLabelsFor(
-      renderedZones,
-      clustering,
-      candidateIds,
-      selectedMarkerZoneId,
-      Theme.of(context).brightness,
-    );
     final markerBrightness = Theme.of(context).brightness;
-    final missingClusterBitmap = clustering.clusters.any(
-      (cluster) => !_clusterLabelCache.containsKey(
-        parkingClusterBitmapKey(cluster, brightness: markerBrightness),
-      ),
-    );
-    if (missingClusterBitmap) {
+    final isDark = markerBrightness == Brightness.dark;
+    if (!kIsWeb &&
+        _requestedMarkerBrightness != markerBrightness &&
+        zones.isNotEmpty) {
+      _requestedMarkerBrightness = markerBrightness;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
+        if (mounted && Theme.of(context).brightness == markerBrightness) {
           unawaited(
-            _updateClusterBitmaps(clustering, brightness: markerBrightness),
+            _updateZoneBitmaps(
+              _mergeResultZones(ref.read(filteredZonesProvider)),
+              brightness: markerBrightness,
+            ),
           );
         }
       });
     }
 
-    final staticMapObjects = <MapObject>[
-      ...zoneObjects,
-      if (!isNavigating &&
-          _routePolyline != null &&
-          _routePolyline!.length >= 2)
-        PolylineMapObject(
-          mapId: const MapObjectId('route_polyline'),
-          polyline: Polyline(points: _routePolyline!),
-          strokeColor: Colors.blue,
-          strokeWidth: 5,
-        ),
-      if (navState != null)
-        for (final line in navState.lines)
+    List<MapObject> staticMapObjects() {
+      final clustering = _clusteringFor(mapZones);
+      final zoneObjects = _zoneObjectsFor(
+        mapZones,
+        clustering.singletonIds,
+        candidateIds,
+        selectedMarkerZoneId,
+        markerBrightness,
+      );
+      final zoneLabels = _zoneLabelsFor(
+        mapZones,
+        clustering,
+        candidateIds,
+        selectedMarkerZoneId,
+        markerBrightness,
+      );
+      final missingClusterBitmap = clustering.clusters.any((cluster) {
+        final key = parkingClusterBitmapKey(
+          cluster,
+          brightness: markerBrightness,
+        );
+        return !_clusterLabelCache.containsKey(key) &&
+            !_clusterBitmapRequests.contains(key);
+      });
+      if (missingClusterBitmap) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && Theme.of(context).brightness == markerBrightness) {
+            unawaited(
+              _updateClusterBitmaps(clustering, brightness: markerBrightness),
+            );
+          }
+        });
+      }
+
+      final input = (
+        zones: zoneObjects,
+        labels: zoneLabels,
+        preview: isNavigating ? null : _routePolyline,
+        route: navState?.lines,
+        highlight: _activeRouteZoneId == selectedMarkerZoneId
+            ? null
+            : _activeRouteZoneId,
+      );
+      if (input == _cachedStaticMapInput) return _cachedStaticMapObjects;
+      _cachedStaticMapInput = input;
+      return _cachedStaticMapObjects = <MapObject>[
+        ...zoneObjects,
+        if (input.preview case final points? when points.length >= 2)
+          PolylineMapObject(
+            mapId: const MapObjectId('route_polyline'),
+            polyline: Polyline(points: points),
+            strokeColor: Colors.blue,
+            strokeWidth: 5,
+          ),
+        for (final line in input.route ?? const <NavigationRouteLine>[])
           PolylineMapObject(
             mapId: MapObjectId('navigation_route_${line.startSegment}'),
             polyline: Polyline(points: line.points),
@@ -3005,15 +3014,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
             outlineWidth: 1.5,
             zIndex: 30,
           ),
-      if (_activeRouteZoneId != null &&
-          _activeRouteZoneId != selectedMarkerZoneId)
-        ...buildHighlightZone(
-          zones,
-          _activeRouteZoneId!,
-          brightness: Theme.of(context).brightness,
-        ),
-      ...zoneLabels,
-    ];
+        if (input.highlight case final zoneId?)
+          ...buildHighlightZone(mapZones, zoneId, brightness: markerBrightness),
+        ...zoneLabels,
+      ];
+    }
 
     List<MapObject> dynamicMapObjects() {
       final managedAndroidPosition =
@@ -3115,15 +3120,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
       ];
     }
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bitmapBrightness = isDark ? Brightness.dark : Brightness.light;
-    if (_markerBrightness != bitmapBrightness && zones.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          unawaited(_updateZoneBitmaps(zones, brightness: bitmapBrightness));
-        }
-      });
-    }
     final searchResultsVisible =
         {
           ParkingSearchView.loading,
@@ -3242,7 +3238,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
             if (kIsWeb)
               WebMapView(
                 controller: _webMapController,
-                zones: zones,
+                zones: mapZones,
                 candidateIds: candidateIds,
                 selectedZoneId: selectedMarkerZoneId,
                 onZoneTap: _onZoneTap,
@@ -3306,7 +3302,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               )
             else
               YandexMap(
-                mapObjects: staticMapObjects,
+                mapObjects: staticMapObjects(),
                 liveMapObjectsListenable: _dynamicMapRevision,
                 liveMapObjectsBuilder: dynamicMapObjects,
                 nightModeEnabled: isDark,
@@ -3831,7 +3827,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               ),
             ),
             // ─── Loading indicators ─────────────────────────────────────
-            if (zonesAsync.isLoading && !zonesAsync.hasValue)
+            if (isInitialZonesLoading)
               const Positioned(
                 top: 100,
                 left: 0,

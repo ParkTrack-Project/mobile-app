@@ -139,10 +139,19 @@ class _YandexMapState extends State<YandexMap> {
   MapObjectCollection? _creationMapObjectCollection;
 
   /// Root object which contains all [MapObject] which were added to the map by user
-  MapObjectCollection _mapObjectCollection = MapObjectCollection(
+  final MapObjectCollection _rootMapObjectCollection = MapObjectCollection(
     mapId: const MapObjectId('root_map_object_collection'),
     mapObjects: const []
   );
+  late List<MapObject> _staticMapObjects;
+  MapObjectCollection? _combinedMapObjects;
+
+  // A live update only needs its own objects. Combine the lists for initial
+  // creation, a static update, or when resolving events from the platform.
+  MapObjectCollection get _mapObjectCollection =>
+    _combinedMapObjects ??= _rootMapObjectCollection.copyWith(
+      mapObjects: <MapObject>[..._staticMapObjects, ..._liveMapObjects]
+    );
 
   /// All [MapObject] which were created natively
   ///
@@ -162,9 +171,7 @@ class _YandexMapState extends State<YandexMap> {
     super.initState();
     _yandexMapOptions = _YandexMapOptions.fromWidget(widget);
     _liveMapObjects = _buildLiveMapObjects();
-    _mapObjectCollection = _mapObjectCollection.copyWith(
-      mapObjects: <MapObject>[...widget.mapObjects, ..._liveMapObjects]
-    );
+    _staticMapObjects = widget.mapObjects;
     widget.liveMapObjectsListenable?.addListener(_updateLiveMapObjects);
   }
 
@@ -185,7 +192,11 @@ class _YandexMapState extends State<YandexMap> {
       widget.liveMapObjectsListenable?.addListener(_updateLiveMapObjects);
     }
     _updateMapOptions();
-    _updateMapObjects();
+    if (identical(_staticMapObjects, widget.mapObjects)) {
+      _updateLiveMapObjects();
+    } else {
+      _updateMapObjects();
+    }
   }
 
   void _updateMapOptions() async {
@@ -196,21 +207,19 @@ class _YandexMapState extends State<YandexMap> {
       return;
     }
 
+    _yandexMapOptions = newOptions;
     final controller = await _controller.future;
 
     // ignore: unawaited_futures
     controller._updateMapOptions(updates);
-    _yandexMapOptions = newOptions;
   }
 
   void _updateMapObjects() async {
-    final updatedLiveMapObjects = _buildLiveMapObjects();
-    final updatedMapObjectCollection = _mapObjectCollection.copyWith(
-      mapObjects: <MapObject>[...widget.mapObjects, ...updatedLiveMapObjects]
-    );
-    final updates = MapObjectUpdates.from({_mapObjectCollection}, {updatedMapObjectCollection});
-    _liveMapObjects = updatedLiveMapObjects;
-    _mapObjectCollection = updatedMapObjectCollection;
+    final previousMapObjects = _mapObjectCollection;
+    _staticMapObjects = widget.mapObjects;
+    _liveMapObjects = _buildLiveMapObjects();
+    _combinedMapObjects = null;
+    final updates = MapObjectUpdates.from({previousMapObjects}, {_mapObjectCollection});
 
     if (!_hasChanges(updates) || !_controller.isCompleted) {
       return;
@@ -235,9 +244,7 @@ class _YandexMapState extends State<YandexMap> {
       updatedLiveMapObjects.toSet()
     );
     _liveMapObjects = updatedLiveMapObjects;
-    _mapObjectCollection = _mapObjectCollection.copyWith(
-      mapObjects: <MapObject>[...widget.mapObjects, ..._liveMapObjects]
-    );
+    _combinedMapObjects = null;
 
     if (!_hasChanges(updates) || !_controller.isCompleted) {
       return;
@@ -260,12 +267,12 @@ class _YandexMapState extends State<YandexMap> {
       'toAdd': const <Map<String, dynamic>>[],
       'toChange': <Map<String, dynamic>>[
         <String, dynamic>{
-          'id': _mapObjectCollection.mapId.value,
+          'id': _rootMapObjectCollection.mapId.value,
           'type': MapObjectCollection._kType,
           'mapObjects': updates.toJson(),
-          'zIndex': _mapObjectCollection.zIndex,
-          'consumeTapEvents': _mapObjectCollection.consumeTapEvents,
-          'isVisible': _mapObjectCollection.isVisible
+          'zIndex': _rootMapObjectCollection.zIndex,
+          'consumeTapEvents': _rootMapObjectCollection.consumeTapEvents,
+          'isVisible': _rootMapObjectCollection.isVisible
         }
       ],
       'toRemove': const <Map<String, dynamic>>[]
@@ -344,9 +351,7 @@ class _YandexMapState extends State<YandexMap> {
 
   Map<String, dynamic> _creationParams() {
     _liveMapObjects = _buildLiveMapObjects();
-    _mapObjectCollection = _mapObjectCollection.copyWith(
-      mapObjects: <MapObject>[...widget.mapObjects, ..._liveMapObjects]
-    );
+    _combinedMapObjects = null;
     _creationMapObjectCollection = _mapObjectCollection;
     final mapOptions = _yandexMapOptions.toJson();
     final mapObjects = MapObjectUpdates.from(
