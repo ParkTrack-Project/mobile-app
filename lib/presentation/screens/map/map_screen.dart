@@ -321,7 +321,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   double _destinationPanelHeight = 168;
   double _navigationPanelHeight = 86;
   double _navigationHeaderHeight = 70;
-  Brightness? _markerBrightness;
+  Brightness? _requestedMarkerBrightness;
 
   Map<int, Uint8List> _zoneLabelCache = {};
   Map<int, Zone> _zonesById = {};
@@ -1224,8 +1224,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   ManeuverArrow? _maneuverArrow(NavigationData? navigation) {
-    if (navigation == null || navigation.isOffRoute) return null;
-    return navigation.nextTurn?.arrowAtZoom(_maneuverZoomStep / 8);
+    final turn = navigation?.nextTurn;
+    if (turn == null || navigation!.isOffRoute) return null;
+    final input = (turn: turn, zoom: _maneuverZoomStep);
+    if (input != _cachedManeuverInput) {
+      _cachedManeuverInput = input;
+      _cachedManeuver = turn.arrowAtZoom(input.zoom / 8);
+    }
+    return _cachedManeuver;
   }
 
   void _onCameraPositionChanged(
@@ -2944,19 +2950,61 @@ class _MapScreenState extends ConsumerState<MapScreen>
       });
     }
 
-    final staticMapObjects = <MapObject>[
-      ...zoneObjects,
-      if (!isNavigating &&
-          _routePolyline != null &&
-          _routePolyline!.length >= 2)
-        PolylineMapObject(
-          mapId: const MapObjectId('route_polyline'),
-          polyline: Polyline(points: _routePolyline!),
-          strokeColor: Colors.blue,
-          strokeWidth: 5,
-        ),
-      if (navState != null)
-        for (final line in navState.lines)
+    List<MapObject> staticMapObjects() {
+      final clustering = _clusteringFor(mapZones);
+      final zoneObjects = _zoneObjectsFor(
+        mapZones,
+        clustering.singletonIds,
+        candidateIds,
+        selectedMarkerZoneId,
+        markerBrightness,
+      );
+      final zoneLabels = _zoneLabelsFor(
+        mapZones,
+        clustering,
+        candidateIds,
+        selectedMarkerZoneId,
+        markerBrightness,
+      );
+      final missingClusterBitmap = clustering.clusters.any((cluster) {
+        final key = parkingClusterBitmapKey(
+          cluster,
+          brightness: markerBrightness,
+        );
+        return !_clusterLabelCache.containsKey(key) &&
+            !_clusterBitmapRequests.contains(key);
+      });
+      if (missingClusterBitmap) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && Theme.of(context).brightness == markerBrightness) {
+            unawaited(
+              _updateClusterBitmaps(clustering, brightness: markerBrightness),
+            );
+          }
+        });
+      }
+
+      final input = (
+        zones: zoneObjects,
+        labels: zoneLabels,
+        preview: isNavigating ? null : _routePolyline,
+        route: navState?.lines,
+        highlight: _activeRouteZoneId == selectedMarkerZoneId
+            ? null
+            : _activeRouteZoneId,
+      );
+      if (input == _cachedStaticMapInput) return _cachedStaticMapObjects;
+      _cachedStaticMapInput = input;
+      return _cachedStaticMapObjects = <MapObject>[
+        ...zoneObjects,
+        if (input.preview case final points? when points.length >= 2)
+          PolylineMapObject(
+            mapId: const MapObjectId('route_polyline'),
+            polyline: Polyline(points: points),
+            strokeColor: Colors.blue,
+            strokeWidth: 5,
+          ),
+        for (final line in input.route ?? const <NavigationRouteLine>[])
           PolylineMapObject(
             mapId: MapObjectId('navigation_route_${line.startSegment}'),
             polyline: Polyline(points: line.points),
@@ -2966,15 +3014,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
             outlineWidth: 1.5,
             zIndex: 30,
           ),
-      if (_activeRouteZoneId != null &&
-          _activeRouteZoneId != selectedMarkerZoneId)
-        ...buildHighlightZone(
-          zones,
-          _activeRouteZoneId!,
-          brightness: Theme.of(context).brightness,
-        ),
-      ...zoneLabels,
-    ];
+        if (input.highlight case final zoneId?)
+          ...buildHighlightZone(mapZones, zoneId, brightness: markerBrightness),
+        ...zoneLabels,
+      ];
+    }
 
     List<MapObject> dynamicMapObjects() {
       final managedAndroidPosition =
