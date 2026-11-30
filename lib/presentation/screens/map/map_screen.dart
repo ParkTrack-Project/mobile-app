@@ -418,7 +418,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
           PlacemarkIconStyle(
             image: BitmapDescriptor.fromBytes(navArrowBytes),
             anchor: const Offset(0.5, 0.5),
-            scale: 1 / devicePixelRatio,
             rotationType: RotationType.rotate,
           ),
         );
@@ -3796,12 +3795,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
               ),
             if (_usesManagedAndroidLocation && viewportHeight >= 290)
               Positioned(
+                key: const ValueKey('wifi_location_hint'),
                 top: isNavigating ? _navigationHeaderHeight + 17 : 76,
                 right: 12,
-                child: WifiLocationHint(
-                  key: const ValueKey('wifi_location_hint'),
-                  visible: !_navBuilding,
-                ),
+                child: WifiLocationHint(visible: !_navBuilding),
               ),
             if (isNavigating)
               Positioned(
