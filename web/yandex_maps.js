@@ -537,10 +537,7 @@
         return;
       }
       entry.deviceHeading = heading;
-      if (entry.onHeading) {
-        entry.onHeading(heading);
-        return;
-      }
+      entry.onHeading?.(heading);
       entry.positionSignature = null;
       if (entry.latestState) renderPositions(entry, entry.latestState);
     };
@@ -1041,16 +1038,13 @@
     entry.userAnimationFrame = requestAnimationFrame(tick);
   }
 
-  function navigationLineProperties(coordinates, color, width, outerWidth, zIndex = 30) {
+  function navigationLineProperties(coordinates, color, width, outerWidth) {
     return {
       geometry: { type: 'LineString', coordinates },
-      style: {
-        zIndex,
-        stroke: [
-          { color, width },
-          { color: '#263945', width: outerWidth }
-        ]
-      }
+      style: { stroke: [
+        { color, width },
+        { color: '#263945', width: outerWidth }
+      ] }
     };
   }
 
@@ -1122,11 +1116,12 @@
     if (!entry.map || !renderingApi) return;
     const features = entry.navigationFeatures;
     const activeKeys = new Set();
-    const updateFeature = (key, props) => {
+    const updateLine = (key, coordinates, color, width, outerWidth) => {
       activeKeys.add(key);
-      const signature = JSON.stringify(props);
+      const signature = JSON.stringify([coordinates, color]);
       const existing = features.get(key);
       if (existing?.signature === signature) return;
+      const props = navigationLineProperties(coordinates, color, width, outerWidth);
       if (existing) {
         updateMapObject(existing.object, props);
         existing.signature = signature;
@@ -1138,25 +1133,11 @@
     };
 
     for (const [segment, color, coordinates] of state.navigationLines || []) {
-      updateFeature(`route-${segment}`, navigationLineProperties(coordinates, color, 9, 12));
+      updateLine(`route-${segment}`, coordinates, color, 9, 12);
     }
-    const maneuver = state.navigationManeuver;
-    if (maneuver) {
-      updateFeature('maneuver-shaft', {
-        geometry: { type: 'LineString', coordinates: maneuver.shaft },
-        style: { zIndex: 32, simplificationRate: 0, stroke: [{ color: '#ffffff', width: 4.5 }] }
-      });
-      updateFeature('maneuver-head', {
-        geometry: { type: 'Polygon', coordinates: [maneuver.head] },
-        disableRoundCoordinates: true,
-        style: {
-          zIndex: 33,
-          simplificationRate: 0,
-          fill: '#ffffff',
-          stroke: [{ color: 'transparent', width: 0 }]
-        }
-      });
-    }
+    (state.navigationManeuver || []).forEach((coordinates, index) => {
+      updateLine(`maneuver-${index}`, coordinates, '#ffffff', 3.5, 4.5);
+    });
     for (const [key, feature] of features) {
       if (!activeKeys.has(key)) {
         removeMapObject(entry, feature.object);

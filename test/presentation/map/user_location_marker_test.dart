@@ -173,13 +173,7 @@ void main() {
     );
     expect(
       headingTrackingSource,
-      contains('_compassHeadingFilter.addSample(heading)'),
-    );
-    expect(
-      headingTrackingSource,
-      contains(
-        '_scheduleFollowingCamera(durationSeconds: _compassAnimationSeconds);',
-      ),
+      contains('smoothCircularHeading(heading, _deviceHeading)'),
     );
   });
 
