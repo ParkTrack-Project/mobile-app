@@ -27,6 +27,8 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
   final SettingsStorage _storage;
   static const _channel = MethodChannel('com.parktrack.mobile/mapkit');
   int _languageGeneration = 0;
+  int _themeGeneration = 0;
+  Future<void> _pendingThemeSave = Future<void>.value();
 
   SettingsNotifier(this._storage)
     : super(SettingsState(themeMode: ThemeMode.system)) {
@@ -35,6 +37,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
 
   Future<void> _loadSettings() async {
     final languageGeneration = _languageGeneration;
+    final themeGeneration = _themeGeneration;
     final themeFuture = _storage.getThemeMode();
     final languageFuture = _storage.getLanguage();
     final theme = await themeFuture;
@@ -51,22 +54,32 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
       }
     }
 
+    if (!mounted) return;
+    final themeMode = themeGeneration == _themeGeneration
+        ? theme
+        : state.themeMode;
     if (languageGeneration != _languageGeneration) {
-      state = state.copyWith(themeMode: theme);
+      state = state.copyWith(themeMode: themeMode);
       return;
     }
     if (lang != null) {
       _setMapKitLocale(lang);
     }
     state = state.copyWith(
-      themeMode: theme,
+      themeMode: themeMode,
       locale: lang != null ? Locale(lang) : null,
     );
   }
 
-  Future<void> setThemeMode(ThemeMode mode) async {
-    await _storage.saveThemeMode(mode);
+  Future<void> setThemeMode(ThemeMode mode) {
+    _themeGeneration++;
     state = state.copyWith(themeMode: mode);
+    final save = _pendingThemeSave.then((_) => _storage.saveThemeMode(mode));
+    _pendingThemeSave = save.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return save;
   }
 
   Future<void> setLanguage(String? languageCode) async {
