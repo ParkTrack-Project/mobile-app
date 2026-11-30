@@ -312,6 +312,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Future<void>? _markerBitmapsFuture;
 
   bool _parkingDetailsLoading = false;
+  int _parkingDetailsGeneration = 0;
   Zone? _standaloneSelectedZone;
   final Map<int, Zone> _resultZonesById = {};
   String? _preparedResultSignature;
@@ -1312,20 +1313,30 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   Future<void> _openAdjacentCandidate(int delta) async {
+    if (_parkingDetailsLoading) return;
     final zoneId = ref.read(parkingSearchProvider.notifier).showAdjacent(delta);
     if (zoneId != null) await _selectSearchCandidate(zoneId);
   }
 
   Future<Zone?> _selectSearchCandidate(int zoneId, {Zone? knownZone}) async {
-    if (_parkingDetailsLoading) return null;
+    final generation = ++_parkingDetailsGeneration;
     var zone = knownZone ?? _resultZonesById[zoneId] ?? _zonesById[zoneId];
     if (zone == null) {
+      final search = ref.read(parkingSearchProvider.notifier);
+      if (!search.showDetails(zoneId)) return null;
       setState(() => _parkingDetailsLoading = true);
       try {
         zone = await ref.read(zonesRepositoryProvider).getZoneDetails(zoneId);
+        if (!mounted ||
+            generation != _parkingDetailsGeneration ||
+            ref.read(parkingSearchProvider).selectedZoneId != zoneId) {
+          return null;
+        }
       } catch (error, stackTrace) {
-        if (mounted) {
-          ref.read(parkingSearchProvider.notifier).backToResults();
+        if (mounted &&
+            generation == _parkingDetailsGeneration &&
+            ref.read(parkingSearchProvider).selectedZoneId == zoneId) {
+          search.backToResults();
           showErrorSnackBar(
             context,
             ref.read(l10nProvider).errorLoadingZones,
@@ -1337,8 +1348,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
         }
         return null;
       } finally {
-        if (mounted) setState(() => _parkingDetailsLoading = false);
+        if (mounted && generation == _parkingDetailsGeneration) {
+          setState(() => _parkingDetailsLoading = false);
+        }
       }
+    } else if (_parkingDetailsLoading) {
+      setState(() => _parkingDetailsLoading = false);
     }
     if (!mounted) return null;
     _resultZonesById[zone.zoneId] = zone;
@@ -2618,6 +2633,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
   }
 
+  void _toggleMapTheme(bool isDark) {
+    unawaited(
+      ref
+          .read(settingsProvider.notifier)
+          .setThemeMode(isDark ? ThemeMode.light : ThemeMode.dark),
+    );
+  }
+
   void _showFilters(BuildContext context) {
     showModalBottomSheet(
       context: context,
@@ -3078,8 +3101,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final selectedDetailZone = selectedSearchZoneId == null
         ? null
         : zones
-              .where((zone) => zone.zoneId == selectedSearchZoneId)
-              .firstOrNull;
+                  .where((zone) => zone.zoneId == selectedSearchZoneId)
+                  .firstOrNull ??
+              _resultZonesById[selectedSearchZoneId] ??
+              _zonesById[selectedSearchZoneId];
     final standaloneDetailsVisible =
         _standaloneSelectedZone != null &&
         parkingSearchState.view == ParkingSearchView.hidden &&
@@ -3157,8 +3182,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     final bottomPanelKey = routePreviewVisible
         ? 'route_${routePreview.routeId}'
-        : searchDetailsVisible && selectedDetailZone != null
-        ? 'search_detail_${selectedDetailZone.zoneId}'
+        : searchDetailsVisible
+        ? 'search_detail'
         : standaloneDetailsVisible
         ? 'parking_detail_${_standaloneSelectedZone!.zoneId}'
         : searchResultsVisible
@@ -3316,6 +3341,23 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               .read(parkingSearchProvider.notifier)
                               .saveScrollOffset,
                           onClose: ref.read(routingProvider.notifier).reset,
+                        ),
+                      )
+                    : searchDetailsVisible &&
+                          (selectedDetailZone == null || _parkingDetailsLoading)
+                    ? PointerInterceptor(
+                        intercepting: kIsWeb,
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: math.min(
+                            _detailsPanelHeight,
+                            maxDetailsPanelHeight,
+                          ),
+                          child: ParkingCardSkeleton(
+                            onBack: ref
+                                .read(parkingSearchProvider.notifier)
+                                .backToResults,
+                          ),
                         ),
                       )
                     : searchDetailsVisible && selectedDetailZone != null
@@ -3551,6 +3593,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   ),
                 ),
               ),
+            if (!isNavigating)
+              Positioned(
+                top: 72,
+                right: 12,
+                child: PointerInterceptor(
+                  intercepting: kIsWeb,
+                  child: _MapButton(
+                    tooltip: isDark ? s.themeLight : s.themeDark,
+                    icon: isDark
+                        ? Icons.light_mode_outlined
+                        : Icons.dark_mode_outlined,
+                    onTap: () => _toggleMapTheme(isDark),
+                  ),
+                ),
+              ),
             Positioned(
               right: 12,
               bottom: zoomControlsBottom,
@@ -3775,11 +3832,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             const SizedBox(width: 8),
                             _RoundMapControl(
                               tooltip: isDark ? s.themeLight : s.themeDark,
-                              onTap: () => ref
-                                  .read(settingsProvider.notifier)
-                                  .setThemeMode(
-                                    isDark ? ThemeMode.light : ThemeMode.dark,
-                                  ),
+                              onTap: () => _toggleMapTheme(isDark),
                               child: Icon(
                                 isDark
                                     ? Icons.light_mode_outlined
@@ -3797,7 +3850,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               Positioned(
                 key: const ValueKey('wifi_location_hint'),
                 top: isNavigating ? _navigationHeaderHeight + 17 : 76,
-                right: 12,
+                right: isNavigating ? 12 : 72,
                 child: WifiLocationHint(visible: !_navBuilding),
               ),
             if (isNavigating)
@@ -3851,36 +3904,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               Text(s.startingNavigation),
                             ],
                           ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            if (_parkingDetailsLoading)
-              Positioned(
-                top: 148,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: PointerInterceptor(
-                    intercepting: kIsWeb,
-                    child: Card(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(s.loadingData),
-                          ],
                         ),
                       ),
                     ),
