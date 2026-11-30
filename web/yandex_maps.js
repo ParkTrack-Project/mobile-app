@@ -537,7 +537,10 @@
         return;
       }
       entry.deviceHeading = heading;
-      entry.onHeading?.(heading);
+      if (entry.onHeading) {
+        entry.onHeading(heading);
+        return;
+      }
       entry.positionSignature = null;
       if (entry.latestState) renderPositions(entry, entry.latestState);
     };
@@ -1153,10 +1156,10 @@
     if (!entry.map || !renderingApi) return;
     const { YMapMarker } = renderingApi;
     const stateUserHeading =
-      state.user && Number.isFinite(Number(state.user[2]))
-        ? Number(state.user[2])
+      state.user && Number.isFinite(state.user[2])
+        ? state.user[2]
         : null;
-    const effectiveUserHeading = entry.deviceHeading ?? stateUserHeading;
+    const effectiveUserHeading = stateUserHeading ?? entry.deviceHeading;
     const hasUserHeading = Number.isFinite(effectiveUserHeading);
     const userAccuracy =
       state.user && Number.isFinite(Number(state.user[3])) &&
