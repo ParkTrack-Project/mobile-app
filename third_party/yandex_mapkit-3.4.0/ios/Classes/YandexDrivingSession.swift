@@ -71,8 +71,9 @@ public class YandexDrivingSession: NSObject {
     let routes = res.map { (route) -> [String: Any] in
       let weight = route.metadata.weight
 
-      return [
+      var response: [String: Any] = [
         "polyline": Utils.polylineToJson(route.geometry),
+        "jamTypes": route.jamSegments.map { jamTypeName($0.jamType) },
         "metadata": [
           "weight": [
             "time": Utils.localizedValueToJson(weight.time),
@@ -81,6 +82,12 @@ public class YandexDrivingSession: NSObject {
           ]
         ]
       ]
+      if let uTurn = firstUTurn(route) {
+        response["firstUTurnIndex"] = Int(uTurn.position.segmentIndex)
+        response["firstUTurnSegmentOffset"] = uTurn.position.segmentPosition
+        response["firstUTurnRight"] = uTurn.right
+      }
+      return response
     }
 
     let arguments: [String: Any] = [
@@ -88,6 +95,33 @@ public class YandexDrivingSession: NSObject {
     ]
 
     result(arguments)
+  }
+
+  private func jamTypeName(_ type: YMKJamType) -> String {
+    switch type {
+    case .free: return "FREE"
+    case .light: return "LIGHT"
+    case .hard: return "HARD"
+    case .veryHard: return "VERY_HARD"
+    case .blocked: return "BLOCKED"
+    default: return "UNKNOWN"
+    }
+  }
+
+  private func firstUTurn(_ route: YMKDrivingRoute) -> (position: YMKPolylinePosition, right: Bool)? {
+    for section in route.sections {
+      let begin = section.geometry.begin
+      guard let action = section.metadata.annotation.action?.uintValue else { continue }
+      if action == YMKDrivingAction.uturnLeft.rawValue || action == YMKDrivingAction.uturnRight.rawValue {
+        return (begin, action == YMKDrivingAction.uturnRight.rawValue)
+      }
+      if begin.segmentIndex == 0 && begin.segmentPosition == 0 { continue }
+      if action == YMKDrivingAction.straight.rawValue || action == YMKDrivingAction.unknown.rawValue {
+        continue
+      }
+      break
+    }
+    return nil
   }
 
   private func onError(_ error: Error, _ result: @escaping FlutterResult) {
