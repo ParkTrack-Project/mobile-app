@@ -1,5 +1,5 @@
-• Updated in-app navigation with a larger, smoother location arrow.
-• The map resumes following after seven seconds. Tap My location to switch orientation.
-• The completed route disappears, and the next turn is marked on the map.
-• The trip panel shows time, distance and arrival. Speed and theme controls are above the map.
-• Android reminds you to enable Wi-Fi for better location accuracy.
+• Smoother location arrow with high-accuracy positioning during navigation.
+• Upcoming maneuvers appear on the map. The next turn gets a larger arrow and distance.
+• Route previews show available traffic. Routes are wider with colors for each theme.
+• The trip panel highlights remaining time and groups distance with arrival. The theme switch sits above My location during navigation.
+• Navigation shows explicit first U-turns from the route provider.
