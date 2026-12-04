@@ -1,16 +1,28 @@
 # ParkTrack 1.5.0
 
-ParkTrack 1.5.0 updates in-app driving navigation on Android and Web/PWA.
+ParkTrack 1.5.0 improves in-app driving navigation and makes routes easier to read.
 
 ## What's new
 
-- The location arrow moves smoothly. Before driving, the map uses the device compass when available. During the trip, it follows the direction of travel and remembers it at stops.
+- The location arrow moves smoothly between fixes when the car is moving. At stops, it keeps the last direction of travel.
 - Use **My location** to return to the route or switch between heading-up and north-up views. The map resumes following seven seconds after manual interaction.
-- The completed part of the route disappears. The upcoming turn is marked on the route and in the maneuver card. Traffic colors appear on segments with traffic data.
-- Speed has its own indicator at the top. The bottom panel shows the remaining time, distance, and estimated arrival time. Switch the theme from the navigation screen.
+- The map marks visible upcoming maneuvers and emphasizes the next one. The maneuver card has a larger arrow and distance.
+- The bottom panel highlights remaining time and groups distance with estimated arrival. The theme switch appears above **My location** during navigation.
 
 ## Fixes and improvements
 
 - Navigation snaps the location arrow to the route when nearby and starts rebuilding the route when the driver is more than 60 m away.
-- Android keeps network-first positioning with GPS fallback and shows a short reminder when Wi-Fi is off.
-- When a route provider supplies no segment-level traffic data, the route appears in a neutral color.
+- Routes are wider and use separate high-contrast colors for light and dark maps.
+
+## Android
+
+- Active navigation uses high-accuracy location updates. The regular map retains network-first positioning and the Wi-Fi reminder.
+- Route previews show traffic by segment when MapKit supplies it. Explicit first U-turns from MapKit appear in navigation, including after rerouting.
+
+## iOS
+
+- MapKit traffic colors appear in previews and navigation. Explicit first U-turns from MapKit appear in navigation.
+
+## Web/PWA
+
+- OSRM routes show an explicit first U-turn when one is provided. Routes without segment traffic data use the default color.
