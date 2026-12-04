@@ -126,6 +126,7 @@ class WebMapView extends StatefulWidget {
     required this.onMapReady,
     required this.onError,
     this.route,
+    this.previewLines = const [],
     this.activeRouteZoneId,
     this.userLatitude,
     this.userLongitude,
@@ -136,8 +137,11 @@ class WebMapView extends StatefulWidget {
     this.navigationHeading,
     this.navigationHeadingUp = false,
     this.navigationLines = const [],
-    this.navigationManeuver,
+    this.navigationManeuvers = const [],
     this.navigationMotionPath = const [],
+    this.navigationForecastPath = const [],
+    this.navigationForecastMs = 0,
+    this.navigationFixId,
     this.onDeviceHeading,
     this.destinationLatitude,
     this.destinationLongitude,
@@ -153,6 +157,7 @@ class WebMapView extends StatefulWidget {
   final VoidCallback onMapReady;
   final void Function(Object error) onError;
   final List<Point>? route;
+  final List<NavigationRouteLine> previewLines;
   final int? activeRouteZoneId;
   final double? userLatitude;
   final double? userLongitude;
@@ -163,8 +168,11 @@ class WebMapView extends StatefulWidget {
   final double? navigationHeading;
   final bool navigationHeadingUp;
   final List<NavigationRouteLine> navigationLines;
-  final ManeuverArrow? navigationManeuver;
+  final List<RouteManeuverArrow> navigationManeuvers;
   final List<Point> navigationMotionPath;
+  final List<Point> navigationForecastPath;
+  final int navigationForecastMs;
+  final int? navigationFixId;
   final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
   final double? destinationLongitude;
@@ -244,6 +252,7 @@ class _WebMapViewState extends State<WebMapView> {
         !setEquals(oldWidget.candidateIds, widget.candidateIds) ||
         oldWidget.selectedZoneId != widget.selectedZoneId ||
         oldWidget.activeRouteZoneId != widget.activeRouteZoneId ||
+        !identical(oldWidget.previewLines, widget.previewLines) ||
         !identical(oldWidget.route, widget.route);
   }
 
@@ -257,11 +266,17 @@ class _WebMapViewState extends State<WebMapView> {
         oldWidget.navigationHeading != widget.navigationHeading ||
         oldWidget.navigationHeadingUp != widget.navigationHeadingUp ||
         !identical(oldWidget.navigationLines, widget.navigationLines) ||
-        !identical(oldWidget.navigationManeuver, widget.navigationManeuver) ||
+        !identical(oldWidget.navigationManeuvers, widget.navigationManeuvers) ||
         !identical(
           oldWidget.navigationMotionPath,
           widget.navigationMotionPath,
         ) ||
+        !identical(
+          oldWidget.navigationForecastPath,
+          widget.navigationForecastPath,
+        ) ||
+        oldWidget.navigationForecastMs != widget.navigationForecastMs ||
+        oldWidget.navigationFixId != widget.navigationFixId ||
         oldWidget.destinationLatitude != widget.destinationLatitude ||
         oldWidget.destinationLongitude != widget.destinationLongitude;
   }
@@ -406,12 +421,16 @@ class _WebMapViewState extends State<WebMapView> {
         ? 'ru_RU'
         : 'en_RU';
 
-    final position = _positionState();
+    final position = _positionState(dark: isDark);
     final state = <String, Object?>{
       'theme': isDark ? 'dark' : 'light',
       'locale': locale,
       'zones': _zoneState(),
       'route': _routeState(),
+      'previewLines': _routeLineState(widget.previewLines, dark: isDark),
+      'previewFallbackColor': _cssColor(
+        Color(RouteTraffic.unknown.colorFor(dark: isDark)),
+      ),
       ...position,
     };
     final stateJson = jsonEncode(state);
@@ -422,13 +441,14 @@ class _WebMapViewState extends State<WebMapView> {
   }
 
   void _updatePosition() {
-    final positionJson = jsonEncode(_positionState());
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final positionJson = jsonEncode(_positionState(dark: isDark));
     if (positionJson == _lastPositionJson) return;
     _lastPositionJson = positionJson;
     _updateYandexMapPosition(_elementId.toJS, positionJson.toJS);
   }
 
-  Map<String, Object?> _positionState() => {
+  Map<String, Object?> _positionState({required bool dark}) => {
     'user': widget.userLatitude != null && widget.userLongitude != null
         ? [
             widget.userLatitude,
@@ -454,22 +474,23 @@ class _WebMapViewState extends State<WebMapView> {
             widget.navigationHeadingUp,
           ]
         : null,
-    'navigationLines': [
-      for (final line in widget.navigationLines)
-        [
-          line.startSegment,
-          '#${(line.traffic.argb & 0x00ffffff).toRadixString(16).padLeft(6, '0')}',
-          _mapCoordinates(line.points),
-        ],
-    ],
+    'navigationLines': _routeLineState(widget.navigationLines, dark: dark),
     'navigationMotionPath': _mapCoordinates(widget.navigationMotionPath),
-    'navigationManeuver': switch (widget.navigationManeuver) {
-      final arrow? => {
-        'shaft': _mapCoordinates(arrow.shaft),
-        'head': _mapCoordinates([...arrow.head, arrow.head.first]),
-      },
-      null => null,
-    },
+    'navigationForecastPath': _mapCoordinates(widget.navigationForecastPath),
+    'navigationForecastMs': widget.navigationForecastMs,
+    'navigationFixId': widget.navigationFixId,
+    'navigationManeuvers': [
+      for (final maneuver in widget.navigationManeuvers)
+        {
+          'id': maneuver.id,
+          'primary': maneuver.primary,
+          'shaft': _mapCoordinates(maneuver.arrow.shaft),
+          'head': _mapCoordinates([
+            ...maneuver.arrow.head,
+            maneuver.arrow.head.first,
+          ]),
+        },
+    ],
     'destination':
         widget.destinationLatitude != null &&
             widget.destinationLongitude != null
@@ -550,6 +571,18 @@ class _WebMapViewState extends State<WebMapView> {
 
   List<List<double>> _mapCoordinates(List<Point> points) => [
     for (final point in points) [point.longitude, point.latitude],
+  ];
+
+  List<List<Object>> _routeLineState(
+    List<NavigationRouteLine> lines, {
+    required bool dark,
+  }) => [
+    for (final line in lines)
+      [
+        line.startSegment,
+        _cssColor(Color(line.traffic.colorFor(dark: dark))),
+        _mapCoordinates(line.points),
+      ],
   ];
 
   List<List<double>>? _routeState() {

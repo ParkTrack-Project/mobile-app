@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:mobile/core/localization/app_localizations.dart';
 import 'package:mobile/core/services/preferred_location_service.dart';
 import 'package:mobile/core/services/yandex_web_route.dart';
+import 'package:mobile/core/utils/nav_math.dart';
 import 'package:mobile/presentation/providers/app_providers.dart';
 import 'package:mobile/presentation/providers/navigation_provider.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
@@ -115,6 +116,49 @@ void main() {
     expect(stopped.speedKmh, 0);
     expect(stopped.heading, 87);
   });
+
+  test('a reroute can supply an explicit U-turn before the next fix', () async {
+    final recalculating = await fix(61, speed: 10, bearing: 90);
+    final start = recalculating.currentPosition;
+    navigation.response.complete(
+      YandexRoute(
+        points: [
+          start,
+          Point(latitude: start.latitude, longitude: start.longitude + 0.001),
+          Point(
+            latitude: start.latitude + 0.001,
+            longitude: start.longitude + 0.002,
+          ),
+          _route.last,
+        ],
+        durationSeconds: 120,
+        distanceMeters: 1200,
+        firstUTurnIndex: 1,
+        firstUTurnRight: true,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final rerouted = container.read(navigationProvider)!;
+    expect(rerouted.nextTurn?.direction, TurnDirection.uTurn);
+    expect(rerouted.nextTurn?.uTurnRight, isTrue);
+    expect(rerouted.fixId, isNull);
+    expect(rerouted.isRecalculating, isFalse);
+  });
+
+  test(
+    'forecast is visual only and stops with the next stationary fix',
+    () async {
+      final moving = await fix(0, speed: 12, bearing: 90);
+      expect(moving.cursorForecast?.path.last.longitude, greaterThan(0.001));
+      expect(moving.currentPosition.longitude, closeTo(0.001, 1e-9));
+      expect(moving.isOffRoute, isFalse);
+
+      final stopped = await fix(0, bearing: 90);
+      expect(stopped.cursorForecast, isNull);
+      expect(stopped.fixId, isNot(moving.fixId));
+    },
+  );
 }
 
 class _Location extends PreferredLocationService {
@@ -124,6 +168,7 @@ class _Location extends PreferredLocationService {
   Stream<Position> watchCurrentPosition({
     LocationSettings? locationSettings,
     bool preferNetworkInitialFix = false,
+    bool preferPreciseStream = false,
   }) => positions.stream;
 }
 
