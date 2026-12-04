@@ -31,6 +31,89 @@ void main() {
   });
 
   group('PreparedRoute', () {
+    test('projects a moving cursor up to the next maneuver only', () {
+      final route = PreparedRoute(const [
+        Point(latitude: 0, longitude: 0),
+        Point(latitude: 0, longitude: 0.001),
+        Point(latitude: 0.001, longitude: 0.001),
+      ]);
+      final fix = route.match(const Point(latitude: 0, longitude: 0.0009));
+      final forecast = route.cursorForecast(fix, speedMps: 20, heading: 90)!;
+
+      expect(forecast.path.first, fix.projectedPoint);
+      expect(forecast.path.last, route.points[1]);
+      expect(forecast.duration.inMilliseconds, closeTo(556, 1));
+      expect(route.cursorForecast(fix, speedMps: 0, heading: 90), isNull);
+      expect(route.cursorForecast(fix, speedMps: 20, heading: 270), isNull);
+    });
+
+    test('keeps the displayed progress when a moving fix repeats', () {
+      final route = PreparedRoute(const [
+        Point(latitude: 0, longitude: 0),
+        Point(latitude: 0, longitude: 0.001),
+      ]);
+      final fix = route.match(route.points.first);
+      final forecast = route.cursorForecast(fix, speedMps: 10, heading: 90)!;
+      final displayed = routeFromProgress(forecast.path, 0.5).first;
+      final resumed = resumeCursorForecast(forecast, displayed);
+
+      expect(resumed.path.first, displayed);
+      expect(resumed.path.last, forecast.path.last);
+      expect(resumed.duration, const Duration(milliseconds: 800));
+      expect(
+        resumeCursorForecast(forecast, forecast.path.last).duration,
+        Duration.zero,
+      );
+    });
+
+    test('draws each upcoming maneuver with stable IDs as turns pass', () {
+      final route = PreparedRoute(const [
+        Point(latitude: 0, longitude: 0),
+        Point(latitude: 0.001, longitude: 0),
+        Point(latitude: 0.001, longitude: 0.001),
+        Point(latitude: 0.002, longitude: 0.001),
+      ]);
+      final before = route.maneuverArrows(route.match(route.points.first), 17);
+      final after = route.maneuverArrows(
+        route.match(const Point(latitude: 0.001, longitude: 0.0003)),
+        17,
+      );
+
+      expect(before.map((arrow) => arrow.id), [1, 2]);
+      expect(before.map((arrow) => arrow.primary), [true, false]);
+      expect(after.single.id, 2);
+      expect(after.single.primary, isTrue);
+    });
+
+    test('uses an explicit first U-turn on a rounded route', () {
+      const points = [
+        Point(latitude: 0, longitude: 0),
+        Point(latitude: 0.001, longitude: 0),
+        Point(latitude: 0.002, longitude: 0.0002),
+        Point(latitude: 0.002, longitude: 0.001),
+        Point(latitude: 0.001, longitude: 0.001),
+      ];
+      final route = PreparedRoute(points, firstUTurnIndex: 2);
+      final match = route.match(points.first);
+      expect(route.nextTurn(match)?.direction, TurnDirection.uTurn);
+      expect(route.maneuverArrows(match, 17).first.id, 2);
+    });
+
+    test('prompts immediately for an explicit U-turn at the origin', () {
+      final route = PreparedRoute(const [
+        Point(latitude: 0, longitude: 0),
+        Point(latitude: 0, longitude: 0.001),
+        Point(latitude: 0.001, longitude: 0.001),
+      ], firstUTurnIndex: 0);
+      final starting = route.match(route.points.first);
+      expect(route.nextTurn(starting)?.direction, TurnDirection.uTurn);
+      expect(route.nextTurn(starting)?.distanceMeters, 0);
+      final advancing = route.match(
+        const Point(latitude: 0, longitude: 0.0003),
+      );
+      expect(route.nextTurn(advancing)?.direction, TurnDirection.left);
+    });
+
     test('precomputes distance and returns decreasing remaining distance', () {
       final route = PreparedRoute(const [
         Point(latitude: 0, longitude: 0),

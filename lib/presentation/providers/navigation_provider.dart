@@ -26,6 +26,9 @@ class NavigationData {
   final bool isNearDestination;
   final List<NavigationRouteLine> lines;
   final RouteMatch? routeMatch;
+  final PreparedRoute? preparedRoute;
+  final CursorForecast? cursorForecast;
+  final int? fixId;
 
   const NavigationData({
     required this.zoneId,
@@ -40,6 +43,9 @@ class NavigationData {
     this.isNearDestination = true,
     this.lines = const [],
     this.routeMatch,
+    this.preparedRoute,
+    this.cursorForecast,
+    this.fixId,
     this.nextTurn,
     this.isOffRoute = false,
     this.isRecalculating = false,
@@ -88,6 +94,11 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   Point? _lastPosition;
   DateTime? _lastFixAt;
   double _speedKmh = 0;
+  double _forecastSpeedMps = 0;
+  CursorForecast? _cursorForecast;
+  int? _cursorFixId;
+  int? _firstUTurnIndex;
+  bool? _firstUTurnRight;
 
   @override
   NavigationData? build() {
@@ -99,6 +110,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required int zoneId,
     required List<Point> route,
     List<RouteTraffic> traffic = const [],
+    int? firstUTurnIndex,
+    bool? firstUTurnRight,
     required Point initialPosition,
     required double totalSeconds,
     required double totalMeters,
@@ -124,16 +137,24 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _lastPosition = initialPosition;
     _lastFixAt = null;
     _speedKmh = 0;
+    _forecastSpeedMps = 0;
     _recalculating = false;
     _retryAfter = null;
-    _setRoute(route, totalSeconds, totalMeters, traffic);
+    _setRoute(
+      route,
+      totalSeconds,
+      totalMeters,
+      traffic,
+      firstUTurnIndex: firstUTurnIndex,
+      firstUTurnRight: firstUTurnRight,
+    );
     _publishPosition(initialPosition);
 
     _sub = ref
         .read(preferredLocationServiceProvider)
         .watchCurrentPosition(
           locationSettings: _buildLocationSettings(s),
-          preferNetworkInitialFix: true,
+          preferPreciseStream: true,
         )
         .listen(_onPosition, onError: (_) {});
   }
@@ -177,23 +198,56 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     List<Point> points,
     double seconds,
     double meters,
-    List<RouteTraffic> traffic,
-  ) {
-    final prepared = PreparedRoute(points, traffic: traffic);
+    List<RouteTraffic> traffic, {
+    int? firstUTurnIndex,
+    bool? firstUTurnRight,
+  }) {
+    _firstUTurnIndex = firstUTurnIndex;
+    _firstUTurnRight = firstUTurnRight;
+    final prepared = PreparedRoute(
+      points,
+      traffic: traffic,
+      firstUTurnIndex: firstUTurnIndex,
+      firstUTurnRight: firstUTurnRight,
+    );
     _route = prepared.points;
     _preparedRoute = prepared;
     _totalMeters = meters > 0 ? meters : prepared.totalDistance;
     _totalSeconds = seconds > 0 ? seconds : _totalMeters / 10;
     _segmentIndex = 0;
     _snapped = true;
+    _cursorForecast = null;
+    _cursorFixId = null;
   }
 
-  void setTraffic(List<Point> route, List<RouteTraffic> traffic) {
+  void setRouteMetadata(
+    List<Point> route,
+    List<RouteTraffic> traffic, {
+    int? firstUTurnIndex,
+    bool? firstUTurnRight,
+    List<Point>? equivalentGeometry,
+  }) {
     final current = _lastPosition;
-    if (!identical(state?.route, route) || traffic.isEmpty || current == null) {
+    if (!identical(state?.route, route) ||
+        (traffic.isEmpty && firstUTurnIndex == null) ||
+        current == null) {
       return;
     }
-    _preparedRoute = PreparedRoute(route, traffic: traffic);
+    if (firstUTurnIndex != null) {
+      _firstUTurnIndex = firstUTurnIndex;
+      _firstUTurnRight = firstUTurnRight;
+    }
+    if (equivalentGeometry != null) {
+      _route = List.unmodifiable(equivalentGeometry);
+      _cursorForecast = null;
+      _cursorFixId = null;
+    }
+    _preparedRoute = PreparedRoute(
+      _route,
+      traffic: traffic,
+      firstUTurnIndex: _firstUTurnIndex,
+      firstUTurnRight: _firstUTurnRight,
+    );
     _publishPosition(current);
   }
 
@@ -213,7 +267,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final speed = position.speed.isFinite ? max(0.0, position.speed) : 0.0;
     _speedKmh = min(300.0, speed * 3.6);
     _updateCourse(position, current, speed);
-    _publishPosition(current);
+    _publishPosition(current, fromFix: true);
 
     final nav = state;
     if (nav == null) return;
@@ -271,7 +325,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       position.heading < 360 &&
       (position.headingAccuracy <= 45 || !position.headingAccuracy.isFinite);
 
-  void _publishPosition(Point point) {
+  void _publishPosition(Point point, {bool fromFix = false}) {
     final prepared = _preparedRoute;
     if (prepared == null || !prepared.isValid) return;
     final match = prepared.match(point, hintSegment: _segmentIndex);
@@ -282,12 +336,30 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final fraction = prepared.totalDistance > 0
         ? remaining / prepared.totalDistance
         : 0.0;
+    if (fromFix) {
+      _cursorFixId = _lastFixAt?.microsecondsSinceEpoch;
+      final measuredSpeed = _speedKmh / 3.6;
+      _forecastSpeedMps = measuredSpeed < 0.7 || _forecastSpeedMps == 0
+          ? measuredSpeed
+          : _forecastSpeedMps * 0.35 + measuredSpeed * 0.65;
+      final course = _course;
+      _cursorForecast = _snapped && remaining > 30 && course != null
+          ? prepared.cursorForecast(
+              match,
+              speedMps: _forecastSpeedMps,
+              heading: course,
+            )
+          : null;
+    }
 
     state = NavigationData(
       zoneId: _zoneId,
       route: _route,
       lines: prepared.remainingLines(match),
       routeMatch: match,
+      preparedRoute: prepared,
+      cursorForecast: _cursorForecast,
+      fixId: _cursorFixId,
       remainingMeters: remaining,
       remainingSeconds: (_totalSeconds * fraction).round(),
       speedKmh: _speedKmh,
@@ -319,6 +391,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         route.durationSeconds,
         route.distanceMeters,
         route.traffic,
+        firstUTurnIndex: route.firstUTurnIndex,
+        firstUTurnRight: route.firstUTurnRight,
       );
       _retryAfter = null;
     } catch (_) {

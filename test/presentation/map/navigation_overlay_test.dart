@@ -2,71 +2,105 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/core/localization/app_localizations.dart';
+import 'package:mobile/core/utils/nav_math.dart';
 import 'package:mobile/presentation/providers/navigation_provider.dart';
 import 'package:mobile/presentation/screens/map/widgets/navigation_overlay.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 void main() {
-  testWidgets('bottom bar shows distance, duration and ETA', (tester) async {
-    await _pumpBottomBar(
+  testWidgets('turn card keeps the localized instruction in semantics', (
+    tester,
+  ) async {
+    await _pumpOverlay(
       tester,
-      const NavigationData(
-        zoneId: 1,
-        route: [],
-        remainingMeters: 1600,
-        remainingSeconds: 900,
-        speedKmh: 40,
-        currentPosition: Point(latitude: 0, longitude: 0),
-        heading: 0,
-      ),
+      _navigationData(nextTurn: const NavTurn(TurnDirection.right, 250)),
     );
+
+    expect(find.text('250 м'), findsOneWidget);
+    expect(find.text(AppStrings.ru.turnRight), findsNothing);
+    final instruction = find.bySemanticsLabel(AppStrings.ru.turnRight);
+    expect(tester.getSemantics(instruction).value, '250 м');
+  });
+
+  testWidgets('turn card shows the arrival and recalculation messages', (
+    tester,
+  ) async {
+    await _pumpOverlay(tester, _navigationData(isOffRoute: true));
+
+    expect(find.text(AppStrings.ru.recalculating), findsOneWidget);
+
+    // Reset the scope before providing a different navigation state.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpOverlay(tester, _navigationData(remainingMeters: 10));
+
+    expect(find.text(AppStrings.ru.arrival), findsOneWidget);
+  });
+
+  testWidgets('bottom bar shows distance, duration and ETA', (tester) async {
+    await _pumpOverlay(tester, _navigationData());
 
     expect(find.text('15 мин'), findsOneWidget);
     expect(find.text('1,6 км'), findsOneWidget);
+    expect(find.text('•'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('1,6 км')).dx,
+      lessThan(tester.getCenter(find.text('•')).dx),
+    );
+    expect(find.bySemanticsLabel(AppStrings.ru.distanceLabel), findsOneWidget);
     expect(find.bySemanticsLabel(AppStrings.ru.arrival), findsOneWidget);
     expect(find.byIcon(Icons.speed_rounded), findsNothing);
+  });
+
+  testWidgets('close control keeps a full-sized target and confirms stopping', (
+    tester,
+  ) async {
+    var stopped = false;
+    await _pumpOverlay(
+      tester,
+      _navigationData(),
+      onFinish: () {
+        stopped = true;
+      },
+    );
+
+    final close = find.byTooltip(AppStrings.ru.finish);
+    expect(tester.getSize(close).shortestSide, greaterThanOrEqualTo(48));
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.ru.finishConfirmTitle), findsOneWidget);
+    expect(stopped, isFalse);
+    await tester.tap(find.widgetWithText(FilledButton, AppStrings.ru.finish));
+    await tester.pumpAndSettle();
+    expect(stopped, isTrue);
   });
 
   testWidgets('speed badge above the map highlights speed above 90 km/h', (
     tester,
   ) async {
-    await _pumpBottomBar(
-      tester,
-      const NavigationData(
-        zoneId: 1,
-        route: [],
-        remainingMeters: 1600,
-        remainingSeconds: 900,
-        speedKmh: 91,
-        currentPosition: Point(latitude: 0, longitude: 0),
-        heading: 0,
-      ),
-    );
+    await _pumpOverlay(tester, _navigationData(speedKmh: 91));
 
     final speedText = tester.widget<Text>(find.text('91'));
     expect(speedText.style?.color, Colors.red.shade600);
     expect(find.bySemanticsLabel('91 км/ч'), findsOneWidget);
   });
 
-  testWidgets('long navigation stats fit without ellipsis on narrow screens', (
+  testWidgets('long navigation stats wrap on narrow screens with large text', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(360, 720);
+    tester.view.physicalSize = const Size(280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await _pumpBottomBar(
+    await _pumpOverlay(
       tester,
-      const NavigationData(
-        zoneId: 1,
-        route: [],
+      _navigationData(
         remainingMeters: 9999,
         remainingSeconds: 35400,
         speedKmh: 999,
-        currentPosition: Point(latitude: 0, longitude: 0),
-        heading: 0,
       ),
+      textScaler: const TextScaler.linear(2),
     );
 
     expect(tester.takeException(), isNull);
@@ -78,10 +112,37 @@ void main() {
       );
       expect(fitted.fit, BoxFit.scaleDown);
     }
+    expect(
+      tester.getCenter(find.text('9 ч 50 мин')).dy,
+      lessThan(tester.getCenter(find.text('10 км')).dy),
+    );
   });
 }
 
-Future<void> _pumpBottomBar(WidgetTester tester, NavigationData data) async {
+NavigationData _navigationData({
+  double remainingMeters = 1600,
+  int remainingSeconds = 900,
+  double speedKmh = 40,
+  NavTurn? nextTurn,
+  bool isOffRoute = false,
+}) => NavigationData(
+  zoneId: 1,
+  route: const [],
+  remainingMeters: remainingMeters,
+  remainingSeconds: remainingSeconds,
+  speedKmh: speedKmh,
+  currentPosition: const Point(latitude: 0, longitude: 0),
+  heading: 0,
+  nextTurn: nextTurn,
+  isOffRoute: isOffRoute,
+);
+
+Future<void> _pumpOverlay(
+  WidgetTester tester,
+  NavigationData data, {
+  TextScaler textScaler = TextScaler.noScaling,
+  VoidCallback? onFinish,
+}) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -89,11 +150,16 @@ Future<void> _pumpBottomBar(WidgetTester tester, NavigationData data) async {
         navigationProvider.overrideWith(() => _TestNavigationNotifier(data)),
       ],
       child: MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+          child: child!,
+        ),
         home: Scaffold(
           body: Column(
             children: [
+              const Row(children: [Expanded(child: NavigationTurnCard())]),
               const NavigationSpeed(),
-              NavigationBottomBar(onFinish: () {}),
+              NavigationBottomBar(onFinish: onFinish ?? () {}),
             ],
           ),
         ),

@@ -13,18 +13,44 @@ class DrivingRoute extends Equatable {
   /// One traffic level per edge of [geometry], when the platform provides it.
   final List<String> jamTypes;
 
-  const DrivingRoute._(this.geometry, this.metadata, this.jamTypes);
+  /// Geometry edge index of the first driving maneuver, if it is a U-turn.
+  final int? firstUTurnIndex;
+
+  /// Position from the start (0) to end (1) of the edge at [firstUTurnIndex].
+  final double firstUTurnSegmentOffset;
+
+  /// Whether to turn right during the U-turn, when MapKit supplies the direction.
+  final bool? firstUTurnRight;
+
+  const DrivingRoute._(
+    this.geometry,
+    this.metadata,
+    this.jamTypes,
+    this.firstUTurnIndex,
+    this.firstUTurnSegmentOffset,
+    this.firstUTurnRight,
+  );
 
   factory DrivingRoute._fromJson(Map<dynamic, dynamic> json) {
     return DrivingRoute._(
       Polyline._fromJson(json['polyline']).points,
       DrivingSectionMetadata._fromJson(json['metadata']),
       List<String>.unmodifiable(json['jamTypes'] as List? ?? const []),
+      json['firstUTurnIndex'] as int?,
+      (json['firstUTurnSegmentOffset'] as num?)?.toDouble() ?? 0,
+      json['firstUTurnRight'] as bool?,
     );
   }
 
   @override
-  List<Object> get props => <Object>[geometry, metadata, jamTypes];
+  List<Object?> get props => [
+        geometry,
+        metadata,
+        jamTypes,
+        firstUTurnIndex,
+        firstUTurnSegmentOffset,
+        firstUTurnRight,
+      ];
 
   @override
   bool get stringify => true;
