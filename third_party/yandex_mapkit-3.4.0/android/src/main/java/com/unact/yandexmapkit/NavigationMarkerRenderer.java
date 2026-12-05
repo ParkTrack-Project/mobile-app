@@ -47,7 +47,7 @@ final class NavigationMarkerRenderer {
   private int program;
   private int position, normal, uv;
   private int projection, heading, viewDirection, pitch, roll, hover, kind, radius, strength,
-      softness, rearIntensity, attached;
+      softness, frontIntensity, rearIntensity, attached;
   private boolean reportedFrame;
 
   NavigationMarkerRenderer(SurfaceTexture texture, int size, NavigationMarkerModel model,
@@ -150,6 +150,7 @@ final class NavigationMarkerRenderer {
     radius = uniform("uRadius");
     strength = uniform("uStrength");
     softness = uniform("uSoftness");
+    frontIntensity = uniform("uFrontIntensity");
     rearIntensity = uniform("uRearIntensity");
     attached = uniform("uAttached");
 
@@ -226,6 +227,7 @@ final class NavigationMarkerRenderer {
     glUniform1f(hover, state.hover);
     glUniform1f(radius, state.radius);
     glUniform1f(softness, state.softness);
+    glUniform1f(frontIntensity, state.front);
     glUniform2f(rearIntensity, state.rearLeft, state.rearRight);
 
     glDisable(GL_DEPTH_TEST);

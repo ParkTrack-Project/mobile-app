@@ -7,6 +7,8 @@
     pivot: .57,
     clearance: .055,
     scale: 1.4,
+    frontLightCenter: -.11,
+    frontLightLength: .31,
   });
   const zoomScale = [[10, 22.4], [12, 26.6], [13, 30.8], [14, 35],
     [15, 39.2], [16, 43.4], [17, 47.6], [18, 51.8]];
@@ -161,19 +163,43 @@
     return body;
   }
 
-  function lamp(outside, side, id, kind, control, spread, lift) {
+  function roundedLampRail(outside) {
+    const first = 42;
+    const last = 55;
+    const distance = [0];
+    for (let i = first + 1; i <= last; i++) {
+      const [x, y] = outside[i];
+      const [previousX, previousY] = outside[i-1];
+      distance.push(distance.at(-1) + Math.hypot(x-previousX, y-previousY));
+    }
+    return Array.from({ length: 33 }, (_, i) => {
+      const at = distance.at(-1)*i/32;
+      const end = distance.findIndex((length) => length >= at);
+      if (end === 0) return first;
+      return first + end-1 + (at-distance[end-1])/(distance[end]-distance[end-1]);
+    });
+  }
+
+  function lamp(outside, side, id, kind, control, spread, lift, rail) {
     const surface = new Surface(id, kind, control, true);
     surface.grid(33, 7, (i, j) => {
       const t = i/32;
       const u = 2*j/6-1;
-      const at = mix(40.6, 57.4, t);
+      const at = rail?.[i] ?? mix(40.6, 57.4, t);
       const index = Math.floor(at);
-      const [x0, y0, z0] = lerp(outside[index], outside[index+1], at-index);
-      const dx = outside[index+1][0] - outside[index-1][0];
-      const dy = outside[index+1][1] - outside[index-1][1];
+      const fraction = at-index;
+      const [x0, y0, z0] = lerp(outside[index], outside[index+1], fraction);
+      const tangent = (axis) => {
+        const start = outside[index+1][axis] - outside[index-1][axis];
+        const end = outside[index+2][axis] - outside[index][axis];
+        return rail ? mix(start, end, fraction) : start;
+      };
+      const dx = tangent(0);
+      const dy = tangent(1);
       const size = Math.hypot(dx, dy);
-      const taper = Math.sin(Math.PI*t) ** .58 * mix(1.23, .53, t);
-      const offset = u*spread*taper - mix(.023, .039, t);
+      const taper = rail ? mix(1.06, .83, t) : Math.sin(Math.PI*t) ** .58 * mix(1.23, .53, t);
+      const inset = rail ? mix(.035, .043, t) : mix(.023, .039, t);
+      const offset = u*spread*taper - inset;
       const x = x0 + dy/size*offset;
       const y = y0 - dx/size*offset;
       let z = z0;
@@ -207,17 +233,18 @@
   function model() {
     if (geometry) return geometry;
     const outside = outline();
+    const rearLampRail = roundedLampRail(outside);
     const parts = [
       ground('shadow', 1, 'shadowOpacity', 0, .68, 1, 1),
-      ground('frontLight', 2, 'frontLightIntensity', 0, -.064, .159, .216),
-      ground('rearSpillLeft', 3, 'rearLightLeftIntensity', -.378, .978, .166, .173),
-      ground('rearSpillRight', 3, 'rearLightRightIntensity', .378, .978, .166, .173),
+      ground('frontLight', 2, 'frontLightIntensity', 0, config.frontLightCenter, .275, config.frontLightLength),
+      ground('rearSpillLeft', 3, 'rearLightLeftIntensity', -.385, .966, .191, .188),
+      ground('rearSpillRight', 3, 'rearLightRightIntensity', .385, .966, .191, .188),
       buildBody(outside),
     ];
     for (const [side, name] of [[-1, 'Left'], [1, 'Right']]) {
       const rear = 'rearLight' + name + 'Intensity';
-      parts.push(lamp(outside, side, 'rearGlow'+name, 4, rear, .102, .023));
-      parts.push(lamp(outside, side, 'rearCore'+name, 5, rear, .033, .013));
+      parts.push(lamp(outside, side, 'rearGlow'+name, 4, rear, .119, .025, rearLampRail));
+      parts.push(lamp(outside, side, 'rearCore'+name, 5, rear, .046, .017, rearLampRail));
       parts.push(lamp(outside, side, 'turnSignal'+name, 6, 'turnSignal'+name+'Intensity', .029, .016));
     }
     geometry = Object.freeze({ parts: parts.map((part) => part.finalize()) });
