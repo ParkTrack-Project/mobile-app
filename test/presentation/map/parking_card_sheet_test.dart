@@ -8,6 +8,40 @@ import 'package:mobile/presentation/providers/time_selector_provider.dart';
 import 'package:mobile/presentation/screens/map/widgets/parking_card_sheet.dart';
 
 void main() {
+  testWidgets('loading card holds its space and allows returning to results', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var returned = false;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [l10nProvider.overrideWithValue(AppStrings.ru)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: SizedBox(
+                height: 260,
+                width: double.infinity,
+                child: ParkingCardSkeleton(onBack: () => returned = true),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final card = find.byType(ParkingCardSkeleton);
+    expect(tester.getSize(card), const Size(320, 260));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip(AppStrings.ru.backToResults));
+    expect(returned, isTrue);
+  });
+
   testWidgets('selected result card stays non-modal and exposes navigation', (
     tester,
   ) async {

@@ -22,8 +22,8 @@ void main() {
       PackageInfo.setMockInitialValues(
         appName: 'ParkTrack',
         packageName: 'com.parktrack.mobile',
-        version: '1.4.3',
-        buildNumber: '7',
+        version: '1.5.0',
+        buildNumber: '8',
         buildSignature: '',
       );
       final container = ProviderContainer();
@@ -31,9 +31,9 @@ void main() {
 
       final appVersion = await container.read(appVersionProvider.future);
 
-      expect(appVersion.version, '1.4.3');
-      expect(appVersion.buildNumber, '7');
-      expect(appVersion.label, 'ParkTrack v1.4.3+7');
+      expect(appVersion.version, '1.5.0');
+      expect(appVersion.buildNumber, '8');
+      expect(appVersion.label, 'ParkTrack v1.5.0+8');
     },
   );
 

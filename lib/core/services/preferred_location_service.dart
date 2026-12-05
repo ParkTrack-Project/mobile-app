@@ -248,6 +248,7 @@ class PreferredLocationService {
   Stream<Position> watchCurrentPosition({
     LocationSettings? locationSettings,
     bool preferNetworkInitialFix = false,
+    bool preferPreciseStream = false,
   }) async* {
     await _ensureLocationAccess();
     final settings =
@@ -263,22 +264,28 @@ class PreferredLocationService {
                 distanceFilter: 1,
               ));
 
-    if (_preferAndroidNetwork) {
+    if (_preferAndroidNetwork && !preferPreciseStream) {
       _debugLog('watch source=android-network-first');
-      yield* _watchAndroidPositions(settings);
+      yield* _watchAndroidPositions(
+        settings,
+        fallbackOnSilence: preferNetworkInitialFix,
+      );
       return;
     }
 
     yield* _platform
         .getPositionStream(locationSettings: settings)
-        .where(_isValid)
+        .where(_preferAndroidNetwork ? _isTrustedAndroidPosition : _isValid)
         .map((position) {
           unawaited(_remember(position));
           return position;
         });
   }
 
-  Stream<Position> _watchAndroidPositions(LocationSettings fallbackSettings) {
+  Stream<Position> _watchAndroidPositions(
+    LocationSettings fallbackSettings, {
+    required bool fallbackOnSilence,
+  }) {
     late final StreamController<Position> controller;
     StreamSubscription<NetworkPositionUpdate>? networkSubscription;
     StreamSubscription<Position>? fallbackSubscription;
@@ -370,6 +377,7 @@ class PreferredLocationService {
         unawaited(cancelFallbackSubscription());
         unawaited(_rememberNetwork(position!));
         if (!controller.isClosed) controller.add(position);
+        if (fallbackOnSilence) armFallback();
         return;
       }
 
@@ -379,7 +387,7 @@ class PreferredLocationService {
         return;
       }
 
-      if (hasNetworkPosition && !fallbackActive) {
+      if (hasNetworkPosition && !fallbackActive && !fallbackOnSilence) {
         _debugLog('watch network silent providerAvailable=true stale=false');
         fallbackTimer?.cancel();
       }

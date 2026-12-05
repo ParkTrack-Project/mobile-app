@@ -215,6 +215,38 @@ void main() {
     await network.close();
   });
 
+  test('navigation starts the precise stream without a network wait', () async {
+    final network = _FakeNetworkSource();
+    final gps = StreamController<Position>.broadcast(sync: true);
+    final platform = _FakeLocationPlatform(
+      current: _position(9, 9),
+      stream: gps.stream,
+    );
+    final service = PreferredLocationService(
+      platform: platform,
+      networkSource: network,
+      storage: _FakeLocationStorage(),
+      networkStorage: _FakeLocationStorage(),
+      preferAndroidNetwork: true,
+      networkFallbackDelay: grace,
+    );
+    final received = <Position>[];
+    final subscription = service
+        .watchCurrentPosition(preferPreciseStream: true)
+        .listen(received.add);
+    await _flush();
+
+    expect(platform.streamCalls, 1);
+    network.add(_position(1, 1));
+    gps.add(_position(2, 2));
+    await _flush();
+    expect(received, [_position(2, 2)]);
+
+    await subscription.cancel();
+    await gps.close();
+    await network.close();
+  });
+
   test('starts GPS only after network has been silent for the grace', () async {
     final network = _FakeNetworkSource();
     final gps = StreamController<Position>.broadcast(sync: true);

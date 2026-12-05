@@ -50,7 +50,7 @@ void main() {
     expect(bridge, contains("payload.code === 'Ok'"));
     expect(
       bridge,
-      contains("'?overview=simplified&geometries=geojson&steps=false'"),
+      contains("'?overview=full&geometries=geojson&steps=true'"),
     );
     expect(
       bridge.indexOf('const responses = await withTimeout('),
@@ -153,11 +153,12 @@ void main() {
     expect(bridge, contains('requestHeading(id)'));
     expect(bridge, contains("'deviceorientationabsolute'"));
     expect(bridge, contains('azimuth: 0, tilt: 0'));
-    expect(bridge, contains('const azimuth = Number(entry.map.azimuth || 0)'));
+    expect(bridge, contains('const azimuth = mapAzimuthDegrees(entry.map)'));
     expect(bridge, contains('entry.cameraFrame = requestAnimationFrame(() =>'));
     expect(bridge, contains('cancelAnimationFrame(entry.cameraFrame)'));
     expect(bridge, contains('onUpdate: ({ mapInAction }) =>'));
     expect(bridge, contains('cameraUpdateFinished: !mapInAction'));
+    expect(bridge, contains('camera: { azimuth: cameraAzimuth(azimuth)'));
     expect(bridge, isNot(contains('cameraEmitIntervalMs')));
     expect(bridge, isNot(contains('cameraTimer')));
     expect(bridge, contains("left:-16px;top:-40px"));
@@ -187,7 +188,7 @@ void main() {
     expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.12'));
+    expect(indexHtml, contains('yandex_maps.js?v=3.16'));
   });
 
   test('updates moving markers without rebuilding parking zones', () {

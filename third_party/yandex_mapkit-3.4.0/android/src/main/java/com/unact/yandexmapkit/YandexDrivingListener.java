@@ -2,9 +2,13 @@ package com.unact.yandexmapkit;
 
 import androidx.annotation.NonNull;
 
+import com.yandex.mapkit.directions.driving.Action;
 import com.yandex.mapkit.directions.driving.DrivingRoute;
+import com.yandex.mapkit.directions.driving.DrivingSection;
 import com.yandex.mapkit.directions.driving.DrivingSession;
 import com.yandex.mapkit.directions.driving.Weight;
+import com.yandex.mapkit.geometry.PolylinePosition;
+import com.yandex.mapkit.navigation.JamSegment;
 import com.yandex.runtime.Error;
 
 import java.util.ArrayList;
@@ -36,6 +40,12 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
       Map<String, Object> resultRoute = new HashMap<>();
       resultRoute.put("polyline", Utils.polylineToJson(route.getGeometry()));
       resultRoute.put("metadata", resultMetadata);
+      List<String> jamTypes = new ArrayList<>();
+      for (JamSegment segment : route.getJamSegments()) {
+        jamTypes.add(segment.getJamType().name());
+      }
+      resultRoute.put("jamTypes", jamTypes);
+      addFirstUTurn(route, resultRoute);
 
       resultRoutes.add(resultRoute);
     }
@@ -44,6 +54,22 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
     resultMap.put("routes", resultRoutes);
 
     result.success(resultMap);
+  }
+
+  private void addFirstUTurn(DrivingRoute route, Map<String, Object> resultRoute) {
+    for (DrivingSection section : route.getSections()) {
+      PolylinePosition begin = section.getGeometry().getBegin();
+      Action action = section.getMetadata().getAnnotation().getAction();
+      if (action == Action.UTURN_LEFT || action == Action.UTURN_RIGHT) {
+        resultRoute.put("firstUTurnIndex", begin.getSegmentIndex());
+        resultRoute.put("firstUTurnSegmentOffset", begin.getSegmentPosition());
+        resultRoute.put("firstUTurnRight", action == Action.UTURN_RIGHT);
+        return;
+      }
+      if (begin.getSegmentIndex() == 0 && begin.getSegmentPosition() == 0) continue;
+      if (action == null || action == Action.STRAIGHT || action == Action.UNKNOWN) continue;
+      break;
+    }
   }
 
   @Override

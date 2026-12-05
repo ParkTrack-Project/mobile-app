@@ -16,7 +16,7 @@ class NavigationTurnCard extends ConsumerWidget {
     if (nav == null) return const SizedBox.shrink();
     return _TurnCard(
       turn: nav.nextTurn,
-      isOffRoute: nav.isOffRoute,
+      isRecalculating: nav.isOffRoute || nav.isRecalculating,
       hasArrived: nav.hasArrived,
     );
   }
@@ -35,97 +35,127 @@ class NavigationBottomBar extends ConsumerWidget {
   }
 }
 
+class NavigationSpeed extends ConsumerWidget {
+  const NavigationSpeed({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final speed = ref.watch(navigationProvider.select((nav) => nav?.speedKmh));
+    if (speed == null) return const SizedBox.shrink();
+    final s = ref.watch(l10nProvider);
+    final textColor = speed > 90
+        ? Colors.red.shade600
+        : Theme.of(context).colorScheme.onSurface;
+    return Semantics(
+      label: '${speed.round()} ${s.speedLabel}',
+      excludeSemantics: true,
+      child: Material(
+        elevation: 3,
+        shape: const StadiumBorder(),
+        color: Theme.of(context).colorScheme.surface,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 60, minHeight: 60),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  speed.round().toString(),
+                  style: TextStyle(
+                    color: textColor,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    height: 1.05,
+                  ),
+                ),
+                Text(
+                  s.speedLabel,
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ─── Turn instruction card ─────────────────────────────────────────────────
 
 class _TurnCard extends ConsumerWidget {
   const _TurnCard({
     required this.turn,
-    required this.isOffRoute,
+    required this.isRecalculating,
     required this.hasArrived,
   });
 
   final NavTurn? turn;
-  final bool isOffRoute;
+  final bool isRecalculating;
   final bool hasArrived;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(l10nProvider);
-    final Color bg;
-    final IconData icon;
-    final String primary;
-    final String? secondary;
+    final recalculating = !hasArrived && isRecalculating;
+    final direction = hasArrived
+        ? TurnDirection.arrive
+        : turn?.direction ?? TurnDirection.straight;
+    final label = recalculating ? s.recalculating : _turnLabel(direction, s);
+    final currentTurn = turn;
+    final distance = hasArrived || recalculating || currentTurn == null
+        ? null
+        : formatNavDistance(currentTurn.distanceMeters, s);
 
-    if (hasArrived) {
-      bg = AppColors.primary;
-      icon = Icons.local_parking;
-      primary = s.arrival;
-      secondary = null;
-    } else if (isOffRoute) {
-      bg = Colors.orange.shade800;
-      icon = Icons.warning_rounded;
-      primary = s.recalculating;
-      secondary = null;
-    } else if (turn != null) {
-      final t = turn!;
-      bg = AppColors.primary;
-      icon = _turnIcon(t.direction);
-      primary = _turnLabel(t.direction, s);
-      secondary = '${s.inWord} ${formatNavDistance(t.distanceMeters, s)}';
-    } else {
-      bg = AppColors.primary;
-      icon = Icons.arrow_upward_rounded;
-      primary = s.straightAhead;
-      secondary = null;
-    }
-
-    return Material(
-      color: bg,
-      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)),
-      elevation: 6,
-      child: SafeArea(
-        bottom: false,
+    return Semantics(
+      label: label,
+      value: distance,
+      excludeSemantics: true,
+      child: Material(
+        color: recalculating ? Colors.orange.shade800 : AppColors.primary,
+        borderRadius: BorderRadius.circular(18),
+        elevation: 3,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 20, 16),
-          child: Row(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Container(
-                width: 64,
-                height: 64,
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(icon, color: bg, size: 38),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      primary,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        height: 1.1,
+              Icon(
+                recalculating
+                    ? Icons.warning_rounded
+                    : _turnIcon(
+                        direction,
+                        uTurnRight: currentTurn?.uTurnRight ?? false,
                       ),
+                color: Colors.white,
+                size: 54,
+              ),
+              if (distance != null)
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    distance,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 34,
+                      fontWeight: FontWeight.w800,
                     ),
-                    if (secondary != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        secondary,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 16,
-                        ),
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
-              ),
+              if (recalculating || direction == TurnDirection.arrive)
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
             ],
           ),
         ),
@@ -133,15 +163,17 @@ class _TurnCard extends ConsumerWidget {
     );
   }
 
-  IconData _turnIcon(TurnDirection d) => switch (d) {
-    TurnDirection.left => Icons.turn_left_rounded,
-    TurnDirection.slightLeft => Icons.turn_slight_left_rounded,
-    TurnDirection.right => Icons.turn_right_rounded,
-    TurnDirection.slightRight => Icons.turn_slight_right_rounded,
-    TurnDirection.uTurn => Icons.u_turn_left_rounded,
-    TurnDirection.arrive => Icons.local_parking,
-    TurnDirection.straight => Icons.arrow_upward_rounded,
-  };
+  IconData _turnIcon(TurnDirection d, {required bool uTurnRight}) =>
+      switch (d) {
+        TurnDirection.left => Icons.turn_left_rounded,
+        TurnDirection.slightLeft => Icons.turn_slight_left_rounded,
+        TurnDirection.right => Icons.turn_right_rounded,
+        TurnDirection.slightRight => Icons.turn_slight_right_rounded,
+        TurnDirection.uTurn =>
+          uTurnRight ? Icons.u_turn_right_rounded : Icons.u_turn_left_rounded,
+        TurnDirection.arrive => Icons.local_parking,
+        TurnDirection.straight => Icons.arrow_upward_rounded,
+      };
 
   String _turnLabel(TurnDirection d, AppStrings s) => switch (d) {
     TurnDirection.left => s.turnLeft,
@@ -191,51 +223,85 @@ class _NavBottomBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(l10nProvider);
-    final speedColor = nav.speedKmh > 90
-        ? Colors.red.shade600
-        : Theme.of(context).colorScheme.onSurface;
-    return Container(
-      color: Theme.of(context).colorScheme.surface,
-      padding: EdgeInsets.fromLTRB(
-        12,
-        10,
-        4,
-        MediaQuery.of(context).padding.bottom + 10,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _StatCell(
-              icon: Icons.schedule_rounded,
-              semanticsLabel: s.timeLabel,
-              value: formatNavDuration(nav.remainingSeconds, s),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _StatCell(
-              icon: Icons.route_rounded,
-              semanticsLabel: s.distanceLabel,
-              value: formatNavDistance(nav.remainingMeters, s),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _StatCell(
-              icon: Icons.speed_rounded,
-              semanticsLabel: s.speedLabel,
-              value: '${nav.speedKmh.round()} ${s.speedLabel}',
-              valueColor: speedColor,
-            ),
-          ),
-          IconButton(
-            onPressed: () => _confirmFinish(context, s),
-            icon: const Icon(Icons.stop_circle_outlined),
-            color: Theme.of(context).hintColor,
-            iconSize: 28,
-            tooltip: s.finish,
+    final colors = Theme.of(context).colorScheme;
+    final arrival = TimeOfDay.fromDateTime(
+      DateTime.now().add(Duration(seconds: nav.remainingSeconds)),
+    );
+    final time = MaterialLocalizations.of(context).formatTimeOfDay(
+      arrival,
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    const borderRadius = BorderRadius.vertical(top: Radius.circular(22));
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        boxShadow: [
+          BoxShadow(
+            color: colors.shadow.withValues(alpha: 0.14),
+            blurRadius: 12,
+            offset: const Offset(0, -2),
           ),
         ],
+      ),
+      child: Material(
+        color: colors.surface,
+        borderRadius: borderRadius,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: _StatCell(
+                        semanticsLabel: s.timeLabel,
+                        value: formatNavDuration(nav.remainingSeconds, s),
+                        prominent: true,
+                      ),
+                    ),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _StatCell(
+                            semanticsLabel: s.distanceLabel,
+                            value: formatNavDistance(nav.remainingMeters, s),
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 8),
+                            child: ExcludeSemantics(child: Text('•')),
+                          ),
+                          _StatCell(semanticsLabel: s.arrival, value: time),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              IconButton.filledTonal(
+                onPressed: () => _confirmFinish(context, s),
+                icon: const Icon(Icons.close_rounded),
+                tooltip: s.finish,
+                style: IconButton.styleFrom(
+                  fixedSize: const Size.square(48),
+                  foregroundColor: colors.onSurface,
+                  backgroundColor: colors.surfaceContainerHighest,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -243,47 +309,30 @@ class _NavBottomBar extends ConsumerWidget {
 
 class _StatCell extends StatelessWidget {
   const _StatCell({
-    required this.icon,
     required this.semanticsLabel,
     required this.value,
-    this.valueColor,
+    this.prominent = false,
   });
 
-  final IconData icon;
   final String semanticsLabel;
   final String value;
-  final Color? valueColor;
+  final bool prominent;
 
   @override
-  Widget build(BuildContext context) {
-    final color = valueColor ?? Theme.of(context).colorScheme.onSurface;
-    return Semantics(
-      label: semanticsLabel,
-      value: value,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 16, color: color),
-          const SizedBox(width: 4),
-          Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                value,
-                maxLines: 1,
-                softWrap: false,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: color,
-                  height: 1,
-                ),
-              ),
-            ),
-          ),
-        ],
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    label: semanticsLabel,
+    value: value,
+    excludeSemantics: true,
+    child: Text(
+      value,
+      maxLines: 1,
+      softWrap: false,
+      style: TextStyle(
+        color: Theme.of(context).colorScheme.onSurface,
+        fontSize: prominent ? 26 : 16,
+        fontWeight: prominent ? FontWeight.w800 : FontWeight.w600,
       ),
-    );
-  }
+    ),
+  );
 }

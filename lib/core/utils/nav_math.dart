@@ -17,7 +17,59 @@ enum TurnDirection {
 class NavTurn {
   final TurnDirection direction;
   final double distanceMeters;
-  const NavTurn(this.direction, this.distanceMeters);
+  final bool uTurnRight;
+  final ManeuverArrow? Function(double zoom)? _arrowAtZoom;
+
+  const NavTurn(this.direction, this.distanceMeters, {this.uTurnRight = false})
+    : _arrowAtZoom = null;
+
+  NavTurn._(
+    this.direction,
+    this.distanceMeters,
+    this._arrowAtZoom,
+    this.uTurnRight,
+  );
+
+  ManeuverArrow? arrowAtZoom(double zoom) => _arrowAtZoom?.call(zoom);
+}
+
+class ManeuverArrow {
+  const ManeuverArrow({required this.shaft, required this.head});
+
+  final List<Point> shaft;
+  final List<Point> head;
+}
+
+enum RouteTraffic {
+  unknown(0xff526377),
+  free(0xff23945a),
+  slow(0xffe9b326),
+  heavy(0xffd74647);
+
+  const RouteTraffic(this.argb);
+  final int argb;
+
+  int colorFor({required bool dark}) => switch ((this, dark)) {
+    (unknown, false) => 0xff2672e9,
+    (unknown, true) => 0xff648ff3,
+    (free, false) => 0xff13c65b,
+    (free, true) => 0xff38d67f,
+    (slow, false) => 0xffffbd19,
+    (slow, true) => 0xffffca4b,
+    (heavy, false) => 0xfff03b44,
+    (heavy, true) => 0xffff6265,
+  };
+}
+
+typedef CursorForecast = ({List<Point> path, Duration duration});
+typedef RouteManeuverArrow = ({int id, bool primary, ManeuverArrow arrow});
+
+class NavigationRouteLine {
+  const NavigationRouteLine(this.startSegment, this.points, this.traffic);
+
+  final int startSegment;
+  final List<Point> points;
+  final RouteTraffic traffic;
 }
 
 class RouteMatch {
@@ -35,10 +87,15 @@ class RouteMatch {
 }
 
 class _PreparedTurn {
-  const _PreparedTurn(this.pointIndex, this.direction);
+  const _PreparedTurn(
+    this.pointIndex,
+    this.direction, {
+    this.uTurnRight = false,
+  });
 
   final int pointIndex;
   final TurnDirection direction;
+  final bool uTurnRight;
 }
 
 /// Immutable route index used by the navigation hot path.
@@ -47,16 +104,26 @@ class _PreparedTurn {
 /// route is received. Position updates then inspect only a small window around
 /// the last matched segment instead of repeatedly walking the whole polyline.
 class PreparedRoute {
-  PreparedRoute(List<Point> points)
-    : points = List.unmodifiable(points),
-      _segmentLengths = _buildSegmentLengths(points),
-      _remainingAtPoint = _buildRemainingDistances(points),
-      _turns = _buildTurns(points);
+  PreparedRoute(
+    List<Point> points, {
+    List<RouteTraffic> traffic = const [],
+    int? firstUTurnIndex,
+    bool? firstUTurnRight,
+  }) : points = List.unmodifiable(points),
+       _segmentLengths = _buildSegmentLengths(points),
+       _remainingAtPoint = _buildRemainingDistances(points),
+       _turns = _buildTurns(points, firstUTurnIndex, firstUTurnRight),
+       _traffic = traffic.length == points.length - 1
+           ? List.unmodifiable(traffic)
+           : const [],
+       _trafficRunStarts = _buildTrafficRunStarts(traffic);
 
   final List<Point> points;
   final List<double> _segmentLengths;
   final List<double> _remainingAtPoint;
   final List<_PreparedTurn> _turns;
+  final List<RouteTraffic> _traffic;
+  final List<int> _trafficRunStarts;
 
   bool get isValid => points.length >= 2;
   double get totalDistance =>
@@ -79,7 +146,7 @@ class PreparedRoute {
 
     // A large jump, GPS recovery or app resume may put the user outside the
     // local search window. The expensive full scan is reserved for that case.
-    if (best.distanceFromRoute > 200 && (start > 0 || end < lastSegment)) {
+    if (best.distanceFromRoute > 30 && (start > 0 || end < lastSegment)) {
       best = _matchRange(point, 0, lastSegment);
     }
     return best;
@@ -92,16 +159,246 @@ class PreparedRoute {
     return segmentRemainder + _remainingAtPoint[match.segment + 1];
   }
 
-  NavTurn? nextTurn(RouteMatch match) {
-    if (_turns.isEmpty) return null;
-    final remaining = remainingDistance(match);
-    for (final turn in _turns) {
-      if (turn.pointIndex < match.segment + 1) continue;
-      final distance = remaining - _remainingAtPoint[turn.pointIndex];
-      if (distance > 3000) return null;
-      return NavTurn(turn.direction, max(0, distance));
+  List<RouteTraffic> trafficAlong(List<Point> route) {
+    if (_traffic.isEmpty || route.length < 2) return const [];
+    final result = <RouteTraffic>[];
+    var start = match(route.first);
+    for (var i = 1; i < route.length; i++) {
+      final a = route[i - 1];
+      final b = route[i];
+      final middle = match(
+        Point(
+          latitude: (a.latitude + b.latitude) / 2,
+          longitude: (a.longitude + b.longitude) / 2,
+        ),
+        hintSegment: start.segment,
+      );
+      final end = match(b, hintSegment: middle.segment);
+      final bearing = navBearingDeg(a, b);
+      final sameRoad =
+          start.distanceFromRoute <= 8 &&
+          middle.distanceFromRoute <= 8 &&
+          end.distanceFromRoute <= 8 &&
+          remainingDistance(start) > remainingDistance(end) &&
+          _bearingDiff(
+                bearing,
+                navBearingDeg(
+                  points[middle.segment],
+                  points[middle.segment + 1],
+                ),
+              ).abs() <
+              25;
+      final traffic = _traffic[middle.segment];
+      final endSegment = end.t == 0 ? end.segment - 1 : end.segment;
+      final sameTraffic =
+          sameRoad &&
+          _traffic
+              .getRange(start.segment, max(start.segment, endSegment) + 1)
+              .every((level) => level == traffic);
+      result.add(sameTraffic ? traffic : RouteTraffic.unknown);
+      start = end;
     }
-    return null;
+    return result;
+  }
+
+  NavTurn? nextTurn(RouteMatch match) {
+    final turnIndex = _nextTurnIndex(match);
+    if (turnIndex == _turns.length) return null;
+    final turn = _turns[turnIndex];
+    final remaining = remainingDistance(match);
+    final distance = remaining - _remainingAtPoint[turn.pointIndex];
+    if (distance > 3000) return null;
+    return NavTurn._(
+      turn.direction,
+      max(0, distance),
+      (zoom) => _maneuverArrow(turnIndex, remaining, zoom),
+      turn.uTurnRight,
+    );
+  }
+
+  int _nextTurnIndex(RouteMatch match) {
+    if (_turns.isNotEmpty &&
+        _turns.first.pointIndex == 0 &&
+        totalDistance - remainingDistance(match) < 12) {
+      return 0;
+    }
+    var start = 0;
+    var end = _turns.length;
+    while (start < end) {
+      final middle = (start + end) ~/ 2;
+      if (_turns[middle].pointIndex <= match.segment) {
+        start = middle + 1;
+      } else {
+        end = middle;
+      }
+    }
+    return start;
+  }
+
+  List<RouteManeuverArrow> maneuverArrows(
+    RouteMatch match,
+    double zoom, {
+    Point? near,
+    double radiusMeters = double.infinity,
+  }) {
+    final first = _nextTurnIndex(match);
+    final remaining = remainingDistance(match);
+    final arrows = <RouteManeuverArrow>[];
+    for (var i = first; i < _turns.length; i++) {
+      final index = _turns[i].pointIndex;
+      if (near != null && navDistanceM(near, points[index]) > radiusMeters) {
+        continue;
+      }
+      final arrow = _maneuverArrow(i, remaining, zoom);
+      if (arrow != null) {
+        arrows.add((id: index, primary: i == first, arrow: arrow));
+      }
+    }
+    return arrows;
+  }
+
+  CursorForecast? cursorForecast(
+    RouteMatch match, {
+    required double speedMps,
+    required double heading,
+  }) {
+    if (!isValid ||
+        speedMps < 0.7 ||
+        !speedMps.isFinite ||
+        !heading.isFinite ||
+        match.distanceFromRoute > 15) {
+      return null;
+    }
+    final segment = match.segment;
+    final bearing = navBearingDeg(points[segment], points[segment + 1]);
+    if (_bearingDiff(heading, bearing).abs() > 45) return null;
+
+    final remaining = remainingDistance(match);
+    final first = _nextTurnIndex(match);
+    final limit = first == _turns.length
+        ? 0.0
+        : _remainingAtPoint[_turns[first].pointIndex];
+    final distance = min(min(25.0, speedMps * 1.6), remaining - limit);
+    if (distance < 0.5) return null;
+    final end = remaining - distance;
+    final path = <Point>[match.projectedPoint];
+    for (var i = segment + 1; _remainingAtPoint[i] > end; i++) {
+      path.add(points[i]);
+    }
+    path.add(_pointAtRemainingDistance(end, segment));
+    return (
+      path: path,
+      duration: Duration(milliseconds: (distance / speedMps * 1000).round()),
+    );
+  }
+
+  List<NavigationRouteLine> get fullLines => isValid
+      ? remainingLines(
+          RouteMatch(
+            segment: 0,
+            t: 0,
+            projectedPoint: points.first,
+            distanceFromRoute: 0,
+          ),
+        )
+      : const [];
+
+  List<NavigationRouteLine> remainingLines(RouteMatch match) {
+    if (!isValid) return const [];
+    final lines = <NavigationRouteLine>[];
+    var start = match.segment;
+    var point = match.projectedPoint;
+    while (start < points.length - 1) {
+      final traffic = _traffic.isEmpty ? RouteTraffic.unknown : _traffic[start];
+      var end = points.length - 1;
+      if (_traffic.isNotEmpty) {
+        end = start + 1;
+        while (end < _traffic.length && _traffic[end] == traffic) {
+          end++;
+        }
+      }
+      lines.add(
+        NavigationRouteLine(_traffic.isEmpty ? 0 : _trafficRunStarts[start], [
+          point,
+          ...points.getRange(start + 1, end + 1),
+        ], traffic),
+      );
+      start = end;
+      point = points[start];
+    }
+    return lines;
+  }
+
+  ManeuverArrow? _maneuverArrow(int turnIndex, double remaining, double zoom) {
+    final index = _turns[turnIndex].pointIndex;
+    if (index == 0) return null;
+    final turn = _remainingAtPoint[index];
+    final metersPerPixel =
+        2 *
+        pi *
+        _kEarthRadius *
+        cos(points[index].latitude * pi / 180) /
+        (256 * pow(2, zoom));
+    if (!metersPerPixel.isFinite || metersPerPixel <= 0) return null;
+
+    final previousTurnDistance = turnIndex == 0
+        ? totalDistance
+        : _remainingAtPoint[_turns[turnIndex - 1].pointIndex];
+    final nextTurnDistance = turnIndex + 1 == _turns.length
+        ? 0.0
+        : _remainingAtPoint[_turns[turnIndex + 1].pointIndex];
+    final startDistance = min(
+      min(remaining, previousTurnDistance),
+      turn + 21 * metersPerPixel,
+    );
+    final endDistance = max(nextTurnDistance, turn - 17 * metersPerPixel);
+    // At overview scales, a short leg cannot fit a readable arrowhead.
+    if (turn - endDistance < 12 * metersPerPixel) return null;
+    final headBaseDistance = endDistance + 10 * metersPerPixel;
+    final shaftEndDistance = endDistance + 8 * metersPerPixel;
+    final pointsAlongTurn = <Point>[
+      _pointAtRemainingDistance(startDistance, index),
+    ];
+    var first = index;
+    while (first > 0 && _remainingAtPoint[first - 1] < startDistance) {
+      first--;
+    }
+    for (var i = first; i < points.length; i++) {
+      final distance = _remainingAtPoint[i];
+      if (distance <= shaftEndDistance) break;
+      if (distance < startDistance) pointsAlongTurn.add(points[i]);
+    }
+    final tip = _pointAtRemainingDistance(endDistance, index);
+    final base = _pointAtRemainingDistance(headBaseDistance, index);
+    final bearing = navBearingDeg(base, tip);
+    pointsAlongTurn.add(_pointAtRemainingDistance(shaftEndDistance, index));
+    return ManeuverArrow(
+      shaft: pointsAlongTurn,
+      head: [
+        tip,
+        _pointAlongBearing(base, bearing - 90, 6 * metersPerPixel),
+        _pointAlongBearing(base, bearing + 90, 6 * metersPerPixel),
+      ],
+    );
+  }
+
+  Point _pointAtRemainingDistance(double distance, int hint) {
+    var i = hint;
+    while (i > 0 && _remainingAtPoint[i] < distance) {
+      i--;
+    }
+    while (i < points.length - 2 && _remainingAtPoint[i + 1] > distance) {
+      i++;
+    }
+    final length = _segmentLengths[i];
+    if (length <= 0) return points[i];
+    final t = ((_remainingAtPoint[i] - distance) / length).clamp(0.0, 1.0);
+    final a = points[i];
+    final b = points[i + 1];
+    return Point(
+      latitude: a.latitude + (b.latitude - a.latitude) * t,
+      longitude: a.longitude + (b.longitude - a.longitude) * t,
+    );
   }
 
   RouteMatch _matchRange(Point point, int start, int end) {
@@ -113,20 +410,21 @@ class PreparedRoute {
     for (var i = start; i <= end; i++) {
       final a = points[i];
       final b = points[i + 1];
-      final dx = b.longitude - a.longitude;
+      final scale = cos((a.latitude + b.latitude) * pi / 360);
+      final dx = (b.longitude - a.longitude) * scale;
       final dy = b.latitude - a.latitude;
       final lengthSquared = dx * dx + dy * dy;
       var t = 0.0;
       if (lengthSquared > 1e-18) {
         t =
-            ((point.longitude - a.longitude) * dx +
+            ((point.longitude - a.longitude) * scale * dx +
                 (point.latitude - a.latitude) * dy) /
             lengthSquared;
         t = t.clamp(0.0, 1.0);
       }
       final projected = Point(
         latitude: a.latitude + t * dy,
-        longitude: a.longitude + t * dx,
+        longitude: a.longitude + t * (b.longitude - a.longitude),
       );
       final distance = navDistanceM(point, projected);
       if (distance < bestDistance) {
@@ -151,6 +449,16 @@ class PreparedRoute {
     ];
   }
 
+  static List<int> _buildTrafficRunStarts(List<RouteTraffic> traffic) {
+    final starts = <int>[];
+    var start = 0;
+    for (var i = 0; i < traffic.length; i++) {
+      if (i > 0 && traffic[i] != traffic[i - 1]) start = i;
+      starts.add(start);
+    }
+    return starts;
+  }
+
   static List<double> _buildRemainingDistances(List<Point> points) {
     if (points.isEmpty) return const [];
     final result = List<double>.filled(points.length, 0);
@@ -160,14 +468,41 @@ class PreparedRoute {
     return result;
   }
 
-  static List<_PreparedTurn> _buildTurns(List<Point> points) {
+  static List<_PreparedTurn> _buildTurns(
+    List<Point> points,
+    int? firstUTurnIndex,
+    bool? firstUTurnRight,
+  ) {
     final result = <_PreparedTurn>[];
-    for (var i = 1; i < points.length - 1; i++) {
+    final explicit =
+        firstUTurnIndex != null &&
+        firstUTurnIndex >= 0 &&
+        firstUTurnIndex < points.length - 1;
+    if (explicit) {
+      result.add(
+        _PreparedTurn(
+          firstUTurnIndex,
+          TurnDirection.uTurn,
+          uTurnRight: firstUTurnRight ?? false,
+        ),
+      );
+    }
+    for (
+      var i = explicit ? firstUTurnIndex + 1 : 1;
+      i < points.length - 1;
+      i++
+    ) {
       final before = navBearingDeg(points[i - 1], points[i]);
       final after = navBearingDeg(points[i], points[i + 1]);
       final difference = _bearingDiff(after, before);
       if (difference.abs() >= 18) {
-        result.add(_PreparedTurn(i, _classifyTurn(difference)));
+        result.add(
+          _PreparedTurn(
+            i,
+            _classifyTurn(difference),
+            uTurnRight: difference > 150,
+          ),
+        );
       }
     }
     return List.unmodifiable(result);
@@ -194,7 +529,59 @@ double navBearingDeg(Point a, Point b) {
   return (atan2(y, x) * 180 / pi + 360) % 360;
 }
 
+CursorForecast resumeCursorForecast(CursorForecast forecast, Point displayed) {
+  final route = PreparedRoute(forecast.path);
+  final match = route.match(displayed);
+  final remaining = route.remainingDistance(match);
+  if (match.distanceFromRoute > 1.5 || remaining >= route.totalDistance) {
+    return forecast;
+  }
+  if (remaining < 0.01) {
+    return (path: [displayed], duration: Duration.zero);
+  }
+  return (
+    path: [
+      displayed,
+      ...forecast.path.getRange(match.segment + 1, forecast.path.length),
+    ],
+    duration: forecast.duration * (remaining / route.totalDistance),
+  );
+}
+
+List<Point> routeFromProgress(List<Point> path, double progress) {
+  final lengths = PreparedRoute._buildSegmentLengths(path);
+  var traveled = lengths.fold(0.0, (sum, length) => sum + length) * progress;
+  for (var i = 0; i < lengths.length; i++) {
+    final length = lengths[i];
+    if (traveled < length) {
+      final a = path[i];
+      final b = path[i + 1];
+      final t = traveled / length;
+      return [
+        Point(
+          latitude: a.latitude + (b.latitude - a.latitude) * t,
+          longitude: a.longitude + (b.longitude - a.longitude) * t,
+        ),
+        ...path.skip(i + 1),
+      ];
+    }
+    traveled -= length;
+  }
+  return [path.last];
+}
+
 double _bearingDiff(double to, double from) => (to - from + 540) % 360 - 180;
+
+Point _pointAlongBearing(Point point, double bearing, double meters) {
+  final radians = bearing * pi / 180;
+  final offset = meters * 180 / (_kEarthRadius * pi);
+  return Point(
+    latitude: point.latitude + cos(radians) * offset,
+    longitude:
+        point.longitude +
+        sin(radians) * offset / max(0.0001, cos(point.latitude * pi / 180)),
+  );
+}
 
 TurnDirection _classifyTurn(double diff) {
   final a = diff.abs();
@@ -207,6 +594,16 @@ TurnDirection _classifyTurn(double diff) {
 }
 
 String formatNavDistance(num meters, [AppStrings? s]) {
+  final metersSign = s?.metersSign ?? 'm';
+  final kmSign = s?.kmSign ?? 'km';
+  if (!meters.isFinite || meters <= 0) return '0 $metersSign';
+  if (meters < 1000) return '${(meters / 10).round() * 10} $metersSign';
+  if (meters > 3000) return '${(meters / 1000).round()} $kmSign';
+  final km = (meters / 1000).toStringAsFixed(1);
+  return '${kmSign == 'км' ? km.replaceAll('.', ',') : km} $kmSign';
+}
+
+String formatPreviewDistance(num meters, [AppStrings? s]) {
   final metersSign = s?.metersSign ?? 'm';
   final kmSign = s?.kmSign ?? 'km';
   final value = meters.toDouble();
