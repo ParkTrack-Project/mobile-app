@@ -305,7 +305,6 @@
     entry.userAnimationFrame = null;
     entry.userAnimation = null;
     entry.navigationMarkerObject = null;
-    entry.navigationMarkerElement = null;
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
@@ -1151,7 +1150,7 @@
 
   function setNavigationCoordinates(entry, coordinates) {
     entry.navigationCoordinates = coordinates;
-    updateMapObject(entry.navigationMarkerObject, { coordinates });
+    entry.navigationMarkerObject.setPosition(coordinates);
   }
 
   function animateNavigationMarker(entry, target, state) {
@@ -1233,7 +1232,7 @@
       cancelAnimationFrame(entry.navigationAnimationFrame);
       entry.navigationAnimationFrame = null;
     }
-    removeMapObject(entry, entry.navigationMarkerObject);
+    entry.navigationMarkerObject?.destroy();
     entry.navigationMarkerObject = null;
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
@@ -1314,11 +1313,10 @@
         ? Number(state.user[3])
         : null;
     const navigationHeading = state.navigation?.[2] ?? entry.deviceHeading ?? 0;
-    const navigationAngle = state.navigation?.[3] ? 0 : navigationHeading - mapAzimuthDegrees(entry.map);
     const positionSignature = JSON.stringify([
       state.navigation || null,
       state.navigationFixId ?? null,
-      navigationAngle,
+      navigationHeading,
       state.user
         ? [
             state.user[0],
@@ -1335,19 +1333,13 @@
 
     if (state.navigation) {
       const coordinates = [state.navigation[1], state.navigation[0]];
-      if (!entry.navigationMarkerElement) {
-        entry.navigationMarkerElement = document.createElement('div');
-        entry.navigationMarkerElement.style.cssText = 'position:absolute;left:-28px;top:-28px;width:56px;height:56px;z-index:2400;pointer-events:none';
-        entry.navigationMarkerElement.innerHTML = '<svg viewBox="0 0 56 56" width="56" height="56" style="display:block;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4))"><path d="M28 6 L48 47 L28 39 L8 47 Z" fill="#126d58" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></svg>';
-      }
-      entry.navigationMarkerElement.style.transform = `rotate(${navigationAngle}deg)`;
       if (!entry.navigationMarkerObject) {
-        entry.navigationMarkerObject = addObject(entry, new YMapMarker({
-          coordinates
-        }, entry.navigationMarkerElement), 'positionObjects');
-        entry.navigationCoordinates = coordinates;
+        entry.navigationMarkerObject = window.parkTrackNavigationMarker.createLayer(renderingApi, entry.map);
+        entry.navigationMarkerObject.setHeading(navigationHeading);
+        setNavigationCoordinates(entry, coordinates);
         entry.navigationTarget = coordinates;
       }
+      entry.navigationMarkerObject.setHeading(navigationHeading);
       animateNavigationMarker(entry, coordinates, state);
     } else if (entry.navigationMarkerObject) {
       clearNavigationMarker(entry);
@@ -1617,7 +1609,6 @@
         userAnimationFrame: null,
         userAnimation: null,
         navigationMarkerObject: null,
-        navigationMarkerElement: null,
         navigationFeatures: new Map(),
         destinationMarkerObject: null,
         destinationMarkerElement: null,
