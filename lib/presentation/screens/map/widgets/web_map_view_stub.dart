@@ -28,6 +28,8 @@ class WebMapView extends StatelessWidget {
     this.navigationLongitude,
     this.navigationHeading,
     this.navigationHeadingUp = false,
+    this.navigationMarkerImage,
+    this.navigationManeuverOpacity = 1,
     this.navigationLines = const [],
     this.navigationManeuvers = const [],
     this.navigationMotionPath = const [],
@@ -59,6 +61,8 @@ class WebMapView extends StatelessWidget {
   final double? navigationLongitude;
   final double? navigationHeading;
   final bool navigationHeadingUp;
+  final String? navigationMarkerImage;
+  final double navigationManeuverOpacity;
   final List<NavigationRouteLine> navigationLines;
   final List<RouteManeuverArrow> navigationManeuvers;
   final List<Point> navigationMotionPath;

@@ -347,6 +347,9 @@
     entry.userAnimation = null;
     entry.navigationMarkerObject = null;
     entry.navigationMarkerElement = null;
+    entry.navigationMarkerImage = null;
+    entry.navigationMarkerHeading = null;
+    entry.navigationMarkerHeadingUp = null;
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
@@ -1357,6 +1360,8 @@
     }
     removeMapObject(entry, entry.navigationMarkerObject);
     entry.navigationMarkerObject = null;
+    entry.navigationMarkerHeading = null;
+    entry.navigationMarkerHeadingUp = null;
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
@@ -1368,18 +1373,24 @@
     if (!mapStyle) return;
     const features = entry.navigationFeatures;
     const activeKeys = new Set();
-    const updateFeature = (key, signature, buildProps) => {
+    const updateFeature = (key, signature, buildProps, geometryKey) => {
       activeKeys.add(key);
       const existing = features.get(key);
       if (existing?.signature === signature) return;
       const props = buildProps();
       if (existing) {
-        updateMapObject(existing.object, props);
+        updateMapObject(
+          existing.object,
+          geometryKey !== undefined && existing.geometryKey === geometryKey
+            ? { style: props.style }
+            : props
+        );
         existing.signature = signature;
+        existing.geometryKey = geometryKey;
       } else {
         const object = new renderingApi.YMapFeature(props);
         entry.map.addChild(object);
-        features.set(key, { object, signature });
+        features.set(key, { object, signature, geometryKey });
       }
     };
 
@@ -1393,16 +1404,17 @@
       );
     }
     for (const maneuver of state.navigationManeuvers || []) {
+      const geometryKey = JSON.stringify(maneuver.outline);
       updateFeature(`maneuver-${maneuver.id}`, JSON.stringify([maneuver, mapStyle]), () => ({
         geometry: { type: 'Polygon', coordinates: [maneuver.outline] },
         disableRoundCoordinates: true,
         style: {
           zIndex: maneuver.primary ? 35 : 33,
           simplificationRate: 0,
-          fill: mapStyle.arrowFill,
+          fill: maneuver.fillColor ?? mapStyle.arrowFill,
           stroke: [{ color: maneuver.outlineColor, width: mapStyle.arrowOutlineWidth }]
         }
-      }));
+      }), geometryKey);
     }
     for (const [key, feature] of features) {
       if (!activeKeys.has(key)) {
@@ -1457,12 +1469,17 @@
       Number(state.user[3]) > 0
         ? Number(state.user[3])
         : null;
-    const navigationHeading = state.navigation?.[2] ?? entry.deviceHeading ?? 0;
-    const navigationAngle = state.navigation?.[3] ? 0 : navigationHeading - mapAzimuthDegrees(entry.map);
+    const navigationHeadingUp = Boolean(state.navigation?.[3]);
+    const navigationHeading = navigationHeadingUp
+      ? 0
+      : state.navigation?.[2] ?? entry.deviceHeading ?? 0;
+    const navigationAzimuth = navigationHeadingUp ? 0 : mapAzimuthDegrees(entry.map);
+    const [markerImage, markerWidth, markerHeight] = state.navigationMarker || [];
     const positionSignature = JSON.stringify([
       state.navigation || null,
       state.navigationFixId ?? null,
-      navigationAngle,
+      navigationHeading,
+      navigationAzimuth,
       state.user
         ? [
             state.user[0],
@@ -1474,7 +1491,8 @@
       state.destination || null,
       mapAzimuthDegrees(entry.map),
     ]);
-    if (positionSignature === entry.positionSignature) return;
+    if (positionSignature === entry.positionSignature &&
+        (!state.navigation || entry.navigationMarkerImage === (markerImage ?? null))) return;
     entry.positionSignature = positionSignature;
 
     const navigationExit = !state.navigation ? entry.navigationCoordinates : null;
@@ -1482,15 +1500,36 @@
       const coordinates = [state.navigation[1], state.navigation[0]];
       if (!entry.navigationMarkerElement) {
         entry.navigationMarkerElement = document.createElement('div');
-        entry.navigationMarkerElement.style.cssText = 'position:absolute;left:-28px;top:-28px;width:56px;height:56px;z-index:2400;pointer-events:none';
-        entry.navigationMarkerElement.innerHTML = '<svg viewBox="0 0 56 56" width="56" height="56" style="display:block;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4))"><path d="M28 6 L48 47 L28 39 L8 47 Z" fill="#126d58" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></svg>';
       }
-      entry.navigationMarkerElement.style.transform = `rotate(${navigationAngle}deg)`;
+      const marker = entry.navigationMarkerElement;
+      if (markerImage && entry.navigationMarkerImage !== markerImage) {
+        marker.style.cssText = `position:absolute;left:${-markerWidth / 2}px;top:${-markerHeight / 2}px;width:${markerWidth}px;height:${markerHeight}px;z-index:2400;pointer-events:none`;
+        const image = document.createElement('img');
+        image.src = markerImage;
+        image.alt = '';
+        image.draggable = false;
+        image.style.cssText = 'display:block;width:100%;height:100%;transform:rotate(var(--navigation-heading));transition:var(--navigation-heading-transition)';
+        marker.replaceChildren(image);
+        entry.navigationMarkerImage = markerImage;
+      }
+      const previousHeading = entry.navigationMarkerHeading ?? navigationHeading;
+      const delta = ((navigationHeading - previousHeading) % 360 + 540) % 360 - 180;
+      entry.navigationMarkerHeading = previousHeading + delta;
+      marker.style.setProperty(
+        '--navigation-heading-transition',
+        entry.navigationMarkerHeadingUp === navigationHeadingUp
+          ? 'transform 150ms ease-out'
+          : 'none'
+      );
+      entry.navigationMarkerHeadingUp = navigationHeadingUp;
+      marker.style.setProperty('--navigation-heading', `${entry.navigationMarkerHeading}deg`);
+      marker.style.transform = `rotate(${-navigationAzimuth}deg)`;
       const navigationEntry = !entry.navigationMarkerObject && entry.userMarkerCoordinates;
       if (!entry.navigationMarkerObject) {
         const start = navigationEntry || coordinates;
         entry.navigationMarkerObject = addObject(entry, new YMapMarker({
-          coordinates: start
+          coordinates: start,
+          zIndex: 2400
         }, entry.navigationMarkerElement), 'positionObjects');
         entry.navigationCoordinates = start;
         entry.navigationTarget = start;

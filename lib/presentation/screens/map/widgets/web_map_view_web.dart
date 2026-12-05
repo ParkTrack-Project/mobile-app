@@ -9,6 +9,7 @@ import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 import '../../../../core/utils/nav_math.dart';
 import '../../../../domain/models/zone.dart';
+import 'navigation_marker.dart';
 import 'parking_zone_layer.dart';
 import 'web_map_types.dart';
 
@@ -136,6 +137,8 @@ class WebMapView extends StatefulWidget {
     this.navigationLongitude,
     this.navigationHeading,
     this.navigationHeadingUp = false,
+    this.navigationMarkerImage,
+    this.navigationManeuverOpacity = 1,
     this.navigationLines = const [],
     this.navigationManeuvers = const [],
     this.navigationMotionPath = const [],
@@ -167,6 +170,8 @@ class WebMapView extends StatefulWidget {
   final double? navigationLongitude;
   final double? navigationHeading;
   final bool navigationHeadingUp;
+  final String? navigationMarkerImage;
+  final double navigationManeuverOpacity;
   final List<NavigationRouteLine> navigationLines;
   final List<RouteManeuverArrow> navigationManeuvers;
   final List<Point> navigationMotionPath;
@@ -249,6 +254,7 @@ class _WebMapViewState extends State<WebMapView> {
 
   bool _hasStructuralChanges(WebMapView oldWidget) {
     return !identical(oldWidget.zones, widget.zones) ||
+        oldWidget.navigationMarkerImage != widget.navigationMarkerImage ||
         !setEquals(oldWidget.candidateIds, widget.candidateIds) ||
         oldWidget.selectedZoneId != widget.selectedZoneId ||
         oldWidget.activeRouteZoneId != widget.activeRouteZoneId ||
@@ -265,6 +271,8 @@ class _WebMapViewState extends State<WebMapView> {
         oldWidget.navigationLongitude != widget.navigationLongitude ||
         oldWidget.navigationHeading != widget.navigationHeading ||
         oldWidget.navigationHeadingUp != widget.navigationHeadingUp ||
+        oldWidget.navigationManeuverOpacity !=
+            widget.navigationManeuverOpacity ||
         !identical(oldWidget.navigationLines, widget.navigationLines) ||
         !identical(oldWidget.navigationManeuvers, widget.navigationManeuvers) ||
         !identical(
@@ -428,6 +436,11 @@ class _WebMapViewState extends State<WebMapView> {
       'zones': _zoneState(),
       'route': _routeState(),
       'previewLines': _routeLineState(widget.previewLines, dark: isDark),
+      'navigationMarker': [
+        widget.navigationMarkerImage,
+        navigationMarkerImageWidth,
+        navigationMarkerImageHeight,
+      ],
       'navigationMapStyle': {
         'routeWidth': NavigationMapStyle.routeWidth,
         'routeOutlineWidth': NavigationMapStyle.routeOutlineWidth,
@@ -494,8 +507,15 @@ class _WebMapViewState extends State<WebMapView> {
         {
           'id': maneuver.id,
           'primary': maneuver.primary,
+          'fillColor': _cssColor(
+            const Color(
+              NavigationMapStyle.arrowFill,
+            ).withValues(alpha: widget.navigationManeuverOpacity),
+          ),
           'outlineColor': _cssColor(
-            Color(maneuver.arrow.traffic.outlineFor(dark: dark)),
+            Color(
+              maneuver.arrow.traffic.outlineFor(dark: dark),
+            ).withValues(alpha: widget.navigationManeuverOpacity),
           ),
           'outline': _mapCoordinates([
             ...maneuver.arrow.outline,

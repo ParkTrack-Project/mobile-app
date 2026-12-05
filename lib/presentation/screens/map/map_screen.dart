@@ -1,7 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart'
     show
         TargetPlatform,
@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart'
         setEquals,
         visibleForTesting;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart' hide RouteMatch;
@@ -44,6 +45,7 @@ import 'widgets/destination_marker.dart';
 import 'widgets/location_follow_icon.dart';
 import 'widgets/map_bottom_panel_switcher.dart';
 import 'widgets/map_compass_button.dart';
+import 'widgets/navigation_marker.dart';
 import 'widgets/navigation_overlay.dart'
     show NavigationTurnCard, NavigationBottomBar, NavigationSpeed;
 import 'widgets/wifi_location_hint.dart';
@@ -60,6 +62,7 @@ import 'widgets/pwa_install_guide.dart';
 const double _minMapZoom = 3;
 const double _maxMapZoom = 21;
 const double _myLocationZoom = 17;
+const int _maneuverZoomStepsPerLevel = 32;
 const double _tapZoomStep = 1;
 const double _holdZoomStep = 0.224;
 const double _tapZoomDurationSeconds = 0.18;
@@ -275,6 +278,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   bool _navigationFrameScheduled = false;
   AnimationController? _navigationMarkerAnimation;
   Point? _navigationMarkerPoint;
+  AnimationController? _navigationHeadingAnimation;
+  double? _navigationHeadingTarget;
   List<Point> _navigationMotionPath = const [];
   YandexRoute? _lastRequestedRoute;
   List<RouteTraffic> _previewTraffic = const [];
@@ -285,7 +290,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   Point? _lastCameraTarget;
   double _currentZoom = 14;
-  int _maneuverZoomStep = 112;
+  double _maneuverCameraZoom = 14;
+  int get _maneuverZoomStep =>
+      (_maneuverCameraZoom * _maneuverZoomStepsPerLevel).round();
+  int _nativeManeuverGeometryGeneration = 0;
+  bool _maneuverSpanSamplePending = false;
+  bool _maneuverSpanNeedsSample = false;
+  double _nativeManeuverScaleCorrection = 1;
   double _currentAzimuth = 0;
   double _currentTilt = 0;
   bool _showCompass = false;
@@ -302,6 +313,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   String? _zoneFetchInFlightBbox;
   PlacemarkIcon? _destinationPinIcon;
   PlacemarkIcon? _navArrowIcon;
+  String? _webNavigationMarkerImage;
   PlacemarkIcon? _managedUserLocationIcon;
   double? _userLocationMarkerDpr;
   bool _markerBitmapsLoading = false;
@@ -369,7 +381,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   List<MapObject> _cachedStaticMapObjects = const [];
   ({
     PreparedRoute route,
-    RouteMatch match,
+    int maneuverIndex,
     int zoom,
     Point near,
     Size viewport,
@@ -411,9 +423,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Future<void> _loadMarkerBitmaps(double devicePixelRatio) async {
     _markerBitmapsLoading = true;
     try {
+      final navigationPixelRatio = math.max(2.0, devicePixelRatio);
       final bitmaps = await Future.wait<Object>([
         buildDestinationPinBitmap(),
-        _buildNavArrowBitmap(devicePixelRatio),
+        buildNavigationMarkerBitmap(pixelRatio: navigationPixelRatio),
         buildUserLocationMarkerBitmaps(devicePixelRatio: devicePixelRatio),
       ]);
       if (!mounted) return;
@@ -429,13 +442,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
             scale: 1,
           ),
         );
-        _navArrowIcon = PlacemarkIcon.single(
-          PlacemarkIconStyle(
-            image: BitmapDescriptor.fromBytes(navArrowBytes),
-            anchor: const Offset(0.5, 0.5),
-            rotationType: RotationType.rotate,
-          ),
-        );
+        if (kIsWeb) {
+          _webNavigationMarkerImage =
+              'data:image/png;base64,${base64Encode(navArrowBytes)}';
+        } else {
+          _navArrowIcon = PlacemarkIcon.single(
+            PlacemarkIconStyle(
+              image: BitmapDescriptor.fromBytes(navArrowBytes),
+              anchor: const Offset(0.5, 0.5),
+              rotationType: RotationType.rotate,
+              // Android MapKit sizes raw bitmap icons in physical pixels.
+              scale: defaultTargetPlatform == TargetPlatform.android
+                  ? devicePixelRatio / navigationPixelRatio
+                  : 1 / navigationPixelRatio,
+            ),
+          );
+        }
         _managedUserLocationIcon = PlacemarkIcon.single(
           PlacemarkIconStyle(
             image: BitmapDescriptor.fromBytes(userLocationMarkerBitmaps.arrow),
@@ -506,6 +528,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _navigationFollowTimer?.cancel();
     _navigationCameraTransition?.cancel();
     _navigationMarkerAnimation?.dispose();
+    _navigationHeadingAnimation?.dispose();
     _compassAzimuth.dispose();
     _dynamicMapRevision.dispose();
     _drivingSession?.close();
@@ -708,6 +731,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (kIsWeb) {
       setState(() {});
     } else {
+      if (nav != null) _animateNavigationHeading(_navigationHeading(nav));
       _dynamicMapRevision.value++;
     }
     if (nav == null) {
@@ -1079,44 +1103,27 @@ class _MapScreenState extends ConsumerState<MapScreen>
     animation.forward();
   }
 
-  Future<Uint8List> _buildNavArrowBitmap(double dpr) async {
-    const size = 56.0;
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder)..scale(dpr);
-    final arrow = Path()
-      ..moveTo(28, 6)
-      ..lineTo(48, 47)
-      ..lineTo(28, 39)
-      ..lineTo(8, 47)
-      ..close();
-    canvas.drawPath(
-      arrow.shift(const Offset(0, 2)),
-      Paint()
-        ..color = const Color(0x66000000)
-        ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 3),
+  void _animateNavigationHeading(double target) {
+    if (_navigationHeadingTarget == target) return;
+    _navigationHeadingTarget = target;
+    final animation = _navigationHeadingAnimation ??=
+        AnimationController.unbounded(vsync: this, value: target)
+          ..addListener(() => _dynamicMapRevision.value++);
+    final delta = shortestLongitudeDelta(animation.value, target);
+    if (delta == 0) return;
+    animation.animateTo(
+      animation.value + delta,
+      duration: const Duration(milliseconds: 150),
+      curve: Curves.easeOut,
     );
-    canvas.drawPath(arrow, Paint()..color = const Color(0xff126d58));
-    canvas.drawPath(
-      arrow,
-      Paint()
-        ..color = Colors.white
-        ..style = ui.PaintingStyle.stroke
-        ..strokeWidth = 3
-        ..strokeJoin = ui.StrokeJoin.round,
-    );
-    final picture = recorder.endRecording();
-    final pixels = (size * dpr).round();
-    final image = await picture.toImage(pixels, pixels);
-    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    picture.dispose();
-    return byteData!.buffer.asUint8List();
   }
 
   bool _updateManeuverZoom(double zoom) {
-    final step = (zoom * 8).round();
-    if (step == _maneuverZoomStep) return false;
-    _maneuverZoomStep = step;
+    if (zoom == _maneuverCameraZoom) return false;
+    if (!kIsWeb && (zoom - _maneuverCameraZoom).abs() >= 0.25) {
+      _nativeManeuverGeometryGeneration++;
+    }
+    _maneuverCameraZoom = zoom;
     return true;
   }
 
@@ -1124,6 +1131,75 @@ class _MapScreenState extends ConsumerState<MapScreen>
     latitude: (point.latitude * 1000).roundToDouble() / 1000,
     longitude: (point.longitude * 1000).roundToDouble() / 1000,
   );
+
+  double _maneuverOpacity(NavigationData? navigation, double viewportWidth) {
+    if (navigation == null) return 0;
+    final latitude = (_lastCameraTarget ?? navigation.currentPosition).latitude;
+    final groundSpan =
+        viewportWidth *
+        NavigationMapStyle.metersPerLogicalPixel(latitude, _maneuverCameraZoom);
+    return NavigationMapStyle.maneuverOpacity(
+      groundSpan * _nativeManeuverScaleCorrection,
+    );
+  }
+
+  Future<void> _sampleNativeManeuverSpan() async {
+    final controller = _mapController;
+    final target = _lastCameraTarget;
+    if (controller == null || target == null) {
+      return;
+    }
+    if (_maneuverSpanSamplePending) {
+      _maneuverSpanNeedsSample = true;
+      return;
+    }
+    final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    final width = size.width - padding.horizontal;
+    final height = size.height - padding.vertical;
+    final nominalSpan =
+        width *
+        NavigationMapStyle.metersPerLogicalPixel(
+          target.latitude,
+          _maneuverCameraZoom,
+        );
+    // At very wide scales the two screen edges can wrap around the globe.
+    // Only measure when the projection could affect the fade.
+    if (nominalSpan < NavigationMapStyle.maneuverFadeStartMeters / 3 ||
+        nominalSpan > NavigationMapStyle.maneuverFadeEndMeters * 3) {
+      return;
+    }
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final midY = height * dpr / 2;
+    _maneuverSpanSamplePending = true;
+    try {
+      final edges = await Future.wait([
+        controller.getPoint(ScreenPoint(x: 0, y: midY)),
+        controller.getPoint(ScreenPoint(x: width * dpr - 1, y: midY)),
+      ]);
+      if (!mounted || controller != _mapController) return;
+      final navigation = ref.read(navigationProvider);
+      final [left, right] = edges;
+      if (navigation == null || left == null || right == null) return;
+      final correction = navDistanceM(left, right) / nominalSpan;
+      if (!correction.isFinite || correction <= 0) return;
+      final opacity = _maneuverOpacity(navigation, width);
+      _nativeManeuverScaleCorrection = correction;
+      if (_maneuverOpacity(navigation, width) != opacity) {
+        _dynamicMapRevision.value++;
+      }
+    } on PlatformException {
+      // The map view can detach while its projection request is in flight.
+    } finally {
+      _maneuverSpanSamplePending = false;
+      if (_maneuverSpanNeedsSample && mounted) {
+        _maneuverSpanNeedsSample = false;
+        if (ref.read(navigationProvider) != null) {
+          unawaited(_sampleNativeManeuverSpan());
+        }
+      }
+    }
+  }
 
   List<RouteManeuverArrow> _maneuverArrows(
     NavigationData? navigation,
@@ -1139,18 +1215,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     final input = (
       route: route,
-      match: match,
+      maneuverIndex: route.firstUpcomingManeuverIndex(match),
       zoom: _maneuverZoomStep,
       near: near,
       viewport: viewport,
     );
     if (input != _cachedManeuverInput) {
       _cachedManeuverInput = input;
-      final zoom = input.zoom / 8;
-      final metersPerPixel =
-          40075017 *
-          math.cos(near.latitude * math.pi / 180) /
-          (256 * math.pow(2, zoom));
+      final zoom = input.zoom / _maneuverZoomStepsPerLevel;
+      final metersPerPixel = NavigationMapStyle.metersPerLogicalPixel(
+        near.latitude,
+        zoom,
+      );
       _cachedManeuvers = route.maneuverArrows(
         match,
         zoom,
@@ -1179,6 +1255,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _compassAzimuth.value = position.azimuth;
     final navigation = ref.read(navigationProvider);
     if (navigation != null) {
+      unawaited(_sampleNativeManeuverSpan());
       if (reason == CameraUpdateReason.gestures) {
         _pauseNavigationFollow(finished: cameraUpdateFinished);
       }
@@ -2809,6 +2886,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
         final lastNavigationPoint = _navigationMarkerPoint;
         _navigationMarkerAnimation?.dispose();
         _navigationMarkerAnimation = null;
+        _navigationHeadingAnimation?.dispose();
+        _navigationHeadingAnimation = null;
+        _navigationHeadingTarget = null;
         _navigationMarkerPoint = null;
         _navigationMotionPath = const [];
         setState(() {
@@ -2828,6 +2908,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         unawaited(_mapController?.toggleTrafficLayer(visible: false));
         return;
       }
+      if (!kIsWeb) _animateNavigationHeading(_navigationHeading(nav));
       if (prev?.fixId != nav.fixId ||
           prev?.currentPosition != nav.currentPosition ||
           !identical(prev?.route, nav.route)) {
@@ -3123,6 +3204,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
 
     List<MapObject> dynamicMapObjects() {
+      final maneuverOpacity = _maneuverOpacity(
+        navState,
+        viewport.width - MediaQuery.paddingOf(context).horizontal,
+      );
       final managedPosition = !isNavigating ? _userPosition : null;
       final managedPoint = managedPosition == null
           ? null
@@ -3137,15 +3222,26 @@ class _MapScreenState extends ConsumerState<MapScreen>
           ? _currentAzimuth
           : _deviceHeading ?? _validUserHeading(managedPosition) ?? 0;
       return <MapObject>[
-        for (final maneuver in _maneuverArrows(navState, viewport))
+        for (final maneuver
+            in maneuverOpacity > 0
+                ? _maneuverArrows(navState, viewport)
+                : const <RouteManeuverArrow>[])
           PolygonMapObject(
-            mapId: MapObjectId('navigation_maneuver_${maneuver.id}'),
+            // Replace polygons after a zoom jump because updating in place
+            // can briefly reuse the old, differently scaled tessellation.
+            mapId: MapObjectId(
+              'navigation_maneuver_${maneuver.id}_$_nativeManeuverGeometryGeneration',
+            ),
             polygon: Polygon(
               outerRing: LinearRing(points: maneuver.arrow.outline),
               innerRings: const [],
             ),
-            fillColor: const Color(NavigationMapStyle.arrowFill),
-            strokeColor: Color(maneuver.arrow.traffic.outlineFor(dark: isDark)),
+            fillColor: const Color(
+              NavigationMapStyle.arrowFill,
+            ).withValues(alpha: maneuverOpacity),
+            strokeColor: Color(
+              maneuver.arrow.traffic.outlineFor(dark: isDark),
+            ).withValues(alpha: maneuverOpacity),
             strokeWidth: NavigationMapStyle.arrowOutlineWidth,
             zIndex: maneuver.primary ? 35 : 33,
           ),
@@ -3178,7 +3274,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
             point: _navigationMarkerPoint ?? navState.currentPosition,
             direction: _navigationFollowing && _navigationHeadingUp
                 ? _currentAzimuth
-                : _navigationHeading(navState),
+                : (_navigationHeadingAnimation?.value ??
+                          _navigationHeading(navState)) %
+                      360,
             zIndex: 51,
             opacity: 1.0,
             icon: _navArrowIcon,
@@ -3240,6 +3338,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final mediaQuery = MediaQuery.of(context);
     final viewportHeight = mediaQuery.size.height - mediaQuery.padding.vertical;
     final viewportWidth = mediaQuery.size.width - mediaQuery.padding.horizontal;
+    final webManeuverOpacity = kIsWeb
+        ? _maneuverOpacity(navState, viewportWidth)
+        : 0.0;
     final maxDetailsPanelHeight = math.min(viewportHeight * 0.62, 470.0);
     final routePreviewVisible = routePreview != null && !isNavigating;
     final maxRoutePreviewPanelHeight = math.min(viewportHeight * 0.56, 390.0);
@@ -3327,7 +3428,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 previewLines: isNavigating ? const [] : _previewLines,
                 navigationLines: navState?.lines ?? const [],
                 navigationMotionPath: _navigationMotionPath,
-                navigationManeuvers: _maneuverArrows(navState, viewport),
+                navigationMarkerImage: _webNavigationMarkerImage,
+                navigationManeuverOpacity: webManeuverOpacity,
+                navigationManeuvers: webManeuverOpacity > 0
+                    ? _maneuverArrows(navState, viewport)
+                    : const [],
                 navigationForecastPath:
                     navState?.cursorForecast?.path ?? const [],
                 navigationForecastMs:
