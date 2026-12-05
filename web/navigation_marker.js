@@ -22,7 +22,7 @@
     return program;
   }
 
-  function markerShaderSources() {
+  function markerShaderSources({ rearSpillOpacity = 0.65 } = {}) {
     return [`
       attribute vec3 aPosition, aNormal;
       attribute vec2 aUv;
@@ -65,7 +65,7 @@
       varying vec2 vUv;
       varying vec3 vNormal, vLocal;
       void main() {
-        const vec3 red = vec3(1.0, .185, .135);
+        const vec3 red = vec3(1.0, 0.15, 0.095);
         float r = length(vUv);
         float alpha = uStrength;
         vec3 color = red;
@@ -88,37 +88,32 @@
           color = mix(color, vec3(.49, .96, .72), .90*uFrontIntensity*diffusion);
           vec2 lampDelta = (vec2(abs(vLocal.x), lengthwise) - vec2(.38, .97)) * vec2(12., 15.);
           float rearPower = vLocal.x < 0.0 ? uRearIntensity.x : uRearIntensity.y;
-          color = mix(color, vec3(.76, .12, .077),
-            .52*rearPower*exp(-dot(lampDelta,lampDelta)));
+          color = mix(color, vec3(.67, .10, .026),
+            .44*rearPower*exp(-dot(lampDelta,lampDelta)));
         } else if (uKind == 1.0) {
           color = vec3(.014, .028, .023);
           alpha *= (1.0-smoothstep(1.0-max(uSoftness,.01), 1.0, r)) *
             (1.0 - .29*r) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
-        } else if (uKind == 2.0 || uKind == 3.0) {
-          if (uKind == 2.0) {
-            color = vec3(.964, 1.0, .974);
-            float width = mix(1.0, .53, .5 + .5*vUv.y);
-            r = length(vec2(vUv.x / width, vUv.y));
-            alpha *= .93 * exp(-1.9*r*r) * (1.0-smoothstep(.30, 1.0, r));
-          } else {
-            alpha *= .53 * exp(-2.6*r*r) * (1.0-smoothstep(.36, 1.0, r));
-          }
-          alpha /= 1.0 + 2.0*max(0.0,uHover-${config.clearance});
-        } else if (uKind == 4.0 || uKind == 5.0) {
-          vec2 uv = vec2(vUv.x, 2.0*vUv.y - 1.0);
-          float lampRadius = length(uv);
-          if (uKind == 4.0) {
-            alpha *= .64 * exp(-2.9*lampRadius*lampRadius) *
-              (1.0-smoothstep(.44, 1.0, lampRadius));
-          } else {
-            float core = 1.0-smoothstep(.1, .85, length(vec2(1.25*(uv.x+.06), 1.34*uv.y)));
-            color = mix(red, vec3(1.0, .88, .78), core);
-            alpha *= 1.0-smoothstep(.68, 1.0, lampRadius);
-          }
+        } else if (uKind == 2.0) {
+          // A narrow aperture opens into a forward fan on the ground.
+          float travel = .5 * (1.0-vUv.y);
+          float width = mix(.042, .98, travel);
+          float lateral = abs(vUv.x);
+          float coverage = 1.0-smoothstep(width-min(.027, .30*width), width, lateral);
+          float center = 1.0-smoothstep(.10, 1.0, lateral/width);
+          float falloff = exp(-1.32*travel) * (1.0-smoothstep(.41, 1.0, travel));
+          color = mix(vec3(.85, .96, .91), vec3(.99, 1.0, .99), center);
+          alpha *= coverage * smoothstep(0.0,.10,travel) * falloff * mix(.65,.98,center) /
+            (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
+        } else if (uKind == 3.0) {
+          alpha *= ${rearSpillOpacity} * exp(-2.2*r*r) *
+            (1.0-smoothstep(.35, 1.0, r)) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
+        } else if (uKind == 4.0) {
+          alpha *= .5 * pow(max(0.0, 1.0-abs(vUv.x)), 1.55) * sin(3.14159*vUv.y);
         } else {
           float cross = abs(vUv.x - .02);
           float core = 1.0-smoothstep(.22, .65, cross);
-          color = mix(vec3(1.0,.48,.025), vec3(1.,.98,.93), core);
+          color = mix(uKind == 5.0 ? red : vec3(1.0,.48,.025), vec3(1.,.98,.93), core);
           alpha *= (1.0-smoothstep(.78,1.0,abs(vUv.x))) *
             smoothstep(0.0,.065,vUv.y) * (1.0-smoothstep(.92,1.0,vUv.y));
         }
@@ -174,7 +169,7 @@
       const side = Math.max(tilted ? .67 : .58, shadowRadius);
       return {
         min: [-side, tilted ? Math.min(0, hoverHeight-.67) : 0,
-          -Math.max(config.pivot-config.frontLightCenter+config.frontLightLength, shadowRadius-.11)],
+          -Math.max(config.pivot+config.frontLightReach, shadowRadius-.11)],
         max: [side, hoverHeight + (tilted ? .67 : .31), Math.max(.67, shadowRadius+.11)],
       };
     }
