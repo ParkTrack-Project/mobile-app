@@ -76,16 +76,17 @@
           float bevel = smoothstep(1.05, 2.0, vUv.y);
           float lengthwise = clamp(vLocal.z + ${config.pivot}, 0.0, 1.0);
           float left = smoothstep(-0.025, 0.025, -vLocal.x);
-          vec3 emerald = mix(vec3(.017, .351, .205), vec3(.034, .447, .270), left);
+          vec3 emerald = mix(vec3(.027, .419, .235), vec3(.054, .531, .306), left);
           float diffuse = max(dot(n, key), 0.0);
           float satin = pow(max(dot(n, normalize(key + uViewDirection)), 0.0), 16.0);
           emerald *= 0.76 + 0.34 * diffuse;
           emerald += vec3(0.018, 0.13, 0.073) * satin * (1.0 - 0.5*lengthwise);
           color = mix(emerald, vec3(.012, .139, .086) * (.78 + .58*diffuse), rear);
           color *= 1.0 - 0.48*bevel;
-          // Diffusion through the tinted shell keeps the incandescent source inside the nose.
-          float diffusion = exp(-10.0 * pow(lengthwise, 1.43) - 25.0*vLocal.x*vLocal.x);
-          color = mix(color, vec3(.49, .96, .72), .90*uFrontIntensity*diffusion);
+          // Diffuse the recessed source through the tinted shell around the nose.
+          float fromSource = lengthwise - ${config.frontLightOrigin};
+          float diffusion = exp(-16.0*fromSource*fromSource - 28.0*vLocal.x*vLocal.x);
+          color = mix(color, vec3(.35, .89, .58), .78*uFrontIntensity*diffusion);
           vec2 lampDelta = (vec2(abs(vLocal.x), lengthwise) - vec2(.38, .97)) * vec2(12., 15.);
           float rearPower = vLocal.x < 0.0 ? uRearIntensity.x : uRearIntensity.y;
           color = mix(color, vec3(.67, .10, .026),
@@ -95,11 +96,11 @@
           alpha *= (1.0-smoothstep(1.0-max(uSoftness,.01), 1.0, r)) *
             (1.0 - .29*r) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
         } else if (uKind == 2.0) {
-          // A narrow aperture opens into a forward fan on the ground.
+          // The ground fan starts behind the tip, giving it width at the nose.
           float travel = .5 * (1.0-vUv.y);
           float width = mix(.042, .98, travel);
           float lateral = abs(vUv.x);
-          float coverage = 1.0-smoothstep(width-min(.027, .30*width), width, lateral);
+          float coverage = 1.0-smoothstep(.35, 1.0, lateral/width);
           float center = 1.0-smoothstep(.10, 1.0, lateral/width);
           float falloff = exp(-1.32*travel) * (1.0-smoothstep(.41, 1.0, travel));
           color = mix(vec3(.85, .96, .91), vec3(.99, 1.0, .99), center);
