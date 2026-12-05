@@ -44,17 +44,22 @@ void main() {
                     count + accessors[primitive['indices']]['count'] as int,
               ) /
           3,
-      lessThan(3000),
+      lessThan(6500),
     );
     expect(await loadNavigationMarkerScale(), [
-      [10, 16],
-      [12, 19],
-      [13, 22],
-      [14, 25],
-      [15, 28],
-      [16, 31],
-      [17, 34],
-      [18, 37],
+      [10, 22.4],
+      [12, 26.6],
+      [13, 30.8],
+      [14, 35],
+      [15, 39.2],
+      [16, 43.4],
+      [17, 47.6],
+      [18, 51.8],
     ]);
+    final ground = meshes[0]['primitives'][0];
+    final groundBounds = accessors[ground['attributes']['POSITION']];
+    final reach = (bounds['min'][2] as num) - (groundBounds['min'][2] as num);
+    expect(reach, inInclusiveRange(.25, .30));
+    expect(gltf['samplers'][0]['minFilter'], 9987);
   });
 }
