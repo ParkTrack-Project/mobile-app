@@ -81,18 +81,30 @@
           float bevel = smoothstep(1.05, 2.0, vUv.y);
           float lengthwise = clamp(vLocal.z + ${config.pivot}, 0.0, 1.0);
           float left = smoothstep(-0.025, 0.025, -vLocal.x);
-          vec3 emerald = mix(vec3(.033, .49, .274), vec3(.063, .62, .359), left);
+          float across = vUv.x;
+          vec3 view = normalize(uViewDirection);
+          vec3 base = mix(vec3(.015, .32, .19), vec3(.029, .47, .265), left);
+          // A broad reflection follows the curved roof from its ridge to the rim.
+          // Its footprint follows the original Emerald satin reflection atlas.
+          vec2 reflectionDelta = (vec2(lengthwise, across) - vec2(.40, .43)) / vec2(.27, .34);
+          float reflection = exp(-dot(reflectionDelta, reflectionDelta)) * mix(.64, 1., left);
+          float rim = pow(across, 8.0) * (1.0 - .50*lengthwise);
           float diffuse = max(dot(n, key), 0.0);
-          float satin = pow(max(dot(n, normalize(key + uViewDirection)), 0.0), 16.0);
-          emerald *= 0.76 + 0.34 * diffuse;
-          emerald += vec3(0.018, 0.13, 0.073) * satin * (1.0 - 0.5*lengthwise);
-          color = mix(emerald, vec3(.026, .265, .155) * (.78 + .58*diffuse), rear);
-          color *= 1.0 - 0.40*bevel;
-          // Subsurface emission spreads through the shell, including its beveled sides.
+          float satin = pow(max(dot(n, normalize(key + view)), 0.0), 20.0);
+          float fresnel = pow(1.0 - max(dot(n, view), 0.0), 3.0);
+          vec3 reflected = mix(vec3(.027, .218, .145), vec3(.074, .205, .097), diffuse);
+          vec3 roof = base * (.81 + .33*diffuse) + reflected * reflection;
+          roof += vec3(.024, .123, .092) * satin * (1.0 - .48*lengthwise);
+          roof += vec3(.044, .096, .092) * (rim*.50 + .75*fresnel);
+          vec3 tail = mix(vec3(.018, .208, .127), vec3(.037, .331, .204), across);
+          tail *= .79 + .45*diffuse;
+          tail += vec3(.018, .083, .045) * (satin + .5*fresnel);
+          color = mix(roof, tail, rear) * (1.0 - .30*bevel);
+          // Add colored transmission to the shaded shell so reflections remain visible.
           float fromSource = lengthwise - ${config.frontLightOrigin};
-          float diffusion = exp(-3.3*fromSource*fromSource - 3.8*vLocal.x*vLocal.x);
-          vec3 transmitted = mix(vec3(.09, .66, .40), vec3(.28, .96, .64), 1.0 - .65*rear);
-          color = mix(color, transmitted, .76*uInternalIntensity*diffusion*(1.0 - .42*bevel));
+          float diffusion = exp(-6.1*fromSource*fromSource - 4.0*vLocal.x*vLocal.x);
+          float transmission = uInternalIntensity*diffusion*(1.0 - .45*rear)*(1.0 - .40*bevel);
+          color += vec3(.088, .244, .145) * transmission * (1.0 - .23*reflection);
           vec2 lampDelta = (vec2(abs(vLocal.x), lengthwise) - vec2(.38, .97)) * vec2(12., 15.);
           vec3 lampTint = mix(vec3(.67, .10, .026), .67*amber, turnPower);
           color = mix(color, lampTint, .44*lampPower*exp(-dot(lampDelta,lampDelta)));
@@ -105,11 +117,11 @@
           float travel = .5 * (1.0-vUv.y);
           float width = mix(.06, .98, travel);
           float lateral = abs(vUv.x);
-          float coverage = 1.0-smoothstep(.42, 1.0, lateral/width);
+          float coverage = 1.0-smoothstep(.36, 1.0, lateral/width);
           float center = 1.0-smoothstep(.10, 1.0, lateral/width);
           float falloff = exp(-1.32*travel) * (1.0-smoothstep(.41, 1.0, travel));
           color = mix(vec3(.85, .96, .91), vec3(.99, 1.0, .99), center);
-          alpha *= coverage * smoothstep(0.0,.10,travel) * falloff * mix(.65,.98,center) /
+          alpha *= coverage * smoothstep(0.0,.10,travel) * falloff * mix(.44,.93,center) /
             (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
         } else if (uKind == 3.0) {
           alpha *= lampPower * ${rearSpillOpacity} * exp(-2.2*r*r) *
@@ -172,7 +184,7 @@
     get bounds() {
       const { bodyPitch, bodyRoll, shadowRadius, hoverHeight } = this.state;
       const tilted = bodyPitch !== 0 || bodyRoll !== 0;
-      const side = Math.max(tilted ? .67 : .58, shadowRadius);
+      const side = Math.max(tilted ? .67 : .58, shadowRadius, config.frontLightHalfWidth);
       return {
         min: [-side, tilted ? Math.min(0, hoverHeight-.67) : 0,
           -Math.max(config.pivot+config.frontLightReach, shadowRadius-.11)],
@@ -447,10 +459,22 @@
     let visual = defaultVisualState;
     let fromHeading = 0;
     let started = 0;
+    let startupWakeup = null;
     const turnMs = 150;
     function displayedHeading(now) {
       const t = Math.min(1, Math.max(0, (now - started) / turnMs));
       return fromHeading + (heading - fromHeading) * (1 - (1 - t) ** 3);
+    }
+
+    function watchStartup(deadline) {
+      if (startupWakeup !== null || !Number.isFinite(deadline)) return;
+      const tick = () => {
+        startupWakeup = null;
+        if (!instance || document.hidden) return;
+        if (performance.now() >= deadline) instance.requestRender();
+        else startupWakeup = requestAnimationFrame(tick);
+      };
+      startupWakeup = requestAnimationFrame(tick);
     }
 
     class VectorLayer {
@@ -520,16 +544,19 @@
             const scale = markerLength(zoom) * period / (256 * 2**zoom);
             const now = performance.now();
             const angle = displayedHeading(now) * Math.PI / 180;
-            if (startup.waitingForVisibility && worlds.some(({ lookAt, viewProjMatrix }) =>
+            const firstOnScreen = startup.waitingForVisibility && worlds.some(({ lookAt, viewProjMatrix }) =>
               bodyIsVisible(viewProjMatrix, point.x - lookAt.x, point.y - lookAt.y,
-                scale, angle, northSign, width, height))) startup.firstVisibleFrame(now);
+                scale, angle, northSign, width, height));
             this.mesh.state = startup.apply(now, visual);
             for (const { lookAt, viewProjMatrix } of worlds) {
               this.coverage.draw(this.framebuffer, width, height, this.mesh, viewProjMatrix,
                 point.x - lookAt.x, point.y - lookAt.y,
                 scale, angle, northSign);
             }
-            if (startup.running || now < started + turnMs) this.requestRender();
+            if (firstOnScreen) startup.firstVisibleFrame(performance.now());
+            const nextLightingFrame = startup.nextVisualChange(now);
+            if (now < started + turnMs || nextLightingFrame === now) this.requestRender();
+            else watchStartup(nextLightingFrame);
           }
         } finally {
           this.vao?.bindVertexArrayOES(oldVao);
@@ -583,6 +610,8 @@
       },
       destroy() {
         point = undefined;
+        if (startupWakeup !== null) cancelAnimationFrame(startupWakeup);
+        startupWakeup = null;
         document.removeEventListener('visibilitychange', requestVisibleRender);
         map.removeChild(layer);
       },

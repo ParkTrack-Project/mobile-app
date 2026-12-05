@@ -6,10 +6,10 @@
     width: .885,
     pivot: .57,
     clearance: .055,
-    // At navigation zooms 17–18 this puts the source 5–6 px behind the nose.
-    frontLightOrigin: .115,
-    frontLightReach: .28,
-    frontLightHalfWidth: .36,
+    // At navigation zooms 17–18 the source is 9–10 logical px behind the nose.
+    frontLightOrigin: .192,
+    frontLightReach: .322,
+    frontLightHalfWidth: .611,
   });
   const zoomScale = [[10, 22.4], [12, 26.6], [13, 30.8], [14, 35],
     [15, 39.2], [16, 43.4], [17, 47.6], [18, 51.8]];
@@ -31,14 +31,15 @@
   // Milliseconds after the first visible frame. The native exporter writes
   // these same phase boundaries into the Android marker resource.
   const startupTiming = Object.freeze({
-    firstFlash: 500,
-    firstOff: 833,
-    secondFlash: 1166,
-    secondOff: 1499,
-    rearStart: 1832,
-    rearFull: 2032,
-    end: 2365,
+    firstFlash: 1000,
+    firstOff: 1333,
+    secondFlash: 1666,
+    secondOff: 1999,
+    rearStart: 2332,
+    rearFull: 2532,
+    end: 3032,
   });
+  const startupBoundaries = Object.values(startupTiming);
 
   class NavigationMarkerStartup {
     #startedAt = null;
@@ -55,6 +56,14 @@
 
     firstVisibleFrame(now) {
       if (this.waitingForVisibility) this.#startedAt = now;
+    }
+
+    nextVisualChange(now) {
+      if (!this.running) return Infinity;
+      const elapsed = now - this.#startedAt;
+      if (elapsed >= startupTiming.rearStart && elapsed < startupTiming.rearFull) return now;
+      const boundary = startupBoundaries.find((ms) => ms > elapsed);
+      return boundary === undefined ? Infinity : this.#startedAt + boundary;
     }
 
     apply(now, visual) {

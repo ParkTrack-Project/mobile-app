@@ -1,6 +1,5 @@
-• Smoother location arrow with high-accuracy positioning during navigation.
-• Upcoming maneuvers appear on the map. The next turn gets a larger arrow and distance.
-• Route previews show available traffic. Routes are wider with colors for each theme.
-• The trip panel highlights remaining time and groups distance with arrival. The theme switch sits above My location during navigation.
-• Navigation shows explicit first U-turns from the route provider.
-• Navigation has a compact new 3D marker.
+• A compact 3D marker lights up when navigation begins. A new pin marks selected places and destinations.
+• Upcoming turns appear on the map, with a larger arrow and distance in the next-turn card.
+• Preview available traffic before you start. Route colors are clearer in both themes.
+• See remaining time, distance, and estimated arrival together during navigation.
+• The red location marker is back on the regular map.

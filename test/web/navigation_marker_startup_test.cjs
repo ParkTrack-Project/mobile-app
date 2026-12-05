@@ -21,17 +21,17 @@ test('startup lighting follows the exact boundaries from the first visible frame
   assert.deepEqual(lights(startup.apply(20_000, defaultVisualState)), off);
   startup.firstVisibleFrame(30_000);
   for (const [ms, expected] of [
-    [0, off], [499.999, off], [500, amber], [832.999, amber],
-    [833, off], [1165.999, off], [1166, amber], [1498.999, amber],
-    [1499, off], [1831.999, off], [1832, off],
-    [1932, [0, 0, .5, .5, 0, 0]], [2032, rear], [2364.999, rear],
-    [2365, ready], [3000, ready],
+    [0, off], [999.999, off], [1000, amber], [1332.999, amber],
+    [1333, off], [1665.999, off], [1666, amber], [1998.999, amber],
+    [1999, off], [2331.999, off], [2332, off],
+    [2432, [0, 0, .5, .5, 0, 0]], [2532, rear], [3031.999, rear],
+    [3032, ready], [4000, ready],
   ]) {
     const state = startup.apply(30_000 + ms, defaultVisualState);
     assert.deepEqual(lights(state), expected, `at ${ms} ms`);
     assert.equal(state.shadowOpacity, defaultVisualState.shadowOpacity);
     assert.equal(state.hoverHeight, defaultVisualState.hoverHeight);
-    assert.equal(startup.running, ms < 2365);
+    assert.equal(startup.running, ms < 3032);
   }
 });
 
@@ -40,9 +40,9 @@ test('later visible frames and independent visual changes do not restart startup
   startup.firstVisibleFrame(1_000);
   startup.firstVisibleFrame(1_600);
   const updatedVisuals = { ...defaultVisualState, hoverHeight: .2, frontLightIntensity: .8 };
-  assert.deepEqual(lights(startup.apply(1_600, updatedVisuals)), amber);
+  assert.deepEqual(lights(startup.apply(2_000, updatedVisuals)), amber);
   assert.equal(startup.apply(2_932, updatedVisuals).hoverHeight, .2);
-  assert.strictEqual(startup.apply(3_365, updatedVisuals), updatedVisuals);
+  assert.strictEqual(startup.apply(4_032, updatedVisuals), updatedVisuals);
   startup.firstVisibleFrame(10_000);
   assert.strictEqual(startup.apply(10_000, updatedVisuals), updatedVisuals);
 });
@@ -58,7 +58,7 @@ test('a destroyed session ignores late callbacks and a new session starts fresh'
   const next = new NavigationMarkerStartup();
   assert.deepEqual(lights(next.apply(10_000, defaultVisualState)), off);
   next.firstVisibleFrame(10_001);
-  assert.deepEqual(lights(next.apply(10_501, defaultVisualState)), amber);
+  assert.deepEqual(lights(next.apply(11_001, defaultVisualState)), amber);
 });
 
 test('an empty corner of the projected bounds does not count as a visible marker', () => {
@@ -66,4 +66,15 @@ test('an empty corner of the projected bounds does not count as a visible marker
   assert.equal(bodyIsVisible(clip, 0, 0, 1, 0, 1, 800, 600), true);
   assert.equal(bodyIsVisible(clip, 2, 0, 1, 0, 1, 800, 600), false);
   assert.equal(bodyIsVisible(clip, 1.4, -1.55, 1, 0, 1, 800, 600), false);
+});
+
+test('stable lighting phases only request the next absolute deadline', () => {
+  const startup = new NavigationMarkerStartup();
+  startup.firstVisibleFrame(10_000);
+  assert.equal(startup.nextVisualChange(10_000), 11_000);
+  assert.equal(startup.nextVisualChange(11_057), 11_333);
+  assert.equal(startup.nextVisualChange(12_401), 12_401);
+  assert.equal(startup.nextVisualChange(12_532), 13_032);
+  startup.apply(13_032, defaultVisualState);
+  assert.equal(startup.nextVisualChange(13_032), Infinity);
 });

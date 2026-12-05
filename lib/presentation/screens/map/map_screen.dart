@@ -305,6 +305,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   int _parkingFocusGeneration = 0;
   int _routeFitGeneration = 0;
   final ValueNotifier<int> _dynamicMapRevision = ValueNotifier(0);
+  bool _navigationPoseUpdateQueued = false;
   String? _lastZoneFetchBbox;
   String? _zoneFetchInFlightBbox;
   UserLocationMarkerBitmaps? _userLocationMarkerBitmaps;
@@ -1223,9 +1224,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
               ).first;
         _navigationTrail = const [];
       }
-      _dynamicMapRevision.value++;
+      _queueNavigationPoseUpdate();
     });
     animation.forward();
+  }
+
+  void _queueNavigationPoseUpdate() {
+    if (_navigationPoseUpdateQueued) return;
+    _navigationPoseUpdateQueued = true;
+    scheduleMicrotask(() {
+      _navigationPoseUpdateQueued = false;
+      if (mounted) _dynamicMapRevision.value++;
+    });
   }
 
   void _animateNavigationHeading(double target) {
@@ -1233,7 +1243,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _navigationHeadingTarget = target;
     final animation = _navigationHeadingAnimation ??=
         AnimationController.unbounded(vsync: this, value: target)
-          ..addListener(() => _dynamicMapRevision.value++);
+          ..addListener(_queueNavigationPoseUpdate);
     final delta = (target - animation.value + 180) % 360 - 180;
     if (delta == 0) return;
     animation.animateTo(

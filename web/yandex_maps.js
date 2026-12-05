@@ -1399,7 +1399,7 @@
         entry.destinationMarkerElement = document.createElement('div');
         entry.destinationMarkerElement.style.cssText = 'position:absolute;left:-16px;top:-35px;width:32px;height:40px;z-index:2300';
         const pin = document.createElement('img');
-        pin.src = 'assets/assets/destination_marker.png';
+        pin.src = 'assets/assets/destination_marker.svg';
         pin.width = 32;
         pin.height = 40;
         pin.alt = '';
