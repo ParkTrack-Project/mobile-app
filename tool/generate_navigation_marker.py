@@ -12,9 +12,11 @@ PIVOT = 0.57
 CLEARANCE = 0.055
 RIDGE = (0, 0.642, 0.332)
 TIP = (0, 0, 0.078)
-ZOOM_LENGTHS = [[10, 16], [12, 19], [13, 22], [14, 25], [15, 28],
-                [16, 31], [17, 34], [18, 37]]
-ROOF_CORNER = 20
+DISPLAY_SCALE = 1.4
+ZOOM_LENGTHS = [(10, 16), (12, 19), (13, 22), (14, 25), (15, 28),
+                (16, 31), (17, 34), (18, 37)]
+RIM_SUBDIVISION = 2
+ROOF_CORNER = 20 * RIM_SUBDIVISION
 
 
 def mix(a, b, t):
@@ -78,10 +80,12 @@ class Surface:
 
     def gradient_atlas(self, premultiplied):
         # MapKit requires UV coordinates and color textures on model meshes.
-        # Bake only the continuous material gradients, with a two-texel gutter.
-        tile, gutter = 64, 2
+        # Extrude each patch into its gutter so lower mip levels can filter
+        # narrow, tilted surfaces without picking up the adjacent patches.
+        tile = 128 if self.material == 1 else 256
+        gutter = tile // 8
         extent = tile - 2*gutter - 1
-        height = tile * len(self.patches)
+        height = tile * (1 << (len(self.patches)-1).bit_length())
         uv = []
         rgba = bytearray()
         for patch_index, patch in enumerate(self.patches):
@@ -102,6 +106,7 @@ class Surface:
                     opacity = tint[3]
                     rgb = [srgb(channel) * (opacity if premultiplied else 1) for channel in tint[:3]]
                     rgba.extend(round(max(0, min(1, v))*255) for v in (*rgb, opacity))
+        rgba.extend(bytes(tile * height * 4 - len(rgba)))
         return uv, png(tile, height, rgba)
 
     def normals(self):
@@ -129,6 +134,7 @@ def rim():
     ]
     points = [TIP]
     for count, controls in curves:
+        count *= RIM_SUBDIVISION
         points.extend(bezier(controls, i / count) for i in range(1, count + 1))
     length = max(p[1] for p in points)
     half_width = max(p[0] for p in points)
@@ -138,14 +144,17 @@ def rim():
 def body_tint(point, side, roof, across):
     x, y, _ = point
     if not roof:
-        return lerp(color('002D19'), color('00522D'), .30 * across + .55 * abs(x) / WIDTH)
+        tint = lerp(color('00160F'), color('006136'), .27 * across + .44 * abs(x) / WIDTH)
+        corner = math.exp(-((abs(x)-.381)/.079)**2 - ((y-.965)/.071)**2)
+        return lerp(tint, color('9D2815'), .39 * corner)
     # Bake the key/fill balance into the mesh to keep the ParkTrack palette
     # consistent as the basemap changes its lighting and theme.
-    dark = color('06653B' if side < 0 else '075332')
-    tint = lerp(dark, color('53E77A'), math.exp(-11.5 * y**1.45))
-    tint = lerp(tint, color('149A57'), .24 * math.sin(math.pi*y)**2 * (1 - across))
-    rim_light = .25 * across**9 * (1 - .45*y)
-    return lerp(tint, color('1CAB65'), rim_light)
+    dark = color('00663B' if side < 0 else '003C25')
+    tint = lerp(dark, color('7FF09A'), math.exp(-13 * y**1.6))
+    reflection = math.exp(-((y-.40)/.27)**2 - ((across-.43)/.34)**2)
+    tint = lerp(tint, color('09C475'), (.46 if side < 0 else .22) * reflection)
+    rim_light = (.56 if side < 0 else .31) * across**10 * (1 - .56*y)
+    return lerp(tint, color('23DA89'), rim_light)
 
 
 def roof_point(ridge, boundary, across, crown):
@@ -184,7 +193,7 @@ def body_surface():
                      (x*.944, mix(PIVOT, y, .958), CLEARANCE), (0, PIVOT, CLEARANCE)]
             rows.append([
                 (p, lerp(body_tint((x, y, z), side, i <= ROOF_CORNER, 1),
-                         color('002914'), min(1, ring*.32)))
+                         color('00170F'), min(1, ring*.32)))
                 for ring, p in enumerate(rings)
             ])
         body.grid(rows, flip=side < 0)
@@ -195,12 +204,15 @@ def rear_lights():
     leds = Surface('Rear LEDs', 2)
     glow = Surface('Rear LED glow', 3)
     outline = rim()
+    # The halo crosses the seam near the corners. Include the adjacent roof
+    # edges so the projection remains continuous there.
+    halo_edge = outline[ROOF_CORNER - 2 * RIM_SUBDIVISION:]
     for side in (-1, 1):
         core_rows = []
         glow_rows = []
-        for step in range(17):
-            t = step / 16
-            at = mix(20.3, 28.7, t)
+        for step in range(25):
+            t = step / 24
+            at = mix(20.3, 28.7, t) * RIM_SUBDIVISION
             index = int(at)
             boundary = lerp(outline[index], outline[index+1], at - index)
             taper = math.sin(math.pi*t)**.62 * mix(1.25, .48, t)
@@ -208,13 +220,13 @@ def rear_lights():
             dy = outline[index+1][1] - outline[index-1][1]
             length = math.hypot(dx, dy)
             outward = (dy / length, -dx / length)
-            inset = mix(.011, .029, t)
+            inset = mix(.016, .033, t)
 
             def lens_position(offset, lift):
                 x = boundary[0] + outward[0] * (offset-inset)
                 y = boundary[1] + outward[1] * (offset-inset)
                 direction = (x, y - RIDGE[1])
-                for a, b in zip(outline[ROOF_CORNER:], outline[ROOF_CORNER+1:]):
+                for a, b in zip(halo_edge, halo_edge[1:]):
                     ax, ay = a[0], a[1]-RIDGE[1]
                     sx, sy = b[0]-a[0], b[1]-a[1]
                     divisor = direction[0]*sy - direction[1]*sx
@@ -229,12 +241,14 @@ def rear_lights():
 
             core_row = []
             glow_row = []
-            for cross, shade in [(-1, 'A82820'), (-.61, 'E33A2A'), (-.19, 'FF654D'),
-                                  (.08, 'FFF7EA'), (.42, 'FFE3CB'), (.70, 'FD4736'),
-                                  (1, 'AA2119')]:
-                core_row.append((lens_position(.026*cross*taper, .006), color(shade)))
-            for cross, opacity in [(-1, 0), (-.55, .086), (0, .24), (.55, .09), (1, 0)]:
-                glow_row.append((lens_position(.076*cross, .018), color('FF3B31', opacity*taper)))
+            for cross, shade in [(-1, 'EA291A'), (-.65, 'FF5036'), (-.30, 'FFDECF'),
+                                  (.05, 'FFFDFC'), (.43, 'FFF0E1'), (.72, 'FF593F'),
+                                  (1, 'F52B1E')]:
+                core_row.append((lens_position(.034*cross*taper, .009), color(shade)))
+            for cross, opacity in [(-1, 0), (-.66, .19), (-.34, .51), (0, .27),
+                                   (.34, .54), (.66, .22), (1, 0)]:
+                spread = .109 * math.sin(math.pi*t)**.32
+                glow_row.append((lens_position(spread*cross, .025), color('FF3626', opacity*taper)))
             core_rows.append(core_row)
             glow_rows.append(glow_row)
         leds.grid(core_rows, flip=side < 0)
@@ -250,17 +264,17 @@ def ground_effects():
         for r, alpha in stops:
             rows.append([
                 ((x + rx*r*math.cos(a), y + ry*r*math.sin(a), z), color(rgb, alpha))
-                for a in (2*math.pi*i/32 for i in range(33))
+                for a in (2*math.pi*i/40 for i in range(41))
             ])
         ground.grid(rows, flip=True)
 
     decal(0, 0.64, .006, .465, .465, '000000', [(0, .23), (.38, .225),
           (.68, .177), (.85, .10), (.94, .047), (1, 0)])
-    decal(0, .002, .008, .154, .138, 'FFFFFF', [(0, .35), (.28, .31),
-          (.57, .18), (.79, .057), (1, 0)])
+    decal(0, -.064, .008, .159, .216, 'FFFFFF', [(0, .89), (.20, .84),
+          (.39, .69), (.60, .40), (.78, .17), (.91, .045), (1, 0)])
     for side in (-1, 1):
-        decal(side*.382, .976, .008, .108, .108, 'FA362C', [(0, .23),
-              (.32, .16), (.68, .057), (1, 0)])
+        decal(side*.378, .975, .008, .172, .162, 'FF3024', [(0, .74),
+              (.25, .60), (.47, .40), (.68, .19), (.87, .055), (1, 0)])
     return ground
 
 
@@ -268,16 +282,17 @@ def build_glb():
     gltf = {
         'asset': {'version': '2.0', 'generator': 'ParkTrack'},
         'extensionsUsed': ['KHR_materials_unlit'],
-        'extras': {'zoomLengths': ZOOM_LENGTHS},
+        'extras': {'zoomLengths': [[zoom, round(length*DISPLAY_SCALE, 1)]
+                                   for zoom, length in ZOOM_LENGTHS]},
         'scene': 0, 'scenes': [{'nodes': [0, 1, 2, 3]}],
         'nodes': [], 'meshes': [], 'bufferViews': [], 'accessors': [],
         'images': [], 'textures': [],
-        'samplers': [{'magFilter': 9729, 'minFilter': 9729, 'wrapS': 33071, 'wrapT': 33071}],
+        'samplers': [{'magFilter': 9729, 'minFilter': 9987, 'wrapS': 33071, 'wrapT': 33071}],
         'materials': [
             {'name': 'Ground decals', 'alphaMode': 'BLEND', 'doubleSided': True,
              'extensions': {'KHR_materials_unlit': {}}},
             {'name': 'Emerald satin', 'pbrMetallicRoughness': {
-                'metallicFactor': .15, 'roughnessFactor': .40},
+                'metallicFactor': .15, 'roughnessFactor': .34},
              'extensions': {'KHR_materials_unlit': {}}},
             {'name': 'Emissive LED', 'doubleSided': True,
              'emissiveFactor': [0.28, 0.015, 0.009],
