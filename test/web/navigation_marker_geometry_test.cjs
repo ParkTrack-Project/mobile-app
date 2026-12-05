@@ -32,6 +32,10 @@ test('Android packages the shared geometry at the previous GLB zoom curve', () =
     assert.equal(native.readFloatBE(offset + 4), Math.fround(length));
     offset += 8;
   }
+  for (const ms of [500, 833, 1166, 1499, 1832, 2032, 2365]) {
+    assert.equal(native.readInt32BE(offset), ms);
+    offset += 4;
+  }
 });
 
 test('restores the compact zoom curve and interpolates between its targets', () => {
@@ -53,12 +57,13 @@ test('builds a reusable 3D body and separate mirrored lamps and ground effects',
   const body = part('body');
   const y = body.positions.filter((_, i) => i % 3 === 1);
   assert.ok(Math.max(...y) - Math.min(...y) > .25);
-  for (const id of ['rearCore', 'rearGlow', 'turnSignal']) {
+  for (const id of ['rearCore', 'rearGlow', 'rearSpill']) {
     const left = part(id + 'Left').positions;
     const right = part(id + 'Right').positions;
     assert.equal(left.length, right.length);
     for (let i = 0; i < left.length; i++) {
-      assert.equal(left[i], i % 3 === 0 ? -right[i] : right[i]);
+      const mirrored = id === 'rearSpill' ? i + (i % 6 < 3 ? 3 : -3) : i;
+      assert.equal(left[i], i % 3 === 0 ? -right[mirrored] : right[mirrored]);
     }
   }
   for (const id of ['shadow', 'frontLight', 'rearSpillLeft', 'rearSpillRight']) {
@@ -73,11 +78,14 @@ test('builds a reusable 3D body and separate mirrored lamps and ground effects',
   }
   const reach = nose - Math.min(...lightLength);
   assert.ok(reach >= .25 && reach <= .30);
+  assert.ok(Math.max(...part('frontLight').positions.filter((_, i) => i % 3 === 0)) > .23);
+  assert.equal(mesh.parts.filter((part) => part.kind >= 3).length, 6);
 });
 
 test('supports independent continuous controls without changing geometry', () => {
   const defaults = geometry.defaultVisualState;
   assert.equal(defaults.frontLightIntensity, 1);
+  assert.equal(defaults.internalLightIntensity, 1);
   assert.equal(defaults.rearLightLeftIntensity, 1);
   assert.equal(defaults.rearLightRightIntensity, 1);
   assert.equal(defaults.turnSignalLeftIntensity, 0);

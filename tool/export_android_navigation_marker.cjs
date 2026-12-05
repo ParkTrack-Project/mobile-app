@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 require('../web/navigation_marker_geometry.js');
 const { markerShaderSources } = require('../web/navigation_marker.js');
-const { defaultVisualState, visualState, model, zoomScale, markerLength } =
+const { defaultVisualState, visualState, model, zoomScale, markerLength, startupTiming } =
   globalThis.parkTrackMarkerGeometry;
 const output = path.join(__dirname, '../third_party/yandex_mapkit-3.4.0/android/src/main/assets/parktrack_marker.bin');
 const chunks = [];
@@ -23,7 +23,7 @@ function string(value) {
   chunks.push(bytes);
 }
 
-int(1); // Format version
+int(2); // Format version
 for (const source of markerShaderSources({ rearSpillOpacity: 0.44 })) string(source);
 const controls = Object.keys(defaultVisualState);
 int(controls.length);
@@ -39,7 +39,11 @@ for (const [zoom] of zoomScale) {
   float(zoom);
   float(markerLength(zoom));
 }
-const { parts } = model();
+const { parts, bodyBounds } = model();
+for (const ms of Object.values(startupTiming)) int(ms);
+for (const bound of [bodyBounds.min, bodyBounds.max]) {
+  for (const coordinate of bound) float(coordinate);
+}
 int(parts.length);
 for (const { kind, control, attached, positions, normals, uv, indices } of parts) {
   int(kind);

@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const { config, defaultVisualState, visualState, model, markerLength } =
+  const { config, defaultVisualState, visualState, model, markerLength, NavigationMarkerStartup } =
     globalThis.parkTrackMarkerGeometry;
 
   function createProgram(gl, vertex, fragment) {
@@ -59,16 +59,21 @@
         vLocal = aPosition;
       }`, `
       precision mediump float;
-      uniform float uKind, uStrength, uSoftness, uHover, uFrontIntensity;
+      uniform float uKind, uStrength, uSoftness, uHover, uInternalIntensity;
       uniform vec3 uViewDirection;
-      uniform vec2 uRearIntensity;
+      uniform vec2 uRearIntensity, uTurnSignalIntensity;
       varying vec2 vUv;
       varying vec3 vNormal, vLocal;
       void main() {
         const vec3 red = vec3(1.0, 0.15, 0.095);
+        const vec3 amber = vec3(1.0, 0.666667, 0.0);
+        float rearPower = vLocal.x < 0.0 ? uRearIntensity.x : uRearIntensity.y;
+        float turnPower = vLocal.x < 0.0 ? uTurnSignalIntensity.x : uTurnSignalIntensity.y;
+        vec3 lampColor = mix(red, amber, turnPower);
+        float lampPower = max(rearPower, turnPower);
         float r = length(vUv);
         float alpha = uStrength;
-        vec3 color = red;
+        vec3 color = lampColor;
         if (uKind == 0.0) {
           vec3 n = normalize(vNormal);
           const vec3 key = vec3(-0.42, 0.78, -0.46);
@@ -76,21 +81,21 @@
           float bevel = smoothstep(1.05, 2.0, vUv.y);
           float lengthwise = clamp(vLocal.z + ${config.pivot}, 0.0, 1.0);
           float left = smoothstep(-0.025, 0.025, -vLocal.x);
-          vec3 emerald = mix(vec3(.027, .419, .235), vec3(.054, .531, .306), left);
+          vec3 emerald = mix(vec3(.033, .49, .274), vec3(.063, .62, .359), left);
           float diffuse = max(dot(n, key), 0.0);
           float satin = pow(max(dot(n, normalize(key + uViewDirection)), 0.0), 16.0);
           emerald *= 0.76 + 0.34 * diffuse;
           emerald += vec3(0.018, 0.13, 0.073) * satin * (1.0 - 0.5*lengthwise);
-          color = mix(emerald, vec3(.012, .139, .086) * (.78 + .58*diffuse), rear);
-          color *= 1.0 - 0.48*bevel;
-          // Diffuse the recessed source through the tinted shell around the nose.
+          color = mix(emerald, vec3(.026, .265, .155) * (.78 + .58*diffuse), rear);
+          color *= 1.0 - 0.40*bevel;
+          // Subsurface emission spreads through the shell, including its beveled sides.
           float fromSource = lengthwise - ${config.frontLightOrigin};
-          float diffusion = exp(-16.0*fromSource*fromSource - 28.0*vLocal.x*vLocal.x);
-          color = mix(color, vec3(.35, .89, .58), .78*uFrontIntensity*diffusion);
+          float diffusion = exp(-3.3*fromSource*fromSource - 3.8*vLocal.x*vLocal.x);
+          vec3 transmitted = mix(vec3(.09, .66, .40), vec3(.28, .96, .64), 1.0 - .65*rear);
+          color = mix(color, transmitted, .76*uInternalIntensity*diffusion*(1.0 - .42*bevel));
           vec2 lampDelta = (vec2(abs(vLocal.x), lengthwise) - vec2(.38, .97)) * vec2(12., 15.);
-          float rearPower = vLocal.x < 0.0 ? uRearIntensity.x : uRearIntensity.y;
-          color = mix(color, vec3(.67, .10, .026),
-            .44*rearPower*exp(-dot(lampDelta,lampDelta)));
+          vec3 lampTint = mix(vec3(.67, .10, .026), .67*amber, turnPower);
+          color = mix(color, lampTint, .44*lampPower*exp(-dot(lampDelta,lampDelta)));
         } else if (uKind == 1.0) {
           color = vec3(.014, .028, .023);
           alpha *= (1.0-smoothstep(1.0-max(uSoftness,.01), 1.0, r)) *
@@ -98,24 +103,24 @@
         } else if (uKind == 2.0) {
           // The ground fan starts behind the tip, giving it width at the nose.
           float travel = .5 * (1.0-vUv.y);
-          float width = mix(.042, .98, travel);
+          float width = mix(.06, .98, travel);
           float lateral = abs(vUv.x);
-          float coverage = 1.0-smoothstep(.35, 1.0, lateral/width);
+          float coverage = 1.0-smoothstep(.42, 1.0, lateral/width);
           float center = 1.0-smoothstep(.10, 1.0, lateral/width);
           float falloff = exp(-1.32*travel) * (1.0-smoothstep(.41, 1.0, travel));
           color = mix(vec3(.85, .96, .91), vec3(.99, 1.0, .99), center);
           alpha *= coverage * smoothstep(0.0,.10,travel) * falloff * mix(.65,.98,center) /
             (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
         } else if (uKind == 3.0) {
-          alpha *= ${rearSpillOpacity} * exp(-2.2*r*r) *
+          alpha *= lampPower * ${rearSpillOpacity} * exp(-2.2*r*r) *
             (1.0-smoothstep(.35, 1.0, r)) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
         } else if (uKind == 4.0) {
-          alpha *= .5 * pow(max(0.0, 1.0-abs(vUv.x)), 1.55) * sin(3.14159*vUv.y);
+          alpha *= .5 * lampPower * pow(max(0.0, 1.0-abs(vUv.x)), 1.55) * sin(3.14159*vUv.y);
         } else {
           float cross = abs(vUv.x - .02);
           float core = 1.0-smoothstep(.22, .65, cross);
-          color = mix(uKind == 5.0 ? red : vec3(1.0,.48,.025), vec3(1.,.98,.93), core);
-          alpha *= (1.0-smoothstep(.78,1.0,abs(vUv.x))) *
+          color = mix(lampColor, mix(vec3(1.,.98,.93), vec3(1.,.91,.54), turnPower), core);
+          alpha *= lampPower * (1.0-smoothstep(.78,1.0,abs(vUv.x))) *
             smoothstep(0.0,.065,vUv.y) * (1.0-smoothstep(.92,1.0,vUv.y));
         }
         alpha = clamp(alpha, 0.0, 1.0);
@@ -136,7 +141,7 @@
       this.uniforms = Object.fromEntries([
         'uViewProjection', 'uAnchor', 'uHeading', 'uNorthSign', 'uScale', 'uCrop',
         'uViewDirection', 'uPitch', 'uRoll', 'uAttached', 'uHover', 'uKind', 'uRadius',
-        'uStrength', 'uSoftness', 'uRearIntensity', 'uFrontIntensity',
+        'uStrength', 'uSoftness', 'uRearIntensity', 'uTurnSignalIntensity', 'uInternalIntensity',
       ].map((name) => [name, gl.getUniformLocation(this.program, name)]));
       this.attributes = ['aPosition', 'aNormal', 'aUv'].map((name) =>
         gl.getAttribLocation(this.program, name));
@@ -206,14 +211,18 @@
       gl.uniform1f(u.uRadius, state.shadowRadius);
       gl.uniform1f(u.uSoftness, state.shadowSoftness);
       gl.uniform2f(u.uRearIntensity, state.rearLightLeftIntensity, state.rearLightRightIntensity);
-      gl.uniform1f(u.uFrontIntensity, state.frontLightIntensity);
+      gl.uniform2f(u.uTurnSignalIntensity, state.turnSignalLeftIntensity, state.turnSignalRightIntensity);
+      gl.uniform1f(u.uInternalIntensity, state.internalLightIntensity);
+      const rearLighting = Math.max(state.rearLightLeftIntensity, state.rearLightRightIntensity,
+        state.turnSignalLeftIntensity, state.turnSignalRightIntensity);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
       gl.blendEquation(gl.FUNC_ADD);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       for (const part of this.parts) {
         const transparent = part.kind !== 0;
-        const intensity = part.control ? state[part.control] : 1;
+        if (part.kind >= 3 && rearLighting === 0) continue;
+        const intensity = part.kind < 3 && part.control ? state[part.control] : 1;
         if (intensity === 0) continue;
         if (depthOnly && transparent) continue;
         if (transparent) gl.enable(gl.BLEND);
@@ -276,6 +285,26 @@
     bottom = Math.max(0, Math.floor(bottom)-1);
     return [left, bottom, Math.min(width, Math.ceil(right)+1)-left,
       Math.min(height, Math.ceil(top)+1)-bottom];
+  }
+
+  function bodyIsVisible(matrix, x, y, scale, heading, north, width, height) {
+    const { bodyBounds, bodyPositions } = model();
+    const rect = markerRect(bodyBounds, matrix, x, y, scale, heading, north, width, height);
+    if (rect && (rect[2] <= 0 || rect[3] <= 0)) return false;
+    const c = Math.cos(heading), s = Math.sin(heading);
+    // Test the actual mesh at viewport edges, where an empty corner of the
+    // rectangular bounds can otherwise trigger the sequence offscreen.
+    for (let i = 0; i < bodyPositions.length; i += 3) {
+      const side = bodyPositions[i], rear = bodyPositions[i + 2];
+      const wx = x + scale * (c*side - s*rear);
+      const wy = y + scale * north * (-s*side - c*rear);
+      const wz = scale * bodyPositions[i + 1];
+      const w = matrix[3]*wx + matrix[7]*wy + matrix[11]*wz + matrix[15];
+      const px = matrix[0]*wx + matrix[4]*wy + matrix[8]*wz + matrix[12];
+      const py = matrix[1]*wx + matrix[5]*wy + matrix[9]*wz + matrix[13];
+      if (w > 0 && Math.abs(px) < w && Math.abs(py) < w) return true;
+    }
+    return false;
   }
 
   class MarkerCoverage {
@@ -405,7 +434,8 @@
     }
   }
 
-  function createLayer(api, map) {
+  function createLayer(api, map, startup) {
+    startup ??= new NavigationMarkerStartup();
     const { projection } = map;
     const period = 2 * (projection.toWorldCoordinates([90, 0]).x -
       projection.toWorldCoordinates([-90, 0]).x);
@@ -483,20 +513,23 @@
           gl.clearColor(0, 0, 0, 0);
           gl.clearDepth(1);
           gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-          if (point) {
+          if (point && !document.hidden) {
             this.mesh ??= new MarkerMesh(gl);
-            this.mesh.state = visual;
             this.coverage ??= new MarkerCoverage(gl);
             const zoom = map.zoom;
             const scale = markerLength(zoom) * period / (256 * 2**zoom);
             const now = performance.now();
             const angle = displayedHeading(now) * Math.PI / 180;
+            if (startup.waitingForVisibility && worlds.some(({ lookAt, viewProjMatrix }) =>
+              bodyIsVisible(viewProjMatrix, point.x - lookAt.x, point.y - lookAt.y,
+                scale, angle, northSign, width, height))) startup.firstVisibleFrame(now);
+            this.mesh.state = startup.apply(now, visual);
             for (const { lookAt, viewProjMatrix } of worlds) {
               this.coverage.draw(this.framebuffer, width, height, this.mesh, viewProjMatrix,
                 point.x - lookAt.x, point.y - lookAt.y,
                 scale, angle, northSign);
             }
-            if (now < started + turnMs) this.requestRender();
+            if (startup.running || now < started + turnMs) this.requestRender();
           }
         } finally {
           this.vao?.bindVertexArrayOES(oldVao);
@@ -518,6 +551,9 @@
       }
     }
 
+    const requestVisibleRender = () => {
+      if (!document.hidden) instance?.requestRender();
+    };
     const layer = new api.YMapLayer({
       id: 'parktrack-navigation-model',
       type: 'custom',
@@ -525,7 +561,9 @@
       implementation: ({ effectiveMode }) => effectiveMode === 'vector' ? VectorLayer : undefined,
     });
     map.addChild(layer);
+    document.addEventListener('visibilitychange', requestVisibleRender);
     return {
+      startup,
       setPosition(coordinates) {
         point = projection.toWorldCoordinates(coordinates);
         instance?.requestRender();
@@ -543,13 +581,17 @@
         visual = visualState(visual, update);
         instance?.requestRender();
       },
-      destroy() { map.removeChild(layer); },
+      destroy() {
+        point = undefined;
+        document.removeEventListener('visibilitychange', requestVisibleRender);
+        map.removeChild(layer);
+      },
     };
   }
 
   if (typeof window !== 'undefined') {
     window.parkTrackNavigationMarker = { createLayer, MarkerMesh, markerLength };
   } else {
-    module.exports = { markerShaderSources };
+    module.exports = { markerShaderSources, bodyIsVisible };
   }
 })();

@@ -7,6 +7,7 @@ import android.graphics.SurfaceTexture;
 import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
 import android.opengl.EGLDisplay;
+import android.opengl.EGLExt;
 import android.opengl.EGLSurface;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -21,18 +22,29 @@ final class NavigationMarkerRenderer {
     final float[] matrix;
     final float heading;
     final NavigationMarkerModel.VisualState visual;
+    final long session;
 
-    Frame(float[] matrix, float heading, NavigationMarkerModel.VisualState visual) {
+    Frame(float[] matrix, float heading, NavigationMarkerModel.VisualState visual, long session) {
       this.matrix = matrix;
       this.heading = heading;
       this.visual = visual;
+      this.session = session;
     }
   }
 
   private static final String TAG = "NavigationMarker";
   private final SurfaceTexture texture;
   private final NavigationMarkerModel model;
-  private final Runnable onRendered;
+  private static final class Presentation {
+    final long session, timestamp;
+
+    Presentation(long session, long timestamp) {
+      this.session = session;
+      this.timestamp = timestamp;
+    }
+  }
+
+  private volatile Presentation presentation;
   private final HandlerThread thread = new HandlerThread(TAG);
   private final Handler handler;
   private final AtomicReference<Frame> pending = new AtomicReference<>();
@@ -47,14 +59,11 @@ final class NavigationMarkerRenderer {
   private int program;
   private int position, normal, uv;
   private int projection, heading, viewDirection, pitch, roll, hover, kind, radius, strength,
-      softness, frontIntensity, rearIntensity, attached;
-  private boolean reportedFrame;
+      softness, internalIntensity, rearIntensity, turnIntensity, attached;
 
-  NavigationMarkerRenderer(SurfaceTexture texture, int size, NavigationMarkerModel model,
-      Runnable onRendered) {
+  NavigationMarkerRenderer(SurfaceTexture texture, int size, NavigationMarkerModel model) {
     this.texture = texture;
     this.model = model;
-    this.onRendered = onRendered;
     buffers = new int[model.parts.length * 2];
     thread.start();
     handler = new Handler(thread.getLooper());
@@ -74,6 +83,11 @@ final class NavigationMarkerRenderer {
     enqueue();
   }
 
+  boolean hasPresented(long session, long textureTimestamp) {
+    Presentation first = presentation;
+    return first != null && first.session == session && textureTimestamp >= first.timestamp;
+  }
+
   private void enqueue() {
     // At most one future draw. Coalesce location and camera updates while the GPU is busy.
     if (queued.compareAndSet(false, true)) handler.post(render);
@@ -83,10 +97,12 @@ final class NavigationMarkerRenderer {
     Frame frame = pending.getAndSet(null);
     if (!closed && program != 0 && frame != null) {
       draw(frame);
-      if (eglSwapBuffers(display, surface) && !reportedFrame) {
-        reportedFrame = true;
-        onRendered.run();
+      long timestamp = System.nanoTime();
+      EGLExt.eglPresentationTimeANDROID(display, surface, timestamp);
+      if (presentation == null || presentation.session != frame.session) {
+        presentation = new Presentation(frame.session, timestamp);
       }
+      eglSwapBuffers(display, surface);
     }
     queued.set(false);
     if (!closed && pending.get() != null) enqueue();
@@ -150,8 +166,9 @@ final class NavigationMarkerRenderer {
     radius = uniform("uRadius");
     strength = uniform("uStrength");
     softness = uniform("uSoftness");
-    frontIntensity = uniform("uFrontIntensity");
+    internalIntensity = uniform("uInternalIntensity");
     rearIntensity = uniform("uRearIntensity");
+    turnIntensity = uniform("uTurnSignalIntensity");
     attached = uniform("uAttached");
 
     glGenBuffers(buffers.length, buffers, 0);
@@ -227,8 +244,11 @@ final class NavigationMarkerRenderer {
     glUniform1f(hover, state.hover);
     glUniform1f(radius, state.radius);
     glUniform1f(softness, state.softness);
-    glUniform1f(frontIntensity, state.front);
+    glUniform1f(internalIntensity, state.internal);
     glUniform2f(rearIntensity, state.rearLeft, state.rearRight);
+    glUniform2f(turnIntensity, state.turnLeft, state.turnRight);
+    boolean rearLighting = state.rearLeft > 0 || state.rearRight > 0 ||
+        state.turnLeft > 0 || state.turnRight > 0;
 
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -236,7 +256,8 @@ final class NavigationMarkerRenderer {
     glDepthMask(false);
     for (int i = 0; i < model.parts.length; i++) {
       NavigationMarkerModel.Part part = model.parts[i];
-      float intensity = part.control < 0 ? 1 : state.values[part.control];
+      if (part.kind >= 3 && !rearLighting) continue;
+      float intensity = part.kind >= 3 || part.control < 0 ? 1 : state.values[part.control];
       if (intensity == 0) continue;
       if (part.kind == 0) {
         glEnable(GL_DEPTH_TEST);

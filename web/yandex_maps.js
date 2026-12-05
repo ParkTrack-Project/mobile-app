@@ -288,6 +288,7 @@
       entry.zoneRenderTimer = null;
     }
     if (entry.map) {
+      try { entry.navigationMarkerObject?.destroy(); } catch (e) {}
       try { entry.map.destroy(); } catch (e) {}
     }
     entry.map = null;
@@ -469,8 +470,8 @@
     style.textContent = `
       .parktrack-user-location {
         --heading: -90deg;
-        --marker-color: #16905b;
-        --arrow-color: #117a4f;
+        --marker-color: #ff3b30;
+        --arrow-color: #d83329;
         position: absolute;
         left: -32px;
         top: -32px;
@@ -943,8 +944,8 @@
         ]],
       },
       style: {
-        stroke: [{ color: 'rgba(22, 144, 91, 0.60)', width: 2 }],
-        fill: 'rgba(22, 144, 91, 0.14)',
+        stroke: [{ color: 'rgba(255, 59, 48, 0.60)', width: 2 }],
+        fill: 'rgba(255, 59, 48, 0.14)',
       },
     };
   }
@@ -1234,6 +1235,8 @@
     }
     entry.navigationMarkerObject?.destroy();
     entry.navigationMarkerObject = null;
+    entry.navigationMarkerStartup?.cancel();
+    entry.navigationMarkerStartup = null;
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
@@ -1299,7 +1302,10 @@
   }
 
   function renderPositions(entry, state) {
-    if (!entry.map || !renderingApi) return;
+    if (!entry.map || !renderingApi) {
+      if (!state.navigation && entry.navigationMarkerStartup) clearNavigationMarker(entry);
+      return;
+    }
     const { YMapMarker } = renderingApi;
     const stateUserHeading =
       state.user && Number.isFinite(state.user[2])
@@ -1334,14 +1340,16 @@
     if (state.navigation) {
       const coordinates = [state.navigation[1], state.navigation[0]];
       if (!entry.navigationMarkerObject) {
-        entry.navigationMarkerObject = window.parkTrackNavigationMarker.createLayer(renderingApi, entry.map);
+        entry.navigationMarkerObject = window.parkTrackNavigationMarker.createLayer(
+          renderingApi, entry.map, entry.navigationMarkerStartup);
+        entry.navigationMarkerStartup = entry.navigationMarkerObject.startup;
         entry.navigationMarkerObject.setHeading(navigationHeading);
         setNavigationCoordinates(entry, coordinates);
         entry.navigationTarget = coordinates;
       }
       entry.navigationMarkerObject.setHeading(navigationHeading);
       animateNavigationMarker(entry, coordinates, state);
-    } else if (entry.navigationMarkerObject) {
+    } else if (entry.navigationMarkerObject || entry.navigationMarkerStartup) {
       clearNavigationMarker(entry);
     }
     if (state.user) {
@@ -1389,8 +1397,14 @@
       const coordinates = [state.destination[1], state.destination[0]];
       if (!entry.destinationMarkerElement) {
         entry.destinationMarkerElement = document.createElement('div');
-        entry.destinationMarkerElement.style.cssText = 'position:absolute;left:-16px;top:-40px;width:32px;height:40px;opacity:1;z-index:2300';
-        entry.destinationMarkerElement.innerHTML = '<svg viewBox="0 0 32 40" width="32" height="40" style="filter:drop-shadow(0 2px 2px rgba(0,0,0,.35))"><path d="M16 39C13 32 4 24 4 14A12 12 0 0 1 28 14C28 24 19 32 16 39Z" fill="#2e7d32" stroke="#fff" stroke-width="2"/><circle cx="16" cy="14" r="4" fill="#fff"/></svg>';
+        entry.destinationMarkerElement.style.cssText = 'position:absolute;left:-16px;top:-35px;width:32px;height:40px;z-index:2300';
+        const pin = document.createElement('img');
+        pin.src = 'assets/assets/destination_marker.png';
+        pin.width = 32;
+        pin.height = 40;
+        pin.alt = '';
+        pin.draggable = false;
+        entry.destinationMarkerElement.appendChild(pin);
       }
       if (entry.destinationMarkerObject) {
         updateMapObject(entry.destinationMarkerObject, { coordinates });
@@ -1407,7 +1421,10 @@
 
   function render(entry, state) {
     entry.latestState = state;
-    if (!entry.map || !renderingApi) return;
+    if (!entry.map || !renderingApi) {
+      renderPositions(entry, state);
+      return;
+    }
 
     const theme = state.theme === 'dark' ? 'dark' : 'light';
     if (theme !== entry.theme) {
@@ -1778,6 +1795,7 @@
       const entry = entries.get(id);
       if (entry) {
         entry.destroyed = true;
+        entry.navigationMarkerStartup?.cancel();
         if (entry.orientationHandler) {
           window.removeEventListener(
             'deviceorientationabsolute',

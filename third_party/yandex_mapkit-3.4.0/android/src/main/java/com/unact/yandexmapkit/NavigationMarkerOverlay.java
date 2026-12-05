@@ -15,8 +15,10 @@ import com.yandex.mapkit.map.MapWindow;
 import com.yandex.mapkit.mapview.MapView;
 
 import java.io.IOException;
+import java.nio.FloatBuffer;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 
 /** Touch-through overlay colocated with the MapKit view, in physical screen pixels. */
@@ -29,6 +31,8 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   private final MapWindow window;
   private final TextureView mapTexture;
   private final NavigationMarkerModel model;
+  private final NavigationMarkerStartup startup;
+  private final Runnable startupFrame = this::advanceStartup;
   private final ScreenPoint[] anchorHistory = new ScreenPoint[ANCHOR_HISTORY_SIZE];
   private final long[] anchorTimes = new long[ANCHOR_HISTORY_SIZE];
   private int nextAnchor;
@@ -41,11 +45,13 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   private SurfaceTextureListener mapListener;
   private SurfaceTextureListener previousMapListener;
   private NavigationMarkerModel.VisualState visual;
+  private NavigationMarkerModel.VisualState frameVisual;
   private Point point;
   private float heading;
   private NavigationMarkerRenderer renderer;
   private NavigationMarkerRenderer.Frame lastSubmitted;
-  private boolean rendered, projected, paused;
+  private boolean projected, paused;
+  private ScreenPoint displayAnchor;
   private boolean positionDirty;
   private boolean disposed;
 
@@ -56,6 +62,8 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
     mapTexture = mapContent instanceof TextureView ? (TextureView) mapContent : null;
     model = NavigationMarkerModel.load(context);
     visual = new NavigationMarkerModel.VisualState(model, null, Collections.emptyMap());
+    frameVisual = visual;
+    startup = new NavigationMarkerStartup(model.startupTiming);
     density = getResources().getDisplayMetrics().density;
     cropSize = Math.round(CROP_DP * density);
     setOpaque(false);
@@ -76,6 +84,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
       displayIntervalNanos = Math.round(1_000_000_000.0 / display.getRefreshRate());
     }
     getViewTreeObserver().addOnPreDrawListener(beforeDraw);
+    if (startup.running()) postOnAnimation(startupFrame);
     if (mapTexture != null) {
       SurfaceTextureListener previous = mapTexture.getSurfaceTextureListener();
       if (previous != null) {
@@ -109,6 +118,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
 
   @Override
   protected void onDetachedFromWindow() {
+    removeCallbacks(startupFrame);
     getViewTreeObserver().removeOnPreDrawListener(beforeDraw);
     if (mapListener != null && mapTexture.getSurfaceTextureListener() == mapListener) {
       mapTexture.setSurfaceTextureListener(previousMapListener);
@@ -122,6 +132,14 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   }
 
   void setPosition(Point point, float heading) {
+    if (point == null && this.point != null) {
+      startup.cancel();
+      removeCallbacks(startupFrame);
+      lastSubmitted = null;
+    } else if (point != null && this.point == null) {
+      startup.begin();
+      updateStartupVisual();
+    }
     this.point = point;
     this.heading = heading;
     refresh();
@@ -129,6 +147,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
 
   void setVisualState(Map<?, ?> update) {
     visual = new NavigationMarkerModel.VisualState(model, visual, update);
+    if (point != null) updateStartupVisual();
     if (point != null && !paused && !disposed) {
       updateProjection(window.getMap().getCameraPosition());
     }
@@ -136,7 +155,33 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
 
   void setPaused(boolean paused) {
     this.paused = paused;
+    removeCallbacks(startupFrame);
+    if (!paused && startup.running()) advanceStartup();
     refresh();
+  }
+
+  private void updateStartupVisual() {
+    if (startup.complete()) {
+      frameVisual = visual;
+      return;
+    }
+    Map<String, Number> lights = new HashMap<>();
+    lights.put("frontLightIntensity", 0);
+    lights.put("internalLightIntensity", 0);
+    lights.put("rearLightLeftIntensity", startup.rear);
+    lights.put("rearLightRightIntensity", startup.rear);
+    lights.put("turnSignalLeftIntensity", startup.amber);
+    lights.put("turnSignalRightIntensity", startup.amber);
+    frameVisual = new NavigationMarkerModel.VisualState(model, visual, lights);
+  }
+
+  private void advanceStartup() {
+    if (paused || disposed || point == null) return;
+    if (startup.advance(System.nanoTime())) {
+      updateStartupVisual();
+      if (renderer != null && lastSubmitted != null) submit(lastSubmitted.matrix);
+    }
+    if (startup.running()) postOnAnimation(startupFrame);
   }
 
   void refresh() {
@@ -172,8 +217,13 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
     if (matrix == null) return;
 
     if (lastSubmitted != null && lastSubmitted.heading == heading &&
-        lastSubmitted.visual == visual && projectionUnchanged(matrix)) return;
-    lastSubmitted = new NavigationMarkerRenderer.Frame(matrix, heading, visual);
+        lastSubmitted.visual == frameVisual && projectionUnchanged(matrix)) return;
+    submit(matrix);
+  }
+
+  private void submit(float[] matrix) {
+    lastSubmitted = new NavigationMarkerRenderer.Frame(
+        matrix, heading, frameVisual, startup.generation());
     renderer.submit(lastSubmitted);
   }
 
@@ -235,10 +285,75 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
       return;
     }
     projected = true;
+    displayAnchor = anchor;
     float half = cropSize / 2f;
     setTranslationX(anchor.getX() - half);
     setTranslationY(anchor.getY() - half);
+    showPresentedMarker(getSurfaceTexture());
+  }
+
+  private void showPresentedMarker(SurfaceTexture texture) {
+    if (!projected || paused || disposed || texture == null || renderer == null) return;
+    long session = startup.generation();
+    long timestamp = texture.getTimestamp();
+    if (!renderer.hasPresented(session, timestamp)) {
+      // A fresh surface is already transparent. Keep it drawable so Android
+      // can latch its first buffer while the map itself is stationary.
+      setAlpha(timestamp == 0 ? 1f : 1f / 255);
+      positionDirty = true;
+      postInvalidateOnAnimation();
+      return;
+    }
     setAlpha(1);
+    if (startup.waitingForVisibility() && isShown() && getWindowVisibility() == VISIBLE &&
+        bodyIntersectsMap() &&
+        startup.firstVisibleFrame(session, System.nanoTime())) {
+      postOnAnimation(startupFrame);
+    }
+  }
+
+  private boolean bodyIntersectsMap() {
+    if (lastSubmitted == null || displayAnchor == null) return false;
+    float[] m = lastSubmitted.matrix;
+    double heading = Math.toRadians(lastSubmitted.heading);
+    double c = Math.cos(heading), s = Math.sin(heading);
+    double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY;
+    double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
+    for (float[] xBound : model.bodyBounds) {
+      for (float[] yBound : model.bodyBounds) {
+        for (float[] zBound : model.bodyBounds) {
+          double x = c * xBound[0] - s * zBound[2];
+          double y = -s * xBound[0] - c * zBound[2];
+          double z = yBound[1];
+          double w = m[3] * x + m[7] * y + m[11] * z + 1;
+          if (w <= 0) continue;
+          double screenX = displayAnchor.getX() + (m[0] * x + m[4] * y + m[8] * z) * cropSize / (2 * w);
+          double screenY = displayAnchor.getY() - (m[1] * x + m[5] * y + m[9] * z) * cropSize / (2 * w);
+          minX = Math.min(minX, screenX);
+          minY = Math.min(minY, screenY);
+          maxX = Math.max(maxX, screenX);
+          maxY = Math.max(maxY, screenY);
+        }
+      }
+    }
+    int width = window.width(), height = window.height();
+    if (maxX <= 0 || minX >= width || maxY <= 0 || minY >= height) return false;
+    if (minX > 0 && maxX < width && minY > 0 && maxY < height) return true;
+    // At the viewport edge, confirm the body's silhouette is actually visible.
+    FloatBuffer vertices = model.body.vertices;
+    double half = cropSize / 2.0;
+    for (int i = 0; i < vertices.capacity(); i += NavigationMarkerModel.Part.STRIDE / Float.BYTES) {
+      double lateral = vertices.get(i), rear = vertices.get(i + 2);
+      double x = c * lateral - s * rear;
+      double y = -s * lateral - c * rear;
+      double z = vertices.get(i + 1);
+      double w = m[3] * x + m[7] * y + m[11] * z + 1;
+      if (w <= 0) continue;
+      double screenX = displayAnchor.getX() + (m[0] * x + m[4] * y + m[8] * z) * half / w;
+      double screenY = displayAnchor.getY() - (m[1] * x + m[5] * y + m[9] * z) * half / w;
+      if (screenX > 0 && screenX < width && screenY > 0 && screenY < height) return true;
+    }
+    return false;
   }
 
   private ScreenPoint anchorForFrame(long frameTime) {
@@ -277,18 +392,14 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
 
   private void hideMarker() {
     projected = false;
-    if (rendered) setAlpha(0);
+    displayAnchor = null;
+    setAlpha(0);
   }
 
   @Override
   public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
     if (disposed) return;
-    rendered = false;
-    renderer = new NavigationMarkerRenderer(texture, cropSize, model, () -> post(() -> {
-      if (getSurfaceTexture() != texture || disposed) return;
-      rendered = true;
-      if (!projected) hideMarker();
-    }));
+    renderer = new NavigationMarkerRenderer(texture, cropSize, model);
     refresh();
   }
 
@@ -298,7 +409,9 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   }
 
   @Override
-  public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
+  public void onSurfaceTextureUpdated(SurfaceTexture texture) {
+    if (texture == getSurfaceTexture()) showPresentedMarker(texture);
+  }
 
   @Override
   public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
@@ -312,6 +425,8 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
 
   void dispose() {
     disposed = true;
+    startup.cancel();
+    removeCallbacks(startupFrame);
     hideMarker();
   }
 }

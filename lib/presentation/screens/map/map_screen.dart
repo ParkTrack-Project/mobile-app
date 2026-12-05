@@ -452,7 +452,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
             image: BitmapDescriptor.fromBytes(destinationPinBytes),
             anchor: destinationMarkerAnchor,
             zIndex: 10,
-            scale: 1,
+            scale: destinationMarkerScale * devicePixelRatio,
           ),
         );
         _managedUserLocationIcon = PlacemarkIcon.single(
@@ -2876,6 +2876,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
         destination: destination,
       );
     }
+    final mapDestinationPoint =
+        navState?.route.lastOrNull ??
+        (destination == null
+            ? routePreviewTarget
+            : Point(
+                latitude: destination.latitude,
+                longitude: destination.longitude,
+              ));
 
     ref.listen(timeSelectorProvider, (_, _) {
       ref.read(rawZonesProvider.notifier).markAvailabilityPending();
@@ -3316,16 +3324,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
             opacity: 1.0,
             icon: _navigationModel,
           ),
-        if (_destinationPinIcon != null &&
-            (destination != null || navState?.route.isNotEmpty == true))
+        if (_destinationPinIcon != null && mapDestinationPoint != null)
           PlacemarkMapObject(
             mapId: const MapObjectId('destination_pin'),
-            point:
-                navState?.route.lastOrNull ??
-                Point(
-                  latitude: destination!.latitude,
-                  longitude: destination.longitude,
-                ),
+            point: mapDestinationPoint,
             zIndex: 45,
             opacity: 1.0,
             icon: _destinationPinIcon,
@@ -3482,12 +3484,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     : _deviceHeading,
                 navigationHeadingUp:
                     _navigationFollowing && _navigationHeadingUp,
-                destinationLatitude:
-                    navState?.route.lastOrNull?.latitude ??
-                    destination?.latitude,
-                destinationLongitude:
-                    navState?.route.lastOrNull?.longitude ??
-                    destination?.longitude,
+                destinationLatitude: mapDestinationPoint?.latitude,
+                destinationLongitude: mapDestinationPoint?.longitude,
                 onDeviceHeading: _onDeviceHeading,
                 onCameraChanged: _onWebCameraChanged,
                 onError: (error) {
