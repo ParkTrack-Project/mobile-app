@@ -1,72 +1,9 @@
-/* ParkTrack's local GLB renderer for the Yandex vector-layer camera. */
+/* ParkTrack's procedural renderer for the Yandex vector-layer camera. */
 (() => {
   'use strict';
 
-  const assetUrl = new URL('assets/assets/navigation_marker.glb', document.currentScript.src);
-  assetUrl.search = new URL(document.currentScript.src).search;
-  let asset;
-
-  async function readModel(bytes) {
-    const header = new DataView(bytes);
-    const jsonLength = header.getUint32(12, true);
-    const json = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 20, jsonLength)));
-    const dataStart = 28 + jsonLength;
-    function read(index, Type, components) {
-      const accessor = json.accessors[index];
-      return new Type(bytes, dataStart + json.bufferViews[accessor.bufferView].byteOffset,
-        accessor.count * components);
-    }
-    const images = await Promise.all(json.images.map(({ bufferView, mimeType }) => {
-      const { byteOffset, byteLength } = json.bufferViews[bufferView];
-      const image = new Uint8Array(bytes, dataStart + byteOffset, byteLength);
-      return createImageBitmap(new Blob([image], { type: mimeType }), {
-        colorSpaceConversion: 'none',
-        premultiplyAlpha: 'none',
-      });
-    }));
-    const positionBounds = json.meshes.flatMap(({ primitives }) => primitives.map((part) =>
-      json.accessors[part.attributes.POSITION]));
-    const axes = [0, 1, 2];
-    return {
-      scale: json.extras.zoomLengths,
-      bounds: {
-        min: axes.map((i) => Math.min(...positionBounds.map(({ min }) => min[i]))),
-        max: axes.map((i) => Math.max(...positionBounds.map(({ max }) => max[i]))),
-      },
-      parts: json.meshes.flatMap((mesh) => mesh.primitives.map((part) => {
-        const material = json.materials[part.material];
-        return {
-          positions: read(part.attributes.POSITION, Float32Array, 3),
-          normals: read(part.attributes.NORMAL, Float32Array, 3),
-          uv: read(part.attributes.TEXCOORD_0, Float32Array, 2),
-          indices: read(part.indices, Uint16Array, 1),
-          texture: images[json.textures[material.pbrMetallicRoughness.baseColorTexture.index].source],
-          material,
-        };
-      })),
-    };
-  }
-
-  function loadModel() {
-    return asset ??= fetch(assetUrl).then((response) => {
-      if (!response.ok) throw new Error(`Navigation model request failed (${response.status})`);
-      return response.arrayBuffer();
-    }).then(readModel).catch((error) => {
-      asset = null;
-      throw error;
-    });
-  }
-
-  function markerLength(scale, zoom) {
-    for (let i = 1; i < scale.length; i++) {
-      if (zoom <= scale[i][0]) {
-        const [start, length] = scale[i - 1];
-        const [end, nextLength] = scale[i];
-        return length + (nextLength - length) * Math.max(0, (zoom - start) / (end - start));
-      }
-    }
-    return scale.at(-1)[1];
-  }
+  const { config, defaultVisualState, visualState, model, markerLength } =
+    globalThis.parkTrackMarkerGeometry;
 
   function createProgram(gl, vertex, fragment) {
     const program = gl.createProgram();
@@ -93,40 +30,97 @@
       uniform vec2 uAnchor, uHeading;
       uniform vec4 uCrop;
       uniform float uScale, uNorthSign;
+      uniform vec2 uPitch, uRoll;
+      uniform float uAttached, uRadius;
+      uniform mediump float uHover, uKind;
       varying vec2 vUv;
-      varying vec3 vNormal;
+      varying vec3 vNormal, vLocal;
+      vec3 tilt(vec3 p) {
+        p.yz = mat2(uPitch.x, uPitch.y, -uPitch.y, uPitch.x) * p.yz;
+        p.xy = mat2(uRoll.x, uRoll.y, -uRoll.y, uRoll.x) * p.xy;
+        return p;
+      }
       void main() {
         float c = uHeading.x, s = uHeading.y;
-        vec3 offset = vec3(c*aPosition.x - s*aPosition.z,
-          uNorthSign*(-s*aPosition.x - c*aPosition.z), aPosition.y);
+        vec3 p = aPosition;
+        vNormal = aNormal;
+        if (uAttached > 0.5) {
+          p.y -= ${config.clearance};
+          p = tilt(p);
+          p.y += uHover;
+          vNormal = tilt(aNormal);
+        } else if (uKind == 1.0) {
+          p.xz += aUv * (uRadius - 1.0);
+        }
+        vec3 offset = vec3(c*p.x - s*p.z, uNorthSign*(-s*p.x - c*p.z), p.y);
         gl_Position = uViewProjection * vec4(vec3(uAnchor, 0.0) + uScale*offset, 1.0);
         gl_Position.xy = gl_Position.xy * uCrop.xy + gl_Position.w * uCrop.zw;
         vUv = aUv;
-        vNormal = aNormal;
+        vLocal = aPosition;
       }`, `
       precision mediump float;
-      uniform float uSatin, uPremultiplied;
-      uniform sampler2D uMaterial;
+      uniform float uKind, uStrength, uSoftness, uHover;
+      uniform vec3 uViewDirection;
+      uniform vec2 uRearIntensity;
       varying vec2 vUv;
-      varying vec3 vNormal;
+      varying vec3 vNormal, vLocal;
       void main() {
-        float key = max(0.0, dot(normalize(vNormal), normalize(vec3(-0.5, 1.0, -0.5))));
-        vec4 tint = texture2D(uMaterial, vUv);
-        vec3 srgb = tint.rgb * pow(1.0 + uSatin*(key - 0.65), 1.0/2.4);
-        gl_FragColor = vec4(srgb*mix(tint.a, 1.0, uPremultiplied), tint.a);
+        const vec3 red = vec3(1.0, 0.15, 0.095);
+        float r = length(vUv);
+        float alpha = uStrength;
+        vec3 color = red;
+        if (uKind == 0.0) {
+          vec3 n = normalize(vNormal);
+          const vec3 key = vec3(-0.42, 0.78, -0.46);
+          float rear = smoothstep(0.18, 1.0, vUv.y);
+          float bevel = smoothstep(1.05, 2.0, vUv.y);
+          float lengthwise = clamp(vLocal.z + ${config.pivot}, 0.0, 1.0);
+          float left = smoothstep(-0.025, 0.025, -vLocal.x);
+          vec3 emerald = mix(vec3(0.006, 0.305, 0.176), vec3(0.014, 0.405, 0.253), left);
+          float nose = exp(-12.0 * pow(lengthwise, 1.50));
+          emerald = mix(emerald, vec3(0.39, 0.85, 0.53), nose);
+          float diffuse = max(dot(n, key), 0.0);
+          float satin = pow(max(dot(n, normalize(key + uViewDirection)), 0.0), 16.0);
+          emerald *= 0.76 + 0.34 * diffuse;
+          emerald += vec3(0.018, 0.13, 0.073) * satin * (1.0 - 0.5*lengthwise);
+          color = mix(emerald, vec3(0.005, 0.112, 0.062) * (0.78 + 0.58*diffuse), rear);
+          color *= 1.0 - 0.48*bevel;
+          vec2 lampDelta = (vec2(abs(vLocal.x), lengthwise) - vec2(.38, .97)) * vec2(12., 15.);
+          float rearPower = vLocal.x < 0.0 ? uRearIntensity.x : uRearIntensity.y;
+          color = mix(color, vec3(.67, .10, .026),
+            .44*rearPower*exp(-dot(lampDelta,lampDelta)));
+        } else if (uKind == 1.0) {
+          color = vec3(0.0);
+          alpha *= (1.0-smoothstep(1.0-max(uSoftness,.01), 1.0, r)) *
+            (1.0 - .29*r) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
+        } else if (uKind == 2.0 || uKind == 3.0) {
+          if (uKind == 2.0) color = vec3(1.0);
+          alpha *= (uKind == 2.0 ? .85 : .65) * exp(-2.2*r*r) *
+            (1.0-smoothstep(.35, 1.0, r)) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
+        } else if (uKind == 4.0) {
+          alpha *= .5 * pow(max(0.0, 1.0-abs(vUv.x)), 1.55) * sin(3.14159*vUv.y);
+        } else {
+          float cross = abs(vUv.x - .02);
+          float core = 1.0-smoothstep(.22, .65, cross);
+          color = mix(uKind == 5.0 ? red : vec3(1.0,.48,.025), vec3(1.,.98,.93), core);
+          alpha *= (1.0-smoothstep(.78,1.0,abs(vUv.x))) *
+            smoothstep(0.0,.065,vUv.y) * (1.0-smoothstep(.92,1.0,vUv.y));
+        }
+        alpha = clamp(alpha, 0.0, 1.0);
+        gl_FragColor = vec4(color*alpha, alpha);
       }`);
   }
 
   class MarkerMesh {
-    constructor(gl, model) {
+    constructor(gl) {
       this.gl = gl;
       this.program = createMarkerProgram(gl);
-      this.scale = model.scale;
-      this.bounds = model.bounds;
+      this.state = defaultVisualState;
       this.vao = gl.getExtension('OES_vertex_array_object');
       this.uniforms = Object.fromEntries([
-        'uViewProjection', 'uAnchor', 'uHeading', 'uNorthSign', 'uScale', 'uSatin',
-        'uMaterial', 'uPremultiplied', 'uCrop',
+        'uViewProjection', 'uAnchor', 'uHeading', 'uNorthSign', 'uScale', 'uCrop',
+        'uViewDirection', 'uPitch', 'uRoll', 'uAttached', 'uHover', 'uKind', 'uRadius',
+        'uStrength', 'uSoftness', 'uRearIntensity',
       ].map((name) => [name, gl.getUniformLocation(this.program, name)]));
       this.attributes = ['aPosition', 'aNormal', 'aUv'].map((name) =>
         gl.getAttribLocation(this.program, name));
@@ -139,28 +133,29 @@
       const priorVertex = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
       const priorIndex = gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
       const priorVao = this.vao && gl.getParameter(this.vao.VERTEX_ARRAY_BINDING_OES);
-      const priorTexture = gl.getParameter(gl.TEXTURE_BINDING_2D);
-      this.parts = model.parts.map((part) => {
+      this.parts = model().parts.map((part) => {
         const array = this.vao?.createVertexArrayOES();
         if (array) this.vao.bindVertexArrayOES(array);
         const buffers = [part.positions, part.normals, part.uv].map((stream) =>
           upload(gl.ARRAY_BUFFER, stream));
         const indices = upload(gl.ELEMENT_ARRAY_BUFFER, part.indices);
         if (array) this.bindAttributes(buffers);
-        const texture = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, texture);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, part.texture);
-        gl.generateMipmap(gl.TEXTURE_2D);
-        return { array, buffers, indices, texture, count: part.indices.length, material: part.material };
+        return { array, buffers, indices, count: part.indices.length,
+          kind: part.kind, attached: part.attached, control: part.control };
       });
       this.vao?.bindVertexArrayOES(priorVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, priorVertex);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, priorIndex);
-      gl.bindTexture(gl.TEXTURE_2D, priorTexture);
+    }
+
+    get bounds() {
+      const { bodyPitch, bodyRoll, shadowRadius, hoverHeight } = this.state;
+      const tilted = bodyPitch !== 0 || bodyRoll !== 0;
+      const side = Math.max(tilted ? .67 : .58, shadowRadius);
+      return {
+        min: [-side, tilted ? Math.min(0, hoverHeight-.67) : 0, -Math.max(.85, shadowRadius-.11)],
+        max: [side, hoverHeight + (tilted ? .67 : .31), Math.max(.67, shadowRadius+.11)],
+      };
     }
 
     bindAttributes(buffers) {
@@ -174,36 +169,47 @@
 
     draw(matrix, x, y, scale, heading, northSign, crop = [1, 1, 0, 0], depthOnly = false) {
       const { gl, uniforms: u } = this;
+      const state = this.state;
+      const c = Math.cos(heading), s = Math.sin(heading);
       gl.useProgram(this.program);
       gl.uniformMatrix4fv(u.uViewProjection, false, matrix);
       gl.uniform2f(u.uAnchor, x, y);
-      gl.uniform2f(u.uHeading, Math.cos(heading), Math.sin(heading));
+      gl.uniform2f(u.uHeading, c, s);
       gl.uniform4fv(u.uCrop, crop);
       gl.uniform1f(u.uScale, scale);
       gl.uniform1f(u.uNorthSign, northSign);
+      const east = -matrix[3], north = -matrix[7] * northSign, up = -matrix[11];
+      const length = Math.hypot(east, north, up);
+      if (length > 0) gl.uniform3f(u.uViewDirection,
+        (c*east-s*north)/length, up/length, (-s*east-c*north)/length);
+      else gl.uniform3f(u.uViewDirection, 0, 1, 0);
+      gl.uniform2f(u.uPitch, Math.cos(state.bodyPitch), Math.sin(state.bodyPitch));
+      gl.uniform2f(u.uRoll, Math.cos(state.bodyRoll), Math.sin(state.bodyRoll));
+      gl.uniform1f(u.uHover, state.hoverHeight);
+      gl.uniform1f(u.uRadius, state.shadowRadius);
+      gl.uniform1f(u.uSoftness, state.shadowSoftness);
+      gl.uniform2f(u.uRearIntensity, state.rearLightLeftIntensity, state.rearLightRightIntensity);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
       gl.blendEquation(gl.FUNC_ADD);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      const activeTexture = gl.getParameter(gl.ACTIVE_TEXTURE);
-      gl.activeTexture(gl.TEXTURE0);
-      const priorTexture = gl.getParameter(gl.TEXTURE_BINDING_2D);
-      gl.uniform1i(u.uMaterial, 0);
       for (const part of this.parts) {
-        const transparent = part.material.alphaMode === 'BLEND';
+        const transparent = part.kind !== 0;
+        const intensity = part.control ? state[part.control] : 1;
+        if (intensity === 0) continue;
         if (depthOnly && transparent) continue;
         if (transparent) gl.enable(gl.BLEND);
         else gl.disable(gl.BLEND);
-        if (part.material.doubleSided) gl.disable(gl.CULL_FACE);
+        if (transparent) gl.disable(gl.CULL_FACE);
         else {
           gl.enable(gl.CULL_FACE);
           gl.cullFace(gl.BACK);
           gl.frontFace(northSign === 1 ? gl.CCW : gl.CW);
         }
         gl.depthMask(!transparent);
-        gl.uniform1f(u.uSatin, part.material.pbrMetallicRoughness.roughnessFactor ? 0.16 : 0);
-        gl.uniform1f(u.uPremultiplied, part.material.extras?.premultipliedAlpha ? 1 : 0);
-        gl.bindTexture(gl.TEXTURE_2D, part.texture);
+        gl.uniform1f(u.uKind, part.kind);
+        gl.uniform1f(u.uStrength, intensity);
+        gl.uniform1f(u.uAttached, part.attached ? 1 : 0);
         if (part.array) this.vao.bindVertexArrayOES(part.array);
         else {
           this.bindAttributes(part.buffers);
@@ -213,8 +219,6 @@
       }
       this.vao?.bindVertexArrayOES(null);
       gl.depthMask(true);
-      gl.bindTexture(gl.TEXTURE_2D, priorTexture);
-      gl.activeTexture(activeTexture);
     }
 
     destroy() {
@@ -222,7 +226,6 @@
       for (const part of this.parts) {
         if (part.array) this.vao.deleteVertexArrayOES(part.array);
         gl.deleteBuffer(part.indices);
-        gl.deleteTexture(part.texture);
         for (const buffer of part.buffers) gl.deleteBuffer(buffer);
       }
       gl.deleteProgram(this.program);
@@ -393,6 +396,7 @@
     let instance;
     let point;
     let heading = 0;
+    let visual = defaultVisualState;
     let fromHeading = 0;
     let started = 0;
     const turnMs = 150;
@@ -411,11 +415,6 @@
         this.depthBuffer = this.depth ? null : gl.createRenderbuffer();
         this.vao = gl.getExtension('OES_vertex_array_object');
         instance = this;
-        loadModel().then((model) => {
-          if (instance !== this) return;
-          this.model = model;
-          requestRender();
-        }).catch((error) => console.error('ParkTrack navigation model:', error));
       }
 
       resize(width, height) {
@@ -466,11 +465,12 @@
           gl.clearColor(0, 0, 0, 0);
           gl.clearDepth(1);
           gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-          if (this.model && point) {
-            this.mesh ??= new MarkerMesh(gl, this.model);
+          if (point) {
+            this.mesh ??= new MarkerMesh(gl);
+            this.mesh.state = visual;
             this.coverage ??= new MarkerCoverage(gl);
             const zoom = map.zoom;
-            const scale = markerLength(this.mesh.scale, zoom) * period / (256 * 2**zoom);
+            const scale = markerLength(zoom) * period / (256 * 2**zoom);
             const now = performance.now();
             const angle = displayedHeading(now) * Math.PI / 180;
             for (const { lookAt, viewProjMatrix } of worlds) {
@@ -521,9 +521,13 @@
         started = now;
         instance?.requestRender();
       },
+      setVisualState(update) {
+        visual = visualState(visual, update);
+        instance?.requestRender();
+      },
       destroy() { map.removeChild(layer); },
     };
   }
 
-  window.parkTrackNavigationMarker = { createLayer, MarkerMesh, loadModel, markerLength };
+  window.parkTrackNavigationMarker = { createLayer, MarkerMesh, markerLength };
 })();
