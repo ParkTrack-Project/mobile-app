@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="160" viewBox="0 0 32 40">
+  <defs>
+    <path id="pin" d="M16 3C9.35 3 5.2 7.79 5.2 14c0 8.44 7 15.58 10.36 20.76a.52.52 0 0 0 .88 0C19.8 29.58 26.8 22.44 26.8 14 26.8 7.79 22.65 3 16 3Z"/>
+    <clipPath id="silhouette"><use href="#pin"/></clipPath>
+    <linearGradient id="body" x1="5" y1="4" x2="25" y2="33" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#57d8a1"/>
+      <stop offset=".42" stop-color="#1b9f70"/>
+      <stop offset=".78" stop-color="#087353"/>
+      <stop offset="1" stop-color="#074f43"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="9" y1="5" x2="23" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#c1fce1" stop-opacity=".85"/>
+      <stop offset=".46" stop-color="#6cdbab" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#043e34" stop-opacity=".65"/>
+    </linearGradient>
+    <radialGradient id="highlight" cx="11" cy="8" r="13" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#d5ffe8" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#b8ffe1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="well" x2="0" y2="1">
+      <stop stop-color="#065d46"/>
+      <stop offset="1" stop-color="#149266"/>
+    </linearGradient>
+    <linearGradient id="center" x2="0" y2="1">
+      <stop stop-color="#f2fff8"/>
+      <stop offset="1" stop-color="#b3f1d3"/>
+    </linearGradient>
+    <filter id="shadow" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="40">
+      <feGaussianBlur stdDeviation="1.25"/>
+    </filter>
+  </defs>
+  <use href="#pin" transform="translate(0 1.4)" fill="#071d18" opacity=".34" filter="url(#shadow)"/>
+  <use href="#pin" fill="url(#body)"/>
+  <use href="#pin" fill="url(#highlight)" stroke="url(#rim)" stroke-width=".85" clip-path="url(#silhouette)"/>
+  <circle cx="16" cy="13.35" r="4.3" fill="url(#well)"/>
+  <circle cx="16" cy="13.15" r="3.1" fill="url(#center)"/>
+</svg>

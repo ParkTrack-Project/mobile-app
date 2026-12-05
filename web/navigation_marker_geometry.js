@@ -9,12 +9,13 @@
     // At navigation zooms 17–18 this puts the source 5–6 px behind the nose.
     frontLightOrigin: .115,
     frontLightReach: .28,
-    frontLightHalfWidth: .23,
+    frontLightHalfWidth: .36,
   });
   const zoomScale = [[10, 22.4], [12, 26.6], [13, 30.8], [14, 35],
     [15, 39.2], [16, 43.4], [17, 47.6], [18, 51.8]];
   const defaultVisualState = Object.freeze({
     frontLightIntensity: 1,
+    internalLightIntensity: 1,
     rearLightLeftIntensity: 1,
     rearLightRightIntensity: 1,
     turnSignalLeftIntensity: 0,
@@ -26,6 +27,62 @@
     bodyPitch: 0,
     bodyRoll: 0,
   });
+
+  // Milliseconds after the first visible frame. The native exporter writes
+  // these same phase boundaries into the Android marker resource.
+  const startupTiming = Object.freeze({
+    firstFlash: 500,
+    firstOff: 833,
+    secondFlash: 1166,
+    secondOff: 1499,
+    rearStart: 1832,
+    rearFull: 2032,
+    end: 2365,
+  });
+
+  class NavigationMarkerStartup {
+    #startedAt = null;
+    #complete = false;
+    #cancelled = false;
+
+    get running() {
+      return this.#startedAt !== null && !this.#complete && !this.#cancelled;
+    }
+
+    get waitingForVisibility() {
+      return this.#startedAt === null && !this.#cancelled;
+    }
+
+    firstVisibleFrame(now) {
+      if (this.waitingForVisibility) this.#startedAt = now;
+    }
+
+    apply(now, visual) {
+      const { firstFlash, firstOff, secondFlash, secondOff, rearStart, rearFull, end } =
+        startupTiming;
+      const elapsed = this.#startedAt === null || this.#cancelled ? 0 : now - this.#startedAt;
+      if (elapsed >= end) {
+        this.#complete = true;
+        return visual;
+      }
+      const amber = Number((elapsed >= firstFlash && elapsed < firstOff) ||
+        (elapsed >= secondFlash && elapsed < secondOff));
+      const rear = clamp((elapsed - rearStart) / (rearFull - rearStart), 0, 1);
+      return {
+        ...visual,
+        frontLightIntensity: 0,
+        internalLightIntensity: 0,
+        rearLightLeftIntensity: rear,
+        rearLightRightIntensity: rear,
+        turnSignalLeftIntensity: amber,
+        turnSignalRightIntensity: amber,
+      };
+    }
+
+    cancel() {
+      this.#cancelled = true;
+    }
+  }
 
   const mix = (a, b, t) => a + (b - a) * t;
   const lerp = (a, b, t) => a.map((v, i) => mix(v, b[i], t));
@@ -211,23 +268,37 @@
     if (geometry) return geometry;
     const outside = outline();
     const { frontLightOrigin, frontLightReach, frontLightHalfWidth } = config;
+    const body = buildBody(outside);
     const parts = [
       ground('shadow', 1, 'shadowOpacity', 0, .68, 1, 1),
       ground('frontLight', 2, 'frontLightIntensity', 0, (frontLightOrigin-frontLightReach)/2,
         frontLightHalfWidth, (frontLightOrigin+frontLightReach)/2),
       ground('rearSpillLeft', 3, 'rearLightLeftIntensity', -.378, .978, .166, .173),
       ground('rearSpillRight', 3, 'rearLightRightIntensity', .378, .978, .166, .173),
-      buildBody(outside),
+      body,
     ];
     for (const [side, name] of [[-1, 'Left'], [1, 'Right']]) {
       const rear = 'rearLight' + name + 'Intensity';
       parts.push(lamp(outside, side, 'rearGlow'+name, 4, rear, .102, .023));
       parts.push(lamp(outside, side, 'rearCore'+name, 5, rear, .033, .013));
-      parts.push(lamp(outside, side, 'turnSignal'+name, 6, 'turnSignal'+name+'Intensity', .029, .016));
     }
-    geometry = Object.freeze({ parts: parts.map((part) => part.finalize()) });
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < body.positions.length; i++) {
+      const axis = i % 3;
+      min[axis] = Math.min(min[axis], body.positions[i]);
+      max[axis] = Math.max(max[axis], body.positions[i]);
+    }
+    geometry = Object.freeze({
+      parts: parts.map((part) => part.finalize()),
+      bodyPositions: body.positions,
+      bodyBounds: { min, max },
+    });
     return geometry;
   }
 
-  globalThis.parkTrackMarkerGeometry = { config, defaultVisualState, visualState, markerLength, model, zoomScale };
+  globalThis.parkTrackMarkerGeometry = {
+    config, defaultVisualState, visualState, markerLength, model, zoomScale,
+    NavigationMarkerStartup, startupTiming,
+  };
 })();

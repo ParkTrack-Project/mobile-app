@@ -7,10 +7,10 @@ const double userLocationMarkerLogicalSize = 128;
 const double userLocationPointDiameter = 72;
 const double userLocationPointBorderWidth = 6;
 const double userLocationPointInset = 9;
-const Color userLocationMarkerColor = Color(0xFF16905B);
-const Color userLocationArrowColor = Color(0xFF117A4F);
-const Color userLocationAccuracyStrokeColor = Color(0x9916905B);
-const Color userLocationAccuracyFillColor = Color(0x2416905B);
+const Color userLocationMarkerColor = Color(0xFFFF3B30);
+const Color userLocationArrowColor = Color(0xFFD83329);
+const Color userLocationAccuracyStrokeColor = Color(0x99FF3B30);
+const Color userLocationAccuracyFillColor = Color(0x24FF3B30);
 const double userLocationAccuracyStrokeWidth = 2;
 
 class UserLocationMarkerBitmaps {
