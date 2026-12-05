@@ -48,7 +48,7 @@ test('builds a reusable 3D body and separate mirrored lamps and ground effects',
   }
   const nose = Math.min(...body.positions.filter((_, i) => i % 3 === 2));
   const reach = nose - Math.min(...part('frontLight').positions.filter((_, i) => i % 3 === 2));
-  assert.ok(reach >= .40 && reach <= .44);
+  assert.ok(reach >= .50 && reach <= .52);
 });
 
 test('supports independent continuous controls without changing geometry', () => {

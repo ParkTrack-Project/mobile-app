@@ -24,7 +24,7 @@ function string(value) {
 }
 
 int(1); // Format version
-for (const source of markerShaderSources()) string(source);
+for (const source of markerShaderSources({ rearSpillOpacity: 0.44 })) string(source);
 const controls = Object.keys(defaultVisualState);
 int(controls.length);
 for (const name of controls) {
