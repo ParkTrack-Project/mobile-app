@@ -197,7 +197,7 @@ public class YandexMapController implements
       case "setNavigationMarkerVisualState":
         try {
           if (call.arguments != null && navigationMarker == null) {
-            navigationMarker = new NavigationMarkerOverlay(context, mapView.getMapWindow());
+            navigationMarker = new NavigationMarkerOverlay(context, mapView);
             mapContainer.addView(navigationMarker, new FrameLayout.LayoutParams(
                 navigationMarker.cropSize, navigationMarker.cropSize));
           }
@@ -777,7 +777,7 @@ public class YandexMapController implements
     @NonNull CameraUpdateReason cameraUpdateReason,
     boolean finished
   ) {
-    if (navigationMarker != null) navigationMarker.updateProjection(cameraPosition);
+    if (navigationMarker != null) navigationMarker.onCameraPositionChanged(cameraPosition, finished);
     Map<String, Object> arguments = new HashMap<>();
     arguments.put("cameraPosition", Utils.cameraPositionToJson(cameraPosition));
     arguments.put("reason", cameraUpdateReason.ordinal());
