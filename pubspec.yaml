@@ -61,6 +61,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/destination_marker.png
+    - assets/destination_marker.svg
     - assets/navigation_marker.glb
 
 flutter_launcher_icons:
