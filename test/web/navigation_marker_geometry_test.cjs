@@ -32,7 +32,7 @@ test('Android packages the shared geometry at the previous GLB zoom curve', () =
     assert.equal(native.readFloatBE(offset + 4), Math.fround(length));
     offset += 8;
   }
-  for (const ms of [500, 833, 1166, 1499, 1832, 2032, 2365]) {
+  for (const ms of [1000, 1333, 1666, 1999, 2332, 2532, 3032]) {
     assert.equal(native.readInt32BE(offset), ms);
     offset += 4;
   }
@@ -74,11 +74,14 @@ test('builds a reusable 3D body and separate mirrored lamps and ground effects',
   const origin = Math.max(...lightLength) - nose;
   for (const zoom of [17, 18]) {
     const setback = origin * geometry.markerLength(zoom);
-    assert.ok(setback >= 5 && setback <= 6);
+    assert.ok(setback >= 9 && setback <= 10);
   }
   const reach = nose - Math.min(...lightLength);
-  assert.ok(reach >= .25 && reach <= .30);
-  assert.ok(Math.max(...part('frontLight').positions.filter((_, i) => i % 3 === 0)) > .23);
+  assert.ok(Math.abs(reach / .28 - 1.15) < .01);
+  const width = Math.max(...part('frontLight').positions.filter((_, i) => i % 3 === 0));
+  const oldOpening = Math.atan2(.36, .115 + .28);
+  const opening = Math.atan2(width, origin + reach);
+  assert.ok(opening >= 1.15 * oldOpening && opening <= 1.20 * oldOpening);
   assert.equal(mesh.parts.filter((part) => part.kind >= 3).length, 6);
 });
 

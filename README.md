@@ -10,12 +10,14 @@ ParkTrack is a modern mobile application designed to simplify the process of fin
 
 ## Key Features
 
-- **Interactive Map**: Visualize parking spots around you using Yandex Mapkit integration.
-- **Real-time Navigation**: Find the best route to your selected parking spot.
-- **Smart Search**: Search for parking by address or name.
+- **Interactive map** — Browse nearby parking and check availability on Android or in the web app.
+- **Driving navigation** — Preview a route, then follow turn-by-turn guidance with upcoming maneuvers, remaining distance, and estimated arrival time.
+- **Place search** — Find an address or place by name and see where the route will end.
 - **User Authentication**: Secure sign-in and profile management.
 - **Session Management**: Automated handling of expired sessions for enhanced security.
 - **Deep Linking**: Quick access to specific app sections via universal links.
+
+ParkTrack 1.5.0 adds a lighted 3D navigation marker and clearer route guidance. See the [1.5.0 release notes](distribution/releases/1.5.0/github-release-notes.md).
 
 ## Tech Stack
 

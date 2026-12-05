@@ -361,6 +361,12 @@ class _YandexMapState extends State<YandexMap> {
     _controller.complete(controller);
     if (mounted && defaultTargetPlatform == TargetPlatform.android) {
       _navigationMarkerController = controller;
+      if (widget.androidNavigationMarker != null) {
+        // Compile and upload the fixed marker geometry while browsing.
+        unawaited(controller.setAndroidNavigationMarkerVisualState().onError<PlatformException>(
+          (error, _) => debugPrint('Navigation marker prewarm failed: ${error.code}'),
+        ));
+      }
       _updateNavigationMarker();
     }
 
