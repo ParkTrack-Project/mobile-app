@@ -6,10 +6,10 @@
     width: .885,
     pivot: .57,
     clearance: .055,
-    scale: 1.4,
-    frontLightOrigin: .045,
-    frontLightReach: .51,
-    frontLightHalfWidth: .34,
+    // At navigation zooms 17–18 this puts the source 5–6 px behind the nose.
+    frontLightOrigin: .115,
+    frontLightReach: .28,
+    frontLightHalfWidth: .23,
   });
   const zoomScale = [[10, 22.4], [12, 26.6], [13, 30.8], [14, 35],
     [15, 39.2], [16, 43.4], [17, 47.6], [18, 51.8]];
@@ -46,10 +46,10 @@
       const [end, next] = zoomScale[i];
       if (zoom <= end) {
         const [start, length] = zoomScale[i - 1];
-        return config.scale * mix(length, next, Math.max(0, (zoom - start) / (end - start)));
+        return mix(length, next, Math.max(0, (zoom - start) / (end - start)));
       }
     }
-    return config.scale * zoomScale.at(-1)[1];
+    return zoomScale.at(-1)[1];
   }
 
   const tip = [0, 0, .078];

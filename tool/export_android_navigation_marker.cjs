@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 require('../web/navigation_marker_geometry.js');
 const { markerShaderSources } = require('../web/navigation_marker.js');
-const { defaultVisualState, visualState, model, zoomScale } =
+const { defaultVisualState, visualState, model, zoomScale, markerLength } =
   globalThis.parkTrackMarkerGeometry;
 const output = path.join(__dirname, '../third_party/yandex_mapkit-3.4.0/android/src/main/assets/parktrack_marker.bin');
 const chunks = [];
@@ -35,10 +35,9 @@ for (const name of controls) {
   float(visualState(defaultVisualState, { [name]: 100 })[name]);
 }
 int(zoomScale.length);
-// This curve already contains the 40% increase applied to the Android GLB.
-for (const [zoom, length] of zoomScale) {
+for (const [zoom] of zoomScale) {
   float(zoom);
-  float(length);
+  float(markerLength(zoom));
 }
 const { parts } = model();
 int(parts.length);
