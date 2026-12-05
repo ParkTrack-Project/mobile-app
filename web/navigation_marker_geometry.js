@@ -224,5 +224,5 @@
     return geometry;
   }
 
-  globalThis.parkTrackMarkerGeometry = { config, defaultVisualState, visualState, markerLength, model };
+  globalThis.parkTrackMarkerGeometry = { config, defaultVisualState, visualState, markerLength, model, zoomScale };
 })();

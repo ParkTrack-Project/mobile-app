@@ -390,7 +390,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (!kIsWeb) unawaited(_loadNavigationModel());
+    if (!kIsWeb && defaultTargetPlatform != TargetPlatform.android) {
+      unawaited(_loadNavigationModel());
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.initialDestination != null) {
@@ -3592,6 +3594,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 mapObjects: staticMapObjects(),
                 liveMapObjectsListenable: _dynamicMapRevision,
                 liveMapObjectsBuilder: dynamicMapObjects,
+                androidNavigationMarker: () {
+                  if (navState == null) return null;
+                  return AndroidNavigationMarker(
+                    point: _navigationMarkerPoint ?? navState.currentPosition,
+                    heading:
+                        (_navigationHeadingAnimation?.value ??
+                            _navigationHeading(navState)) %
+                        360,
+                  );
+                },
                 nightModeEnabled: isDark,
                 focusRect: nativeFocusRect,
                 onMapCreated: (controller) async {
