@@ -42,6 +42,11 @@ Future<YandexRoute?> requestYandexWebRoute({
     points: points,
     durationSeconds: (value['duration'] as num?)?.toDouble() ?? 0,
     distanceMeters: (value['distance'] as num?)?.toDouble() ?? 0,
+    maneuverPositions: [
+      for (final position
+          in (value['maneuverPositions'] as List? ?? const []).whereType<num>())
+        position.toDouble(),
+    ],
     firstUTurnIndex:
         firstUTurnIndex is int &&
             firstUTurnIndex > 0 &&

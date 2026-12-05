@@ -428,8 +428,18 @@ class _WebMapViewState extends State<WebMapView> {
       'zones': _zoneState(),
       'route': _routeState(),
       'previewLines': _routeLineState(widget.previewLines, dark: isDark),
+      'navigationMapStyle': {
+        'routeWidth': NavigationMapStyle.routeWidth,
+        'routeOutlineWidth': NavigationMapStyle.routeOutlineWidth,
+        'gradientLength': NavigationMapStyle.gradientLength,
+        'arrowOutlineWidth': NavigationMapStyle.arrowOutlineWidth,
+        'arrowFill': _cssColor(Color(NavigationMapStyle.arrowFill)),
+      },
       'previewFallbackColor': _cssColor(
         Color(RouteTraffic.unknown.colorFor(dark: isDark)),
+      ),
+      'previewFallbackOutline': _cssColor(
+        Color(RouteTraffic.unknown.outlineFor(dark: isDark)),
       ),
       ...position,
     };
@@ -484,10 +494,12 @@ class _WebMapViewState extends State<WebMapView> {
         {
           'id': maneuver.id,
           'primary': maneuver.primary,
-          'shaft': _mapCoordinates(maneuver.arrow.shaft),
-          'head': _mapCoordinates([
-            ...maneuver.arrow.head,
-            maneuver.arrow.head.first,
+          'outlineColor': _cssColor(
+            Color(maneuver.arrow.traffic.outlineFor(dark: dark)),
+          ),
+          'outline': _mapCoordinates([
+            ...maneuver.arrow.outline,
+            maneuver.arrow.outline.first,
           ]),
         },
     ],
@@ -579,8 +591,8 @@ class _WebMapViewState extends State<WebMapView> {
   }) => [
     for (final line in lines)
       [
-        line.startSegment,
         _cssColor(Color(line.traffic.colorFor(dark: dark))),
+        _cssColor(Color(line.traffic.outlineFor(dark: dark))),
         _mapCoordinates(line.points),
       ],
   ];
