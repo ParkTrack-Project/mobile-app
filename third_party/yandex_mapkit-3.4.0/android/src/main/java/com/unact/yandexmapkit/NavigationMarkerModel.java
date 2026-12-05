@@ -40,7 +40,8 @@ final class NavigationMarkerModel {
   /** Immutable snapshot shared between the map and render threads. */
   static final class VisualState {
     final float[] values;
-    final float hover, radius, softness, pitch, roll, front, rearLeft, rearRight;
+    final float hover, radius, softness, pitch, roll, internal, rearLeft, rearRight,
+        turnLeft, turnRight;
 
     VisualState(NavigationMarkerModel model, VisualState previous, Map<?, ?> update) {
       values = new float[model.controls.length];
@@ -57,9 +58,11 @@ final class NavigationMarkerModel {
       softness = value(model, "shadowSoftness");
       pitch = value(model, "bodyPitch");
       roll = value(model, "bodyRoll");
-      front = value(model, "frontLightIntensity");
+      internal = value(model, "internalLightIntensity");
       rearLeft = value(model, "rearLightLeftIntensity");
       rearRight = value(model, "rearLightRightIntensity");
+      turnLeft = value(model, "turnSignalLeftIntensity");
+      turnRight = value(model, "turnSignalRightIntensity");
     }
 
     private float value(NavigationMarkerModel model, String name) {
@@ -92,11 +95,14 @@ final class NavigationMarkerModel {
 
   final String vertexSource, fragmentSource;
   final Part[] parts;
+  final Part body;
+  final NavigationMarkerStartup.Timing startupTiming;
+  final float[][] bodyBounds = new float[2][3];
   private final Control[] controls;
   private final float[] zooms, lengths;
 
   private NavigationMarkerModel(DataInputStream data) throws IOException {
-    if (data.readInt() != 1) throw new IOException("Unknown marker resource version");
+    if (data.readInt() != 2) throw new IOException("Unknown marker resource version");
     vertexSource = data.readUTF();
     fragmentSource = data.readUTF();
     controls = new Control[data.readInt()];
@@ -107,8 +113,19 @@ final class NavigationMarkerModel {
       zooms[i] = data.readFloat();
       lengths[i] = data.readFloat();
     }
+    startupTiming = new NavigationMarkerStartup.Timing(data.readInt(), data.readInt(),
+        data.readInt(), data.readInt(), data.readInt(), data.readInt(), data.readInt());
+    for (float[] bound : bodyBounds) {
+      for (int i = 0; i < bound.length; i++) bound[i] = data.readFloat();
+    }
     parts = new Part[data.readInt()];
-    for (int i = 0; i < parts.length; i++) parts[i] = new Part(data);
+    Part bodyPart = null;
+    for (int i = 0; i < parts.length; i++) {
+      parts[i] = new Part(data);
+      if (parts[i].kind == 0) bodyPart = parts[i];
+    }
+    if (bodyPart == null) throw new IOException("Navigation marker body is missing");
+    body = bodyPart;
   }
 
   float length(float zoom) {

@@ -218,6 +218,7 @@ class YandexMapController extends ChangeNotifier {
   /// pitch and roll in radians. Omitted values retain their current settings.
   Future<void> setAndroidNavigationMarkerVisualState({
     double? frontLightIntensity,
+    double? internalLightIntensity,
     double? rearLightLeftIntensity,
     double? rearLightRightIntensity,
     double? turnSignalLeftIntensity,
@@ -232,6 +233,7 @@ class YandexMapController extends ChangeNotifier {
     if (defaultTargetPlatform != TargetPlatform.android) return;
     await _channel.invokeMethod<void>('setNavigationMarkerVisualState', {
       if (frontLightIntensity != null) 'frontLightIntensity': frontLightIntensity,
+      if (internalLightIntensity != null) 'internalLightIntensity': internalLightIntensity,
       if (rearLightLeftIntensity != null) 'rearLightLeftIntensity': rearLightLeftIntensity,
       if (rearLightRightIntensity != null) 'rearLightRightIntensity': rearLightRightIntensity,
       if (turnSignalLeftIntensity != null) 'turnSignalLeftIntensity': turnSignalLeftIntensity,

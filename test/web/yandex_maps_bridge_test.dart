@@ -161,8 +161,8 @@ void main() {
     expect(bridge, contains('camera: { azimuth: cameraAzimuth(azimuth)'));
     expect(bridge, isNot(contains('cameraEmitIntervalMs')));
     expect(bridge, isNot(contains('cameraTimer')));
-    expect(bridge, contains("left:-16px;top:-40px"));
-    expect(bridge, contains('M16 39C13 32'));
+    expect(bridge, contains('left:-16px;top:-35px'));
+    expect(bridge, contains("pin.src = 'assets/assets/destination_marker.png'"));
     expect(bridge, contains('left: -32px'));
     expect(bridge, contains('top: -32px'));
     expect(bridge, contains('width: 64px'));
@@ -175,22 +175,22 @@ void main() {
     expect(bridge, contains('height: 36px'));
     expect(bridge, contains('border: 3px solid'));
     expect(bridge, contains('inset: 4.5px'));
-    expect(bridge, contains('--marker-color: #16905b'));
-    expect(bridge, contains('--arrow-color: #117a4f'));
+    expect(bridge, contains('--marker-color: #ff3b30'));
+    expect(bridge, contains('--arrow-color: #d83329'));
     expect(bridge, contains('entry.userMarkerElement.style.setProperty'));
     expect(bridge, contains('`\${heading - azimuth - 90}deg`'));
   });
 
-  test('renders accuracy as a translucent green geodesic circle', () {
+  test('renders accuracy as the original translucent red geodesic circle', () {
     expect(bridge, contains('function accuracyCircleCoordinates('));
     expect(bridge, contains('const segments = 48'));
     expect(bridge, contains('state.user[3]'));
     expect(bridge, contains("type: 'Polygon'"));
-    expect(bridge, contains("color: 'rgba(22, 144, 91, 0.60)', width: 2"));
-    expect(bridge, contains("fill: 'rgba(22, 144, 91, 0.14)'"));
+    expect(bridge, contains("color: 'rgba(255, 59, 48, 0.60)', width: 2"));
+    expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.20'));
+    expect(indexHtml, contains('yandex_maps.js?v=3.21'));
   });
 
   test('updates moving markers without rebuilding parking zones', () {

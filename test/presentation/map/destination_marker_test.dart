@@ -6,21 +6,26 @@ import 'package:mobile/presentation/screens/map/widgets/destination_marker.dart'
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('destination marker is a bottom-anchored high-resolution pin', () async {
+  test('the high-resolution destination pin is anchored at its tip', () async {
     final bytes = await buildDestinationPinBitmap();
     final codec = await ui.instantiateImageCodec(bytes);
     final frame = await codec.getNextFrame();
 
     expect(destinationMarkerAnchor.dx, 0.5);
-    expect(destinationMarkerAnchor.dy, 1);
+    expect(destinationMarkerAnchor.dy, 35 / 40);
     expect(frame.image.width, destinationMarkerSize.width);
     expect(frame.image.height, destinationMarkerSize.height);
     final pixels = await frame.image.toByteData(
       format: ui.ImageByteFormat.rawRgba,
     );
-    final centerAlpha = pixels!.getUint8(
-      ((27 * frame.image.width + 32) * 4) + 3,
-    );
-    expect(centerAlpha, 255);
+    int alpha(int x, int y) =>
+        pixels!.getUint8(((y * frame.image.width + x) * 4) + 3);
+    expect(alpha(64, 53), 255);
+    expect(alpha(64, 138), greaterThan(200));
+    expect(alpha(64, 141), lessThan(150));
+    expect(alpha(1, 1), 0);
+    expect(frame.image.width * destinationMarkerScale, 32);
+    frame.image.dispose();
+    codec.dispose();
   });
 }
