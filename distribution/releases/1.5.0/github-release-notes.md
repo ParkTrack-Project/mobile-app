@@ -4,6 +4,7 @@ ParkTrack 1.5.0 improves in-app driving navigation and makes routes easier to re
 
 ## What's new
 
+- A compact emerald 3D marker shows your position and heading during navigation.
 - The location arrow moves smoothly between fixes when the car is moving. At stops, it keeps the last direction of travel.
 - Use **My location** to return to the route or switch between heading-up and north-up views. The map resumes following seven seconds after manual interaction.
 - The map marks visible upcoming maneuvers and emphasizes the next one. The maneuver card has a larger arrow and distance.

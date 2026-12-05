@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart'
     show
         TargetPlatform,
@@ -44,6 +43,7 @@ import 'widgets/destination_marker.dart';
 import 'widgets/location_follow_icon.dart';
 import 'widgets/map_bottom_panel_switcher.dart';
 import 'widgets/map_compass_button.dart';
+import 'widgets/navigation_marker.dart';
 import 'widgets/navigation_overlay.dart'
     show NavigationTurnCard, NavigationBottomBar, NavigationSpeed;
 import 'widgets/wifi_location_hint.dart';
@@ -279,6 +279,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   bool _navigationFrameScheduled = false;
   AnimationController? _navigationMarkerAnimation;
   Point? _navigationMarkerPoint;
+  AnimationController? _navigationHeadingAnimation;
+  double? _navigationHeadingTarget;
   List<Point> _navigationMotionPath = const [];
   List<Point> _navigationTrail = const [];
   YandexRoute? _lastRequestedRoute;
@@ -307,7 +309,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   String? _zoneFetchInFlightBbox;
   UserLocationMarkerBitmaps? _userLocationMarkerBitmaps;
   PlacemarkIcon? _destinationPinIcon;
-  PlacemarkIcon? _navArrowIcon;
+  PlacemarkIcon? _navigationModel;
   PlacemarkIcon? _managedUserLocationIcon;
   double? _userLocationMarkerDpr;
   bool _markerBitmapsLoading = false;
@@ -388,6 +390,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (!kIsWeb) unawaited(_loadNavigationModel());
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.initialDestination != null) {
@@ -415,18 +418,31 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
   }
 
+  Future<void> _loadNavigationModel() async {
+    try {
+      final zoomLengths = await loadNavigationMarkerScale();
+      if (!mounted) return;
+      setState(() {
+        _navigationModel = PlacemarkIcon.model(
+          assetName: navigationMarkerAsset,
+          zoomLengths: zoomLengths,
+        );
+      });
+    } catch (error, stackTrace) {
+      debugPrint('Failed to prepare the navigation model: $error\n$stackTrace');
+    }
+  }
+
   Future<void> _loadMarkerBitmaps(double devicePixelRatio) async {
     _markerBitmapsLoading = true;
     try {
       final bitmaps = await Future.wait<Object>([
         buildDestinationPinBitmap(),
-        _buildNavArrowBitmap(devicePixelRatio),
         buildUserLocationMarkerBitmaps(devicePixelRatio: devicePixelRatio),
       ]);
       if (!mounted) return;
       final destinationPinBytes = bitmaps[0] as Uint8List;
-      final navArrowBytes = bitmaps[1] as Uint8List;
-      final userLocationMarkerBitmaps = bitmaps[2] as UserLocationMarkerBitmaps;
+      final userLocationMarkerBitmaps = bitmaps[1] as UserLocationMarkerBitmaps;
       setState(() {
         _userLocationMarkerBitmaps = userLocationMarkerBitmaps;
         _destinationPinIcon = PlacemarkIcon.single(
@@ -435,13 +451,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
             anchor: destinationMarkerAnchor,
             zIndex: 10,
             scale: 1,
-          ),
-        );
-        _navArrowIcon = PlacemarkIcon.single(
-          PlacemarkIconStyle(
-            image: BitmapDescriptor.fromBytes(navArrowBytes),
-            anchor: const Offset(0.5, 0.5),
-            rotationType: RotationType.rotate,
           ),
         );
         _managedUserLocationIcon = PlacemarkIcon.single(
@@ -514,6 +523,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _navigationFollowTimer?.cancel();
     _navigationCameraTransition?.cancel();
     _navigationMarkerAnimation?.dispose();
+    _navigationHeadingAnimation?.dispose();
     _compassAzimuth.dispose();
     _dynamicMapRevision.dispose();
     _drivingSession?.close();
@@ -795,6 +805,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (kIsWeb) {
       setState(() {});
     } else {
+      if (nav != null) _animateNavigationHeading(_navigationHeading(nav));
       _dynamicMapRevision.value++;
     }
     if (nav == null) {
@@ -1215,38 +1226,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
     animation.forward();
   }
 
-  Future<Uint8List> _buildNavArrowBitmap(double dpr) async {
-    const size = 56.0;
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder)..scale(dpr);
-    final arrow = Path()
-      ..moveTo(28, 6)
-      ..lineTo(48, 47)
-      ..lineTo(28, 39)
-      ..lineTo(8, 47)
-      ..close();
-    canvas.drawPath(
-      arrow.shift(const Offset(0, 2)),
-      Paint()
-        ..color = const Color(0x66000000)
-        ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 3),
+  void _animateNavigationHeading(double target) {
+    if (_navigationHeadingTarget == target) return;
+    _navigationHeadingTarget = target;
+    final animation = _navigationHeadingAnimation ??=
+        AnimationController.unbounded(vsync: this, value: target)
+          ..addListener(() => _dynamicMapRevision.value++);
+    final delta = (target - animation.value + 180) % 360 - 180;
+    if (delta == 0) return;
+    animation.animateTo(
+      animation.value + delta,
+      duration: const Duration(milliseconds: 150),
+      curve: Curves.easeOut,
     );
-    canvas.drawPath(arrow, Paint()..color = const Color(0xff126d58));
-    canvas.drawPath(
-      arrow,
-      Paint()
-        ..color = Colors.white
-        ..style = ui.PaintingStyle.stroke
-        ..strokeWidth = 3
-        ..strokeJoin = ui.StrokeJoin.round,
-    );
-    final picture = recorder.endRecording();
-    final pixels = (size * dpr).round();
-    final image = await picture.toImage(pixels, pixels);
-    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    picture.dispose();
-    return byteData!.buffer.asUint8List();
   }
 
   bool _updateManeuverZoom(double zoom) {
@@ -2939,6 +2931,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _navigationCameraTransition?.cancel();
         _navigationMarkerAnimation?.dispose();
         _navigationMarkerAnimation = null;
+        _navigationHeadingAnimation?.dispose();
+        _navigationHeadingAnimation = null;
+        _navigationHeadingTarget = null;
         _navigationMarkerPoint = null;
         _navigationMotionPath = const [];
         _navigationTrail = const [];
@@ -2956,6 +2951,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         }
         return;
       }
+      if (!kIsWeb) _animateNavigationHeading(_navigationHeading(nav));
       if (prev?.fixId != nav.fixId ||
           prev?.currentPosition != nav.currentPosition ||
           !identical(prev?.route, nav.route)) {
@@ -3307,16 +3303,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
             _navigationTrail,
             navState!.lines.first.traffic,
           ),
-        if (isNavigating && _navArrowIcon != null)
+        if (isNavigating && _navigationModel != null)
           PlacemarkMapObject(
             mapId: const MapObjectId('nav_arrow'),
             point: _navigationMarkerPoint ?? navState.currentPosition,
-            direction: _navigationFollowing && _navigationHeadingUp
-                ? _currentAzimuth
-                : _navigationHeading(navState),
+            direction: (_navigationHeadingAnimation?.value ??
+                    _navigationHeading(navState)) %
+                360,
             zIndex: 51,
             opacity: 1.0,
-            icon: _navArrowIcon,
+            icon: _navigationModel,
           ),
         if (_destinationPinIcon != null &&
             (destination != null || navState?.route.isNotEmpty == true))

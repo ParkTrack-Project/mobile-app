@@ -188,7 +188,7 @@ void main() {
     expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.16'));
+    expect(indexHtml, contains('yandex_maps.js?v=3.19'));
   });
 
   test('updates moving markers without rebuilding parking zones', () {
