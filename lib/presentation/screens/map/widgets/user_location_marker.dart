@@ -7,10 +7,10 @@ const double userLocationMarkerLogicalSize = 128;
 const double userLocationPointDiameter = 72;
 const double userLocationPointBorderWidth = 6;
 const double userLocationPointInset = 9;
-const Color userLocationMarkerColor = Color(0xFFFF3B30);
-const Color userLocationArrowColor = Color(0xFFD83329);
-const Color userLocationAccuracyStrokeColor = Color(0x99FF3B30);
-const Color userLocationAccuracyFillColor = Color(0x24FF3B30);
+const Color userLocationMarkerColor = Color(0xFF16905B);
+const Color userLocationArrowColor = Color(0xFF117A4F);
+const Color userLocationAccuracyStrokeColor = Color(0x9916905B);
+const Color userLocationAccuracyFillColor = Color(0x2416905B);
 const double userLocationAccuracyStrokeWidth = 2;
 
 class UserLocationMarkerBitmaps {
@@ -80,7 +80,7 @@ void _drawArrow(Canvas canvas) {
 void _drawPoint(Canvas canvas, Offset center) {
   const outerRadius = userLocationPointDiameter / 2;
   const innerWhiteRadius = outerRadius - userLocationPointBorderWidth;
-  const redRadius = innerWhiteRadius - userLocationPointInset;
+  const fillRadius = innerWhiteRadius - userLocationPointInset;
 
   // The original CSS shadow is doubled with the rest of the marker.
   canvas.drawCircle(
@@ -107,23 +107,23 @@ void _drawPoint(Canvas canvas, Offset center) {
 
   canvas.drawCircle(
     center + const Offset(0, 2),
-    redRadius,
+    fillRadius,
     Paint()
       ..color = const Color(0x2E000000)
       ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 2),
   );
   canvas.drawCircle(
     center,
-    redRadius,
+    fillRadius,
     Paint()..color = userLocationMarkerColor,
   );
 
   final highlight = Paint()
     ..shader = ui.Gradient.radial(
       center - const Offset(8, 10),
-      redRadius,
+      fillRadius,
       const [Color(0x52FFFFFF), Color(0x00FFFFFF)],
       const [0, 1],
     );
-  canvas.drawCircle(center, redRadius, highlight);
+  canvas.drawCircle(center, fillRadius, highlight);
 }

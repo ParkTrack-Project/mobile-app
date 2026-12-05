@@ -22,7 +22,7 @@
     return program;
   }
 
-  function markerShaderSources({ rearSpillOpacity = 0.65 } = {}) {
+  function markerShaderSources() {
     return [`
       attribute vec3 aPosition, aNormal;
       attribute vec2 aUv;
@@ -59,13 +59,13 @@
         vLocal = aPosition;
       }`, `
       precision mediump float;
-      uniform float uKind, uStrength, uSoftness, uHover;
+      uniform float uKind, uStrength, uSoftness, uHover, uFrontIntensity;
       uniform vec3 uViewDirection;
       uniform vec2 uRearIntensity;
       varying vec2 vUv;
       varying vec3 vNormal, vLocal;
       void main() {
-        const vec3 red = vec3(1.0, 0.15, 0.095);
+        const vec3 red = vec3(1.0, .185, .135);
         float r = length(vUv);
         float alpha = uStrength;
         vec3 color = red;
@@ -76,33 +76,49 @@
           float bevel = smoothstep(1.05, 2.0, vUv.y);
           float lengthwise = clamp(vLocal.z + ${config.pivot}, 0.0, 1.0);
           float left = smoothstep(-0.025, 0.025, -vLocal.x);
-          vec3 emerald = mix(vec3(0.006, 0.305, 0.176), vec3(0.014, 0.405, 0.253), left);
-          float nose = exp(-12.0 * pow(lengthwise, 1.50));
-          emerald = mix(emerald, vec3(0.39, 0.85, 0.53), nose);
+          vec3 emerald = mix(vec3(.017, .351, .205), vec3(.034, .447, .270), left);
           float diffuse = max(dot(n, key), 0.0);
           float satin = pow(max(dot(n, normalize(key + uViewDirection)), 0.0), 16.0);
           emerald *= 0.76 + 0.34 * diffuse;
           emerald += vec3(0.018, 0.13, 0.073) * satin * (1.0 - 0.5*lengthwise);
-          color = mix(emerald, vec3(0.005, 0.112, 0.062) * (0.78 + 0.58*diffuse), rear);
+          color = mix(emerald, vec3(.012, .139, .086) * (.78 + .58*diffuse), rear);
           color *= 1.0 - 0.48*bevel;
+          // Diffusion through the tinted shell keeps the incandescent source inside the nose.
+          float diffusion = exp(-10.0 * pow(lengthwise, 1.43) - 25.0*vLocal.x*vLocal.x);
+          color = mix(color, vec3(.49, .96, .72), .90*uFrontIntensity*diffusion);
           vec2 lampDelta = (vec2(abs(vLocal.x), lengthwise) - vec2(.38, .97)) * vec2(12., 15.);
           float rearPower = vLocal.x < 0.0 ? uRearIntensity.x : uRearIntensity.y;
-          color = mix(color, vec3(.67, .10, .026),
-            .44*rearPower*exp(-dot(lampDelta,lampDelta)));
+          color = mix(color, vec3(.76, .12, .077),
+            .52*rearPower*exp(-dot(lampDelta,lampDelta)));
         } else if (uKind == 1.0) {
-          color = vec3(0.0);
+          color = vec3(.014, .028, .023);
           alpha *= (1.0-smoothstep(1.0-max(uSoftness,.01), 1.0, r)) *
             (1.0 - .29*r) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
         } else if (uKind == 2.0 || uKind == 3.0) {
-          if (uKind == 2.0) color = vec3(1.0);
-          alpha *= (uKind == 2.0 ? .85 : ${rearSpillOpacity}) * exp(-2.2*r*r) *
-            (1.0-smoothstep(.35, 1.0, r)) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
-        } else if (uKind == 4.0) {
-          alpha *= .5 * pow(max(0.0, 1.0-abs(vUv.x)), 1.55) * sin(3.14159*vUv.y);
+          if (uKind == 2.0) {
+            color = vec3(.964, 1.0, .974);
+            float width = mix(1.0, .53, .5 + .5*vUv.y);
+            r = length(vec2(vUv.x / width, vUv.y));
+            alpha *= .93 * exp(-1.9*r*r) * (1.0-smoothstep(.30, 1.0, r));
+          } else {
+            alpha *= .53 * exp(-2.6*r*r) * (1.0-smoothstep(.36, 1.0, r));
+          }
+          alpha /= 1.0 + 2.0*max(0.0,uHover-${config.clearance});
+        } else if (uKind == 4.0 || uKind == 5.0) {
+          vec2 uv = vec2(vUv.x, 2.0*vUv.y - 1.0);
+          float lampRadius = length(uv);
+          if (uKind == 4.0) {
+            alpha *= .64 * exp(-2.9*lampRadius*lampRadius) *
+              (1.0-smoothstep(.44, 1.0, lampRadius));
+          } else {
+            float core = 1.0-smoothstep(.1, .85, length(vec2(1.25*(uv.x+.06), 1.34*uv.y)));
+            color = mix(red, vec3(1.0, .88, .78), core);
+            alpha *= 1.0-smoothstep(.68, 1.0, lampRadius);
+          }
         } else {
           float cross = abs(vUv.x - .02);
           float core = 1.0-smoothstep(.22, .65, cross);
-          color = mix(uKind == 5.0 ? red : vec3(1.0,.48,.025), vec3(1.,.98,.93), core);
+          color = mix(vec3(1.0,.48,.025), vec3(1.,.98,.93), core);
           alpha *= (1.0-smoothstep(.78,1.0,abs(vUv.x))) *
             smoothstep(0.0,.065,vUv.y) * (1.0-smoothstep(.92,1.0,vUv.y));
         }
@@ -124,7 +140,7 @@
       this.uniforms = Object.fromEntries([
         'uViewProjection', 'uAnchor', 'uHeading', 'uNorthSign', 'uScale', 'uCrop',
         'uViewDirection', 'uPitch', 'uRoll', 'uAttached', 'uHover', 'uKind', 'uRadius',
-        'uStrength', 'uSoftness', 'uRearIntensity',
+        'uStrength', 'uSoftness', 'uRearIntensity', 'uFrontIntensity',
       ].map((name) => [name, gl.getUniformLocation(this.program, name)]));
       this.attributes = ['aPosition', 'aNormal', 'aUv'].map((name) =>
         gl.getAttribLocation(this.program, name));
@@ -157,7 +173,8 @@
       const tilted = bodyPitch !== 0 || bodyRoll !== 0;
       const side = Math.max(tilted ? .67 : .58, shadowRadius);
       return {
-        min: [-side, tilted ? Math.min(0, hoverHeight-.67) : 0, -Math.max(.85, shadowRadius-.11)],
+        min: [-side, tilted ? Math.min(0, hoverHeight-.67) : 0,
+          -Math.max(config.pivot-config.frontLightCenter+config.frontLightLength, shadowRadius-.11)],
         max: [side, hoverHeight + (tilted ? .67 : .31), Math.max(.67, shadowRadius+.11)],
       };
     }
@@ -193,6 +210,7 @@
       gl.uniform1f(u.uRadius, state.shadowRadius);
       gl.uniform1f(u.uSoftness, state.shadowSoftness);
       gl.uniform2f(u.uRearIntensity, state.rearLightLeftIntensity, state.rearLightRightIntensity);
+      gl.uniform1f(u.uFrontIntensity, state.frontLightIntensity);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
       gl.blendEquation(gl.FUNC_ADD);

@@ -20,13 +20,13 @@ void main() {
     expect(marker.scale, 0.5);
   });
 
-  test('pin bitmap matches the doubled white and red circles', () async {
+  test('pin bitmap matches the doubled white and green circles', () async {
     final marker = await buildUserLocationMarkerBitmaps(devicePixelRatio: 1);
     final image = await _decode(marker.pin);
     final pixels = await _pixels(image);
 
-    expect(_pixel(pixels, image.width, 64, 64), _isCloseToColor(0xFFFF3B30));
-    expect(_pixel(pixels, image.width, 82, 64), _isCloseToColor(0xFFFF3B30));
+    expect(_pixel(pixels, image.width, 64, 64), _isCloseToColor(0xFF16905B));
+    expect(_pixel(pixels, image.width, 82, 64), _isCloseToColor(0xFF16905B));
     expect(_pixel(pixels, image.width, 88, 64), _isCloseToColor(0xFFFFFFFF));
     expect(_pixel(pixels, image.width, 90, 64), _isCloseToColor(0xFFFFFFFF));
     expect(_pixel(pixels, image.width, 98, 64), _isCloseToColor(0xFFFFFFFF));
@@ -43,12 +43,12 @@ void main() {
     expect(_alpha(_pixel(pinPixels, pin.width, 64, 16)), lessThanOrEqualTo(2));
     expect(
       _pixel(arrowPixels, arrow.width, 64, 16),
-      _isCloseToColor(0xFFD83329),
+      _isCloseToColor(0xFF117A4F),
     );
     expect(_alpha(_pixel(arrowPixels, arrow.width, 64, 4)), greaterThan(20));
     expect(
       _pixel(arrowPixels, arrow.width, 64, 100),
-      isNot(_isCloseToColor(0xFFD83329)),
+      isNot(_isCloseToColor(0xFF117A4F)),
     );
   });
 
@@ -293,10 +293,10 @@ void main() {
     );
   });
 
-  test('accuracy fill is red and more transparent than its stroke', () {
-    expect(_red(userLocationAccuracyFillColor), 255);
-    expect(_green(userLocationAccuracyFillColor), 59);
-    expect(_blue(userLocationAccuracyFillColor), 48);
+  test('accuracy fill is green and more transparent than its stroke', () {
+    expect(_red(userLocationAccuracyFillColor), 22);
+    expect(_green(userLocationAccuracyFillColor), 144);
+    expect(_blue(userLocationAccuracyFillColor), 91);
     expect(
       _alpha(userLocationAccuracyFillColor),
       lessThan(_alpha(userLocationAccuracyStrokeColor)),
