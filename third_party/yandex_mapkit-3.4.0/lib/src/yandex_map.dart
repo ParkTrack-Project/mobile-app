@@ -1,5 +1,16 @@
 part of yandex_mapkit;
 
+/// Geographic pose for ParkTrack's Android navigation overlay.
+class AndroidNavigationMarker extends Equatable {
+  const AndroidNavigationMarker({required this.point, required this.heading});
+
+  final Point point;
+  final double heading;
+
+  @override
+  List<Object> get props => [point, heading];
+}
+
 /// Android specific settings for [YandexMap].
 class AndroidYandexMap {
   /// Whether to render [YandexMap] with a [AndroidViewSurface] to build the Google Maps widget.
@@ -21,6 +32,7 @@ class YandexMap extends StatefulWidget {
     this.mapObjects = const [],
     this.liveMapObjectsListenable,
     this.liveMapObjectsBuilder,
+    this.androidNavigationMarker,
     this.tiltGesturesEnabled = true,
     this.zoomGesturesEnabled = true,
     this.rotateGesturesEnabled = true,
@@ -59,6 +71,10 @@ class YandexMap extends StatefulWidget {
   /// Builds the frequently changing map objects when
   /// [liveMapObjectsListenable] notifies its listeners.
   final List<MapObject> Function()? liveMapObjectsBuilder;
+
+  /// Samples ParkTrack's Android overlay pose on live map updates.
+  /// A null pose hides the overlay.
+  final AndroidNavigationMarker? Function()? androidNavigationMarker;
 
   /// Enable tilt gestures, such as parallel pan with two fingers.
   final bool tiltGesturesEnabled;
@@ -137,6 +153,8 @@ class _YandexMapState extends State<YandexMap> {
   late _YandexMapOptions _yandexMapOptions;
   List<MapObject> _liveMapObjects = const [];
   MapObjectCollection? _creationMapObjectCollection;
+  AndroidNavigationMarker? _lastNavigationMarker;
+  YandexMapController? _navigationMarkerController;
 
   /// Root object which contains all [MapObject] which were added to the map by user
   final MapObjectCollection _rootMapObjectCollection = MapObjectCollection(
@@ -215,6 +233,7 @@ class _YandexMapState extends State<YandexMap> {
   }
 
   void _updateMapObjects() async {
+    _updateNavigationMarker();
     final previousMapObjects = _mapObjectCollection;
     _staticMapObjects = widget.mapObjects;
     _liveMapObjects = _buildLiveMapObjects();
@@ -238,6 +257,7 @@ class _YandexMapState extends State<YandexMap> {
   }
 
   void _updateLiveMapObjects() async {
+    _updateNavigationMarker();
     final updatedLiveMapObjects = _buildLiveMapObjects();
     final updates = MapObjectUpdates<MapObject>.from(
       _liveMapObjects.toSet(),
@@ -254,6 +274,15 @@ class _YandexMapState extends State<YandexMap> {
 
     // ignore: unawaited_futures
     controller._updateMapObjects(_wrapRootMapObjectUpdates(updates));
+  }
+
+  void _updateNavigationMarker() {
+    final controller = _navigationMarkerController;
+    if (controller == null) return;
+    final marker = widget.androidNavigationMarker?.call();
+    if (_lastNavigationMarker == marker) return;
+    _lastNavigationMarker = marker;
+    unawaited(controller._setNavigationMarker(marker));
   }
 
   bool _hasChanges<T extends MapObject>(MapObjectUpdates<T> updates) {
@@ -330,6 +359,10 @@ class _YandexMapState extends State<YandexMap> {
     final controller = await YandexMapController._init(id, this);
 
     _controller.complete(controller);
+    if (mounted && defaultTargetPlatform == TargetPlatform.android) {
+      _navigationMarkerController = controller;
+      _updateNavigationMarker();
+    }
 
     final creationMapObjectCollection = _creationMapObjectCollection;
     if (creationMapObjectCollection != null &&

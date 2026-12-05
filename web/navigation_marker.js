@@ -22,8 +22,8 @@
     return program;
   }
 
-  function createMarkerProgram(gl) {
-    return createProgram(gl, `
+  function markerShaderSources({ rearSpillOpacity = 0.65 } = {}) {
+    return [`
       attribute vec3 aPosition, aNormal;
       attribute vec2 aUv;
       uniform mat4 uViewProjection;
@@ -95,7 +95,7 @@
             (1.0 - .29*r) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
         } else if (uKind == 2.0 || uKind == 3.0) {
           if (uKind == 2.0) color = vec3(1.0);
-          alpha *= (uKind == 2.0 ? .85 : .65) * exp(-2.2*r*r) *
+          alpha *= (uKind == 2.0 ? .85 : ${rearSpillOpacity}) * exp(-2.2*r*r) *
             (1.0-smoothstep(.35, 1.0, r)) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
         } else if (uKind == 4.0) {
           alpha *= .5 * pow(max(0.0, 1.0-abs(vUv.x)), 1.55) * sin(3.14159*vUv.y);
@@ -108,7 +108,11 @@
         }
         alpha = clamp(alpha, 0.0, 1.0);
         gl_FragColor = vec4(color*alpha, alpha);
-      }`);
+      }`];
+  }
+
+  function createMarkerProgram(gl) {
+    return createProgram(gl, ...markerShaderSources());
   }
 
   class MarkerMesh {
@@ -529,5 +533,9 @@
     };
   }
 
-  window.parkTrackNavigationMarker = { createLayer, MarkerMesh, markerLength };
+  if (typeof window !== 'undefined') {
+    window.parkTrackNavigationMarker = { createLayer, MarkerMesh, markerLength };
+  } else {
+    module.exports = { markerShaderSources };
+  }
 })();
