@@ -2,6 +2,7 @@ package com.unact.yandexmapkit;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.PointF;
 
 import androidx.annotation.NonNull;
 
@@ -14,15 +15,19 @@ import com.yandex.mapkit.map.MapObject;
 import com.yandex.mapkit.map.MapObjectCollection;
 import com.yandex.mapkit.map.MapObjectDragListener;
 import com.yandex.mapkit.map.MapObjectTapListener;
+import com.yandex.mapkit.map.Model;
+import com.yandex.mapkit.map.ModelStyle;
 import com.yandex.mapkit.map.PlacemarkMapObject;
 import com.yandex.mapkit.map.RotationType;
 import com.yandex.mapkit.map.TextStyle;
 import com.yandex.runtime.image.ImageProvider;
+import com.yandex.runtime.DataProviderWithId;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -36,6 +41,7 @@ public class PlacemarkMapObjectController
   private final boolean internallyControlled;
   public final PlacemarkMapObject placemark;
   private boolean consumeTapEvents = false;
+  private boolean usesModel = false;
   private final WeakReference<YandexMapController> controller;
   public final String id;
 
@@ -134,6 +140,16 @@ public class PlacemarkMapObjectController
 
     String iconType = ((String) icon.get("type"));
 
+    if (iconType.equals("model")) {
+      setModel((String) icon.get("assetName"), (List<List<Double>>) icon.get("zoomLengths"));
+      usesModel = true;
+      return;
+    }
+    if (usesModel) {
+      placemark.setScaleFunction(null);
+      usesModel = false;
+    }
+
     if (iconType.equals("single")) {
       Map<String, Object> style = ((Map<String, Object>) icon.get("style"));
       Map<String, Object> image = ((Map<String, Object>) style.get("image"));
@@ -153,6 +169,38 @@ public class PlacemarkMapObjectController
         compositeIcon.setIcon(name, getIconImage(image), getIconStyle(style));
       }
     }
+  }
+
+  private void setModel(String assetName, List<List<Double>> zoomLengths) {
+    android.content.Context context = controller.get().context.getApplicationContext();
+    String assetKey = FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(assetName);
+    List<PointF> scale = new ArrayList<>(zoomLengths.size());
+    for (List<Double> point : zoomLengths) {
+      scale.add(new PointF(point.get(0).floatValue(), point.get(1).floatValue()));
+    }
+    Model model = placemark.useModel();
+    model.setModelStyle(new ModelStyle()
+      .setUnitType(ModelStyle.UnitType.UNIT)
+      .setRenderMode(ModelStyle.RenderMode.USER_MODEL)
+      .setScale(1f));
+    placemark.setScaleFunction(scale);
+    model.setData(new DataProviderWithId() {
+      @Override public String providerId() { return assetKey; }
+
+      @Override public byte[] load() {
+        try (InputStream stream = context.getAssets().open(assetKey);
+             ByteArrayOutputStream data = new ByteArrayOutputStream()) {
+          byte[] buffer = new byte[8192];
+          for (int length; (length = stream.read(buffer)) != -1;) {
+            data.write(buffer, 0, length);
+          }
+          return data.toByteArray();
+        } catch (IOException failure) {
+          android.util.Log.e("YandexMapKit", "Unable to load " + assetKey, failure);
+          return new byte[0];
+        }
+      }
+    }, () -> {});
   }
 
   @SuppressWarnings({"unchecked", "ConstantConditions"})
