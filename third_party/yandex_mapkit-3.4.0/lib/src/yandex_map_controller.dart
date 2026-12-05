@@ -206,6 +206,45 @@ class YandexMapController extends ChangeNotifier {
   Future<void> setNightModeEnabled(bool enabled) =>
     _updateMapOptions({'nightModeEnabled': enabled});
 
+  Future<void> _setNavigationMarker(AndroidNavigationMarker? marker) =>
+    _channel.invokeMethod<void>('setNavigationMarker', marker == null ? null : {
+      'latitude': marker.point.latitude,
+      'longitude': marker.point.longitude,
+      'heading': marker.heading,
+    });
+
+  /// Updates independent visual controls for the Android navigation marker.
+  /// Intensities range from 0 to 1. Heights and radius are in body lengths,
+  /// pitch and roll in radians. Omitted values retain their current settings.
+  Future<void> setAndroidNavigationMarkerVisualState({
+    double? frontLightIntensity,
+    double? rearLightLeftIntensity,
+    double? rearLightRightIntensity,
+    double? turnSignalLeftIntensity,
+    double? turnSignalRightIntensity,
+    double? hoverHeight,
+    double? shadowOpacity,
+    double? shadowRadius,
+    double? shadowSoftness,
+    double? bodyPitch,
+    double? bodyRoll,
+  }) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    await _channel.invokeMethod<void>('setNavigationMarkerVisualState', {
+      if (frontLightIntensity != null) 'frontLightIntensity': frontLightIntensity,
+      if (rearLightLeftIntensity != null) 'rearLightLeftIntensity': rearLightLeftIntensity,
+      if (rearLightRightIntensity != null) 'rearLightRightIntensity': rearLightRightIntensity,
+      if (turnSignalLeftIntensity != null) 'turnSignalLeftIntensity': turnSignalLeftIntensity,
+      if (turnSignalRightIntensity != null) 'turnSignalRightIntensity': turnSignalRightIntensity,
+      if (hoverHeight != null) 'hoverHeight': hoverHeight,
+      if (shadowOpacity != null) 'shadowOpacity': shadowOpacity,
+      if (shadowRadius != null) 'shadowRadius': shadowRadius,
+      if (shadowSoftness != null) 'shadowSoftness': shadowSoftness,
+      if (bodyPitch != null) 'bodyPitch': bodyPitch,
+      if (bodyRoll != null) 'bodyRoll': bodyRoll,
+    });
+  }
+
   /// Changes current map options
   Future<void> _updateMapOptions(Map<String, dynamic> options) async {
     final nightMode = options['nightModeEnabled'] as bool?;

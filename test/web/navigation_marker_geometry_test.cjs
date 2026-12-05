@@ -1,9 +1,20 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 require('../../web/navigation_marker_geometry.js');
 const geometry = globalThis.parkTrackMarkerGeometry;
+
+test('Android packages the shared geometry and keeps the already enlarged GLB zoom curve', () => {
+  const root = path.join(__dirname, '../..');
+  execFileSync(process.execPath, ['tool/export_android_navigation_marker.cjs', '--check'], { cwd: root });
+  const glb = readFileSync(path.join(root, 'assets/navigation_marker.glb'));
+  const metadata = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  assert.deepEqual(geometry.zoomScale, metadata.extras.zoomLengths);
+});
 
 test('keeps the existing zoom curve and increases every target by 40 percent', () => {
   const baseline = [[10, 22.4], [12, 26.6], [13, 30.8], [14, 35],
