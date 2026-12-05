@@ -469,8 +469,8 @@
     style.textContent = `
       .parktrack-user-location {
         --heading: -90deg;
-        --marker-color: #ff3b30;
-        --arrow-color: #d83329;
+        --marker-color: #16905b;
+        --arrow-color: #117a4f;
         position: absolute;
         left: -32px;
         top: -32px;
@@ -943,8 +943,8 @@
         ]],
       },
       style: {
-        stroke: [{ color: 'rgba(255, 59, 48, 0.60)', width: 2 }],
-        fill: 'rgba(255, 59, 48, 0.14)',
+        stroke: [{ color: 'rgba(22, 144, 91, 0.60)', width: 2 }],
+        fill: 'rgba(22, 144, 91, 0.14)',
       },
     };
   }

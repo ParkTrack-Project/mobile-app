@@ -175,20 +175,22 @@ void main() {
     expect(bridge, contains('height: 36px'));
     expect(bridge, contains('border: 3px solid'));
     expect(bridge, contains('inset: 4.5px'));
+    expect(bridge, contains('--marker-color: #16905b'));
+    expect(bridge, contains('--arrow-color: #117a4f'));
     expect(bridge, contains('entry.userMarkerElement.style.setProperty'));
     expect(bridge, contains('`\${heading - azimuth - 90}deg`'));
   });
 
-  test('renders accuracy as a translucent red geodesic circle', () {
+  test('renders accuracy as a translucent green geodesic circle', () {
     expect(bridge, contains('function accuracyCircleCoordinates('));
     expect(bridge, contains('const segments = 48'));
     expect(bridge, contains('state.user[3]'));
     expect(bridge, contains("type: 'Polygon'"));
-    expect(bridge, contains("color: 'rgba(255, 59, 48, 0.60)', width: 2"));
-    expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
+    expect(bridge, contains("color: 'rgba(22, 144, 91, 0.60)', width: 2"));
+    expect(bridge, contains("fill: 'rgba(22, 144, 91, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.19'));
+    expect(indexHtml, contains('yandex_maps.js?v=3.20'));
   });
 
   test('updates moving markers without rebuilding parking zones', () {
