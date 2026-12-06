@@ -7,6 +7,10 @@ class AppStrings {
       identical(this, ru) ? 'Следование по курсу' : 'Heading-up follow';
   String get navigationNorthUp =>
       identical(this, ru) ? 'Следование, север сверху' : 'North-up follow';
+  String get switchTo2dNavigation =>
+      identical(this, ru) ? 'Включить вид 2D' : 'Switch to 2D';
+  String get switchTo3dNavigation =>
+      identical(this, ru) ? 'Включить вид 3D' : 'Switch to 3D';
   String get enableWifi =>
       identical(this, ru) ? 'Включить Wi-Fi' : 'Enable Wi-Fi';
   String get wifiLocationHint => identical(this, ru)

@@ -1770,15 +1770,17 @@
       right,
       bottom,
       left,
-      durationMilliseconds
+      durationMilliseconds,
+      tiltDegrees = 0
     ) {
       const entry = entries.get(id);
       if (entry && entry.map) {
         const duration = Math.max(0, Number(durationMilliseconds) || 0);
+        const tilt = Math.max(0, Math.min(50, Number(tiltDegrees) || 0)) * Math.PI / 180;
         entry.map.update({
           margin: [top || 0, right || 0, bottom || 0, left || 0],
           location: { center: [lon, lat], zoom, duration },
-          camera: { azimuth: cameraAzimuth(azimuth), tilt: 0, duration },
+          camera: { azimuth: cameraAzimuth(azimuth), tilt, duration },
         });
       }
     },
