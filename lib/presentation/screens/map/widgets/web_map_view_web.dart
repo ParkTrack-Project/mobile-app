@@ -207,6 +207,8 @@ class _WebMapViewState extends State<WebMapView> {
     ui_web.platformViewRegistry.registerViewFactory(_viewType, (_) {
       final element = web.HTMLDivElement()..id = _elementId;
       element.style
+        ..position = 'relative'
+        ..isolation = 'isolate'
         ..width = '100%'
         ..height = '100%'
         ..minWidth = '1px'
