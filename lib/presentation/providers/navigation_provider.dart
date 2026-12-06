@@ -75,6 +75,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   StreamSubscription<Position>? _sub;
   Timer? _arrivalTimer;
   DrivingSession? _drivingSession;
+  YandexWebRouteCancellation? _webRouteCancellation;
 
   int _segmentIndex = 0;
   double _totalSeconds = 0;
@@ -87,6 +88,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   bool _snapped = false;
   bool _recalculating = false;
   DateTime? _retryAfter;
+  Point? _lastRerouteOrigin;
   Position? _headingOrigin;
   double? _course;
   Point? _lastPosition;
@@ -125,6 +127,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _sub = null;
     final session = _drivingSession;
     _drivingSession = null;
+    _webRouteCancellation?.cancel();
+    _webRouteCancellation = null;
     if (session != null) unawaited(session.close());
     await subscription?.cancel();
     if (generation != _navigationGeneration) return;
@@ -139,6 +143,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _forecastSpeedMps = 0;
     _recalculating = false;
     _retryAfter = null;
+    _lastRerouteOrigin = null;
     _setRoute(
       route,
       totalSeconds,
@@ -169,6 +174,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _sub = null;
     _drivingSession?.close();
     _drivingSession = null;
+    _webRouteCancellation?.cancel();
+    _webRouteCancellation = null;
     _preparedRoute = null;
   }
 
@@ -265,9 +272,16 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _arrivalTimer = null;
 
     final retryAfter = _retryAfter;
+    final lastRerouteOrigin = _lastRerouteOrigin;
+    if (nav.isSnapped && !_recalculating) {
+      _lastRerouteOrigin = null;
+      _retryAfter = null;
+    }
     if (nav.isOffRoute &&
         !_recalculating &&
-        (retryAfter == null || !DateTime.now().isBefore(retryAfter))) {
+        (retryAfter == null || !DateTime.now().isBefore(retryAfter)) &&
+        (lastRerouteOrigin == null ||
+            navDistanceM(lastRerouteOrigin, current) >= 40)) {
       unawaited(_recalculate(current));
     }
   }
@@ -364,11 +378,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final generation = _navigationGeneration;
     final destination = _destination;
     if (destination == null) return;
+    _lastRerouteOrigin = from;
     _recalculating = true;
-    _publishPosition(from);
     try {
+      _publishPosition(from);
       final route = await requestRoute(from, destination);
       if (generation != _navigationGeneration) return;
+      if (state?.isSnapped ?? false) return;
       if (route == null || route.points.length < 2) {
         throw StateError('The routing service did not return a driving route');
       }
@@ -381,12 +397,11 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         firstUTurnRight: route.firstUTurnRight,
         maneuverPositions: route.maneuverPositions,
       );
-      _retryAfter = null;
     } catch (_) {
-      if (generation != _navigationGeneration) return;
-      _retryAfter = DateTime.now().add(const Duration(seconds: 3));
+      // Keep the current route and wait for a new off-route fix to retry.
     } finally {
       if (generation == _navigationGeneration) {
+        _retryAfter = DateTime.now().add(const Duration(seconds: 5));
         _recalculating = false;
         _publishPosition(_lastPosition ?? from);
       }
@@ -396,12 +411,21 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   @protected
   Future<YandexRoute?> requestRoute(Point from, Point to) async {
     if (kIsWeb) {
-      return requestYandexWebRoute(
-        fromLatitude: from.latitude,
-        fromLongitude: from.longitude,
-        toLatitude: to.latitude,
-        toLongitude: to.longitude,
-      );
+      final cancellation = YandexWebRouteCancellation();
+      _webRouteCancellation = cancellation;
+      try {
+        return await requestYandexWebRoute(
+          fromLatitude: from.latitude,
+          fromLongitude: from.longitude,
+          toLatitude: to.latitude,
+          toLongitude: to.longitude,
+          cancellation: cancellation,
+        );
+      } finally {
+        if (identical(_webRouteCancellation, cancellation)) {
+          _webRouteCancellation = null;
+        }
+      }
     }
     final request = YandexDriving.requestRoutes(
       points: [
