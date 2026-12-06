@@ -997,10 +997,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final target = nav.currentPosition;
     final margins = _navigationMargins();
     if (kIsWeb) {
+      final departureDistance = nav.distanceToRouteStart;
       _webMapController.follow(
         target.latitude,
         target.longitude,
-        _myLocationZoom,
+        departureDistance == null
+            ? _myLocationZoom
+            : navigationDepartureZoom(
+                normalZoom: _myLocationZoom,
+                latitude: target.latitude,
+                distanceMeters: departureDistance,
+                viewportShortSide: MediaQuery.sizeOf(context).shortestSide,
+              ),
         heading,
         top: margins.top,
         right: margins.right,
