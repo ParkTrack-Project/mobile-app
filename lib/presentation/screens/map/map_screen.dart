@@ -28,6 +28,7 @@ import '../../providers/navigation_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/time_selector_provider.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/adaptive_navigation_tilt.dart';
 import '../../../core/utils/navigation_deeplink.dart';
 import '../../../core/utils/nav_math.dart';
 import '../../../core/utils/app_share.dart';
@@ -295,6 +296,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   int _maneuverZoomStep = 112;
   double _currentAzimuth = 0;
   double _currentTilt = 0;
+  bool _navigationTiltEnabled = false;
+  final _navigationTilt = AdaptiveNavigationTilt();
   bool _showCompass = false;
   MyLocationCameraMode _myLocationCameraMode = MyLocationCameraMode.free;
   double? _queuedZoomTarget;
@@ -1124,12 +1127,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final heading = _navigationHeadingUp ? _navigationHeading(nav) : 0.0;
     final target = nav.currentPosition;
     final margins = _navigationMargins();
+    final tilt = _adaptiveTiltAngle(nav, margins);
     if (kIsWeb) {
       _webMapController.follow(
         target.latitude,
         target.longitude,
         _myLocationZoom,
         heading,
+        tilt: tilt,
         top: margins.top,
         right: margins.right,
         bottom: margins.bottom,
@@ -1144,7 +1149,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               target: target,
               zoom: _myLocationZoom,
               azimuth: heading,
-              tilt: 0,
+              tilt: tilt,
             ),
           ),
           animation: MapAnimation(duration: seconds),
@@ -1174,6 +1179,33 @@ class _MapScreenState extends ConsumerState<MapScreen>
         }
       });
     }
+  }
+
+  double _adaptiveTiltAngle(NavigationData nav, EdgeInsets margins) {
+    if (!_navigationTiltEnabled) return 0;
+    final fixId = nav.fixId;
+    final age = fixId == null
+        ? -1
+        : DateTime.now().microsecondsSinceEpoch - fixId;
+    return _navigationTilt.update(
+      enabled: _navigationTiltEnabled,
+      fixTime: fixId == null ? null : Duration(microseconds: fixId),
+      speedKmh: nav.speedKmh,
+      nextTurn: nav.nextTurn,
+      viewportHeight: MediaQuery.sizeOf(context).height - margins.vertical,
+      reliable:
+          age >= 0 &&
+          age <= AdaptiveNavigationTilt.maximumFixAge.inMicroseconds &&
+          nav.isSnapped &&
+          !nav.isOffRoute &&
+          !nav.isRecalculating,
+    );
+  }
+
+  void _toggleNavigationTilt() {
+    setState(() => _navigationTiltEnabled = !_navigationTiltEnabled);
+    _navigationTilt.reset();
+    _scheduleNavigationCamera();
   }
 
   void _resumeNavigationFollow() {
@@ -2954,6 +2986,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _navigationHeadingAnimation?.dispose();
         _navigationHeadingAnimation = null;
         _navigationHeadingTarget = null;
+        _navigationTiltEnabled = false;
+        _navigationTilt.reset();
         _navigationMarkerPoint = null;
         _navigationMotionPath = const [];
         _navigationTrail = const [];
@@ -2972,6 +3006,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
         return;
       }
       if (!kIsWeb) _animateNavigationHeading(_navigationHeading(nav));
+      if (_navigationTiltEnabled && prev?.fixId != nav.fixId) {
+        _scheduleNavigationCamera();
+      }
       if (prev?.fixId != nav.fixId ||
           prev?.currentPosition != nav.currentPosition ||
           !identical(prev?.route, nav.route)) {
@@ -3907,6 +3944,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
+                              if (isNavigating)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: _RoundMapControl(
+                                    tooltip: _navigationTiltEnabled
+                                        ? s.switchTo2dNavigation
+                                        : s.switchTo3dNavigation,
+                                    onTap: _toggleNavigationTilt,
+                                    child: Text(
+                                      _navigationTiltEnabled ? '3D' : '2D',
+                                    ),
+                                  ),
+                                ),
                               AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 180),
                                 child: _showCompass

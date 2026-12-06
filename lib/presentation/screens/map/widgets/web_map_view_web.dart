@@ -95,6 +95,7 @@ external void _followYandexMap(
   JSNumber bottom,
   JSNumber left,
   JSNumber durationMilliseconds,
+  JSNumber tiltDegrees,
 );
 
 @JS('parkTrackYandexMaps.setCamera')
@@ -333,6 +334,7 @@ class _WebMapViewState extends State<WebMapView> {
           bottom,
           left,
           durationSeconds,
+          tilt,
         ) {
           _followYandexMap(
             _elementId.toJS,
@@ -345,6 +347,7 @@ class _WebMapViewState extends State<WebMapView> {
             bottom.toJS,
             left.toJS,
             (durationSeconds * 1000).toJS,
+            tilt.toJS,
           );
         };
     widget.controller.cameraHandler =

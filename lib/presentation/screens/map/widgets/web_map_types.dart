@@ -62,6 +62,7 @@ class WebMapController {
     double bottom,
     double left,
     double durationSeconds,
+    double tilt,
   )?
   followHandler;
   void Function(
@@ -131,6 +132,7 @@ class WebMapController {
     double bottom = 0,
     double left = 0,
     double durationSeconds = 0,
+    double tilt = 0,
   }) => followHandler?.call(
     latitude,
     longitude,
@@ -141,6 +143,7 @@ class WebMapController {
     bottom,
     left,
     durationSeconds,
+    tilt,
   );
 
   void setCamera(
