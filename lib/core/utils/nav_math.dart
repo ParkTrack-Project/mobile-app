@@ -833,6 +833,20 @@ class PreparedRoute {
   }
 }
 
+/// Keeps the road departure in view while the Web camera follows a raw fix.
+double navigationDepartureZoom({
+  required double normalZoom,
+  required double latitude,
+  required double distanceMeters,
+  required double viewportShortSide,
+}) {
+  if (distanceMeters <= 0 || viewportShortSide <= 0) return normalZoom;
+  final metersAtZoomZero = 156543.03392 * cos(latitude * pi / 180);
+  final scale = metersAtZoomZero * viewportShortSide * 0.33 / distanceMeters;
+  if (scale <= 0) return normalZoom;
+  return (log(scale) / ln2).clamp(3.0, normalZoom).toDouble();
+}
+
 double navDistanceM(Point a, Point b) {
   final lat1 = a.latitude * pi / 180;
   final lat2 = b.latitude * pi / 180;
