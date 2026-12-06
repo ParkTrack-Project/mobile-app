@@ -40,14 +40,7 @@ class YandexRoute {
   factory YandexRoute.fromMapKit(DrivingRoute route) {
     var points = route.geometry;
     final traffic = [
-      for (final type in route.jamTypes)
-        switch (type) {
-          'FREE' => RouteTraffic.free,
-          'LIGHT' => RouteTraffic.slow,
-          'HARD' => RouteTraffic.heavy,
-          'VERY_HARD' || 'BLOCKED' => RouteTraffic.severe,
-          _ => RouteTraffic.unknown,
-        },
+      for (final type in route.jamTypes) RouteTraffic.fromYandexJamType(type),
     ];
     final edge = route.firstUTurnIndex;
     final offset = route.firstUTurnSegmentOffset;

@@ -208,6 +208,9 @@ class _WebMapViewState extends State<WebMapView> {
   List<Map<String, Object?>> _serializedZones = const [];
   List<Point>? _serializedRouteSource;
   List<List<double>>? _serializedRoute;
+  List<RouteManeuverArrow>? _serializedManeuverSource;
+  List<Map<String, Object>> _serializedManeuvers = const [];
+  bool? _serializedManeuversDark;
   Map<int, Zone> _zonesById = const {};
   String? _lastStateJson;
   String? _lastPositionJson;
@@ -451,8 +454,18 @@ class _WebMapViewState extends State<WebMapView> {
       'zones': _zoneState(),
       'route': _routeState(),
       'previewLines': _routeLineState(widget.previewLines, dark: isDark),
+      'navigationMapStyle': {
+        'routeWidth': NavigationMapStyle.routeWidth,
+        'routeOutlineWidth': NavigationMapStyle.routeOutlineWidth,
+        'gradientLength': NavigationMapStyle.gradientLength,
+        'arrowOutlineWidth': NavigationMapStyle.arrowOutlineWidth,
+        'arrowFill': _cssColor(Color(NavigationMapStyle.arrowFill)),
+      },
       'previewFallbackColor': _cssColor(
         Color(RouteTraffic.unknown.colorFor(dark: isDark)),
+      ),
+      'previewFallbackOutline': _cssColor(
+        Color(RouteTraffic.unknown.outlineFor(dark: isDark)),
       ),
       ...position,
     };
@@ -511,24 +524,36 @@ class _WebMapViewState extends State<WebMapView> {
       final signal? => [signal.key, signal.side],
       _ => null,
     },
-    'navigationManeuvers': [
-      for (final maneuver in widget.navigationManeuvers)
-        {
-          'id': maneuver.id,
-          'primary': maneuver.primary,
-          'shaft': _mapCoordinates(maneuver.arrow.shaft),
-          'head': _mapCoordinates([
-            ...maneuver.arrow.head,
-            maneuver.arrow.head.first,
-          ]),
-        },
-    ],
+    'navigationManeuvers': _maneuverState(dark),
     'destination':
         widget.destinationLatitude != null &&
             widget.destinationLongitude != null
         ? [widget.destinationLatitude, widget.destinationLongitude]
         : null,
   };
+
+  List<Map<String, Object>> _maneuverState(bool dark) {
+    if (identical(_serializedManeuverSource, widget.navigationManeuvers) &&
+        _serializedManeuversDark == dark) {
+      return _serializedManeuvers;
+    }
+    _serializedManeuverSource = widget.navigationManeuvers;
+    _serializedManeuversDark = dark;
+    return _serializedManeuvers = [
+      for (final maneuver in widget.navigationManeuvers)
+        {
+          'id': maneuver.id,
+          'primary': maneuver.primary,
+          'outlineColor': _cssColor(
+            Color(maneuver.arrow.traffic.outlineFor(dark: dark)),
+          ),
+          'outline': _mapCoordinates([
+            ...maneuver.arrow.outline,
+            maneuver.arrow.outline.first,
+          ]),
+        },
+    ];
+  }
 
   List<Map<String, Object?>> _zoneState() {
     final brightness = Theme.of(context).brightness;
@@ -611,8 +636,8 @@ class _WebMapViewState extends State<WebMapView> {
   }) => [
     for (final line in lines)
       [
-        line.startSegment,
         _cssColor(Color(line.traffic.colorFor(dark: dark))),
+        _cssColor(Color(line.traffic.outlineFor(dark: dark))),
         _mapCoordinates(line.points),
       ],
   ];

@@ -395,7 +395,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   List<MapObject> _cachedStaticMapObjects = const [];
   ({
     PreparedRoute route,
-    RouteMatch match,
+    int maneuverIndex,
     int zoom,
     Point near,
     Size viewport,
@@ -1448,25 +1448,56 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     final input = (
       route: route,
-      match: match,
+      maneuverIndex: route.firstUpcomingManeuverIndex(match),
       zoom: _maneuverZoomStep,
       near: near,
       viewport: viewport,
     );
     if (input != _cachedManeuverInput) {
+      final previous = _cachedManeuverInput;
       _cachedManeuverInput = input;
       final zoom = input.zoom / 8;
-      final metersPerPixel =
-          40075017 *
-          math.cos(near.latitude * math.pi / 180) /
-          (256 * math.pow(2, zoom));
-      _cachedManeuvers = route.maneuverArrows(
+      final metersPerPixel = NavigationMapStyle.metersPerLogicalPixel(
+        near.latitude,
+        zoom,
+      );
+      final candidates = route.maneuverCandidates(
         match,
         zoom,
         near: near,
         // Include margin for tilt, arrow extent and the rounded camera center.
         radiusMeters: viewport.longestSide * metersPerPixel * 1.5 + 150,
       );
+      if (kIsWeb) {
+        if (previous?.route != route ||
+            previous?.maneuverIndex != input.maneuverIndex) {
+          _cachedManeuvers = const [];
+        }
+        final pending = candidates.iterator;
+        final arrows = <RouteManeuverArrow>[];
+        void prepare(Duration _) {
+          if (!mounted ||
+              _cachedManeuverInput != input ||
+              ref.read(navigationProvider)?.preparedRoute != route)
+            return;
+          final budget = Stopwatch()..start();
+          do {
+            if (!pending.moveNext()) {
+              setState(() => _cachedManeuvers = arrows);
+              return;
+            }
+            if (pending.current case final arrow?) arrows.add(arrow);
+          } while (budget.elapsedMicroseconds < 4000);
+          WidgetsBinding.instance.addPostFrameCallback(prepare);
+          WidgetsBinding.instance.ensureVisualUpdate();
+        }
+
+        WidgetsBinding.instance.addPostFrameCallback(prepare);
+      } else {
+        _cachedManeuvers = candidates.whereType<RouteManeuverArrow>().toList(
+          growable: false,
+        );
+      }
     }
     return _cachedManeuvers;
   }
@@ -3430,11 +3461,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
       zIndex: 30,
     );
 
-    Color maneuverColor(bool primary) => Color(
-      primary
-          ? (isDark ? 0xffe4fff0 : 0xffffffff)
-          : (isDark ? 0xffbcced8 : 0xffe9f4ff),
-    );
+    final groundSpan =
+        viewport.width *
+        NavigationMapStyle.metersPerLogicalPixel(
+          (_lastCameraTarget ?? navState?.currentPosition)?.latitude ?? 0,
+          _currentZoom,
+        );
+    final maneuverOpacity = NavigationMapStyle.maneuverOpacity(groundSpan);
     if (!kIsWeb &&
         _requestedMarkerBrightness != markerBrightness &&
         zones.isNotEmpty) {
@@ -3537,28 +3570,29 @@ class _MapScreenState extends ConsumerState<MapScreen>
           ? _currentAzimuth
           : _deviceHeading ?? _validUserHeading(managedAndroidPosition) ?? 0;
       return <MapObject>[
-        for (final maneuver in _maneuverArrows(navState, viewport)) ...[
-          PolylineMapObject(
-            mapId: MapObjectId('navigation_maneuver_shaft_${maneuver.id}'),
-            polyline: Polyline(points: maneuver.arrow.shaft),
-            strokeColor: maneuverColor(maneuver.primary),
-            strokeWidth: maneuver.primary ? 5 : 4,
-            outlineColor: routeOutline,
-            outlineWidth: 1,
-            zIndex: maneuver.primary ? 34 : 32,
-          ),
+        for (final maneuver
+            in maneuverOpacity > 0
+                ? _maneuverArrows(navState, viewport)
+                : const <RouteManeuverArrow>[])
           PolygonMapObject(
-            mapId: MapObjectId('navigation_maneuver_head_${maneuver.id}'),
+            // Replace polygons after a zoom jump because updating in place
+            // can briefly reuse the old, differently scaled tessellation.
+            mapId: MapObjectId(
+              'navigation_maneuver_${maneuver.id}_$_maneuverZoomStep',
+            ),
             polygon: Polygon(
-              outerRing: LinearRing(points: maneuver.arrow.head),
+              outerRing: LinearRing(points: maneuver.arrow.outline),
               innerRings: const [],
             ),
-            fillColor: maneuverColor(maneuver.primary),
-            strokeColor: routeOutline,
-            strokeWidth: 1,
+            fillColor: const Color(
+              NavigationMapStyle.arrowFill,
+            ).withValues(alpha: maneuverOpacity),
+            strokeColor: Color(
+              maneuver.arrow.traffic.outlineFor(dark: isDark),
+            ).withValues(alpha: maneuverOpacity),
+            strokeWidth: NavigationMapStyle.arrowOutlineWidth,
             zIndex: maneuver.primary ? 35 : 33,
           ),
-        ],
         if (managedAndroidPoint != null &&
             managedAndroidAccuracy != null &&
             shouldShowUserLocationAccuracyCircle(
@@ -3741,7 +3775,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 previewLines: isNavigating ? const [] : _previewLines,
                 navigationLines: navState?.lines ?? const [],
                 navigationMotionPath: _navigationMotionPath,
-                navigationManeuvers: _maneuverArrows(navState, viewport),
+                navigationManeuvers: maneuverOpacity > 0
+                    ? _maneuverArrows(navState, viewport)
+                    : const [],
                 navigationForecastPath: _navigationMotionPolicy.allowForecast
                     ? navState?.cursorForecast?.path ?? const []
                     : const [],

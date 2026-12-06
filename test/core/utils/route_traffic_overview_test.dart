@@ -26,10 +26,7 @@ void main() {
       closeTo(.75, .001),
     );
     expect(runs.last.endRemainingMeters, 0);
-    expect(
-      RouteTraffic.severe.colorFor(dark: false),
-      RouteTraffic.heavy.colorFor(dark: false),
-    );
+    expect(RouteTraffic.severe.colorFor(dark: false), 0xff902104);
   });
 
   test('a route without aligned traffic has one neutral run', () {
