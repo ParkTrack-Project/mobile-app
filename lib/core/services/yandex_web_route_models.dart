@@ -8,16 +8,22 @@ class YandexRoute {
     required this.durationSeconds,
     required this.distanceMeters,
     this.traffic = const [],
+    this.maneuverPositions = const [],
     this.firstUTurnIndex,
     this.firstUTurnRight,
     this.originalPoints,
     this.routeLaneSigns = const [],
+    this.requestedOrigin,
   });
 
   final List<Point> points;
   final double durationSeconds;
   final double distanceMeters;
   final List<RouteTraffic> traffic;
+  final List<double> maneuverPositions;
+
+  /// Input to a Web router whose snapped departure agrees with the geometry.
+  final Point? requestedOrigin;
 
   /// Route start or interior vertex of the first maneuver when it is a U-turn.
   final int? firstUTurnIndex;
@@ -32,13 +38,7 @@ class YandexRoute {
   factory YandexRoute.fromMapKit(DrivingRoute route) {
     var points = route.geometry;
     final traffic = [
-      for (final type in route.jamTypes)
-        switch (type) {
-          'FREE' => RouteTraffic.free,
-          'LIGHT' => RouteTraffic.slow,
-          'HARD' || 'VERY_HARD' || 'BLOCKED' => RouteTraffic.heavy,
-          _ => RouteTraffic.unknown,
-        },
+      for (final type in route.jamTypes) RouteTraffic.fromYandexJamType(type),
     ];
     final edge = route.firstUTurnIndex;
     final offset = route.firstUTurnSegmentOffset;
@@ -81,8 +81,8 @@ class YandexRoute {
           : List.unmodifiable([
               for (final sign in laneSigns)
                 (
-                  position: _remapLanePosition(sign.position, edge!, offset),
-                  maneuverPosition: _remapLanePosition(
+                  position: _remapSplitPosition(sign.position, edge!, offset),
+                  maneuverPosition: _remapSplitPosition(
                     sign.maneuverPosition,
                     edge,
                     offset,
@@ -91,11 +91,17 @@ class YandexRoute {
                 ),
             ]),
       traffic: traffic,
+      maneuverPositions: originalPoints == null
+          ? route.maneuverPositions
+          : [
+              for (final position in route.maneuverPositions)
+                _remapSplitPosition(position, edge!, offset),
+            ],
     );
   }
 }
 
-double _remapLanePosition(double position, int edge, double offset) {
+double _remapSplitPosition(double position, int edge, double offset) {
   if (position <= edge) return position;
   if (position >= edge + 1) return position + 1;
   final fraction = position - edge;

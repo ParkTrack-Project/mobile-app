@@ -17,26 +17,49 @@ class NavigationTurnCard extends ConsumerWidget {
     if (nav == null) return const SizedBox.shrink();
     final card = _TurnCard(
       turn: nav.nextTurn,
-      isRecalculating: nav.isOffRoute || nav.isRecalculating,
+      isRecalculating: nav.isRecalculating,
+      isOffRoute: nav.isOffRoute,
+      distanceToRouteStart: nav.distanceToRouteStart,
       hasArrived: nav.hasArrived,
     );
-    if (nav.laneGuidance.isEmpty ||
-        nav.hasArrived ||
-        nav.isOffRoute ||
-        nav.isRecalculating) {
-      return card;
+    if (!nav.locationUncertain) {
+      if (nav.laneGuidance.isEmpty ||
+          nav.hasArrived ||
+          nav.isOffRoute ||
+          nav.isRecalculating) {
+        return card;
+      }
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          card,
+          const SizedBox(height: 4),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: NavigationLaneStrip(
+              lanes: nav.laneGuidance,
+              strings: ref.watch(l10nProvider),
+            ),
+          ),
+        ],
+      );
     }
+    final theme = Theme.of(context);
     return Column(
-      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         card,
         const SizedBox(height: 4),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: NavigationLaneStrip(
-            lanes: nav.laneGuidance,
-            strings: ref.watch(l10nProvider),
+        Semantics(
+          liveRegion: true,
+          child: Material(
+            color: theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Text(ref.watch(l10nProvider).navigationSignalLost),
+            ),
           ),
         ),
       ],
@@ -111,32 +134,46 @@ class _TurnCard extends ConsumerWidget {
   const _TurnCard({
     required this.turn,
     required this.isRecalculating,
+    required this.isOffRoute,
+    required this.distanceToRouteStart,
     required this.hasArrived,
   });
 
   final NavTurn? turn;
   final bool isRecalculating;
+  final bool isOffRoute;
+  final double? distanceToRouteStart;
   final bool hasArrived;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(l10nProvider);
     final recalculating = !hasArrived && isRecalculating;
+    final routeUnavailable = !hasArrived && isOffRoute;
+    final warning = recalculating || routeUnavailable;
+    final approachDistance = distanceToRouteStart;
     final direction = hasArrived
         ? TurnDirection.arrive
         : turn?.direction ?? TurnDirection.straight;
-    final label = recalculating ? s.recalculating : _turnLabel(direction, s);
+    final label = recalculating
+        ? s.recalculating
+        : routeUnavailable
+        ? s.errorCreatingRoute
+        : approachDistance != null
+        ? s.approachRouteStart
+        : _turnLabel(direction, s);
     final currentTurn = turn;
-    final distance = hasArrived || recalculating || currentTurn == null
+    final meters = approachDistance ?? currentTurn?.distanceMeters;
+    final distance = hasArrived || warning || meters == null
         ? null
-        : formatNavDistance(currentTurn.distanceMeters, s);
+        : formatNavDistance(meters, s);
 
     return Semantics(
       label: label,
       value: distance,
       excludeSemantics: true,
       child: Material(
-        color: recalculating ? Colors.orange.shade800 : AppColors.primary,
+        color: warning ? Colors.orange.shade800 : AppColors.primary,
         borderRadius: BorderRadius.circular(18),
         elevation: 3,
         child: Padding(
@@ -147,8 +184,10 @@ class _TurnCard extends ConsumerWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Icon(
-                recalculating
+                warning
                     ? Icons.warning_rounded
+                    : approachDistance != null
+                    ? Icons.near_me_outlined
                     : _turnIcon(
                         direction,
                         uTurnRight: currentTurn?.uTurnRight ?? false,
@@ -169,7 +208,9 @@ class _TurnCard extends ConsumerWidget {
                     ),
                   ),
                 ),
-              if (recalculating || direction == TurnDirection.arrive)
+              if (warning ||
+                  approachDistance != null ||
+                  direction == TurnDirection.arrive)
                 Text(
                   label,
                   style: const TextStyle(
@@ -273,37 +314,64 @@ class _NavBottomBar extends ConsumerWidget {
           child: Row(
             children: [
               Expanded(
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 12,
-                  runSpacing: 4,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: _StatCell(
-                        semanticsLabel: s.timeLabel,
-                        value: formatNavDuration(nav.remainingSeconds, s),
-                        prominent: true,
-                      ),
-                    ),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _StatCell(
-                            semanticsLabel: s.distanceLabel,
-                            value: formatNavDistance(nav.remainingMeters, s),
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      runSpacing: 4,
+                      children: [
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: _StatCell(
+                            semanticsLabel: s.timeLabel,
+                            value: formatNavDuration(nav.remainingSeconds, s),
+                            prominent: true,
                           ),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 8),
-                            child: ExcludeSemantics(child: Text('•')),
+                        ),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _StatCell(
+                                semanticsLabel: s.distanceLabel,
+                                value: formatNavDistance(
+                                  nav.remainingMeters,
+                                  s,
+                                ),
+                              ),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 8),
+                                child: ExcludeSemantics(child: Text('•')),
+                              ),
+                              _StatCell(semanticsLabel: s.arrival, value: time),
+                            ],
                           ),
-                          _StatCell(semanticsLabel: s.arrival, value: time),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
+                    if (nav.preparedRoute case final route?
+                        when nav.remainingMeters > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            size: const Size.fromHeight(4),
+                            painter: _TrafficStrip(
+                              runs: route.trafficOverview,
+                              remaining: nav.remainingMeters,
+                              dark:
+                                  Theme.of(context).brightness ==
+                                  Brightness.dark,
+                              unknown: colors.outlineVariant,
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -327,6 +395,50 @@ class _NavBottomBar extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _TrafficStrip extends CustomPainter {
+  const _TrafficStrip({
+    required this.runs,
+    required this.remaining,
+    required this.dark,
+    required this.unknown,
+  });
+
+  final List<RouteTrafficRun> runs;
+  final double remaining;
+  final bool dark;
+  final Color unknown;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRRect(
+      RRect.fromRectAndRadius(
+        Offset.zero & size,
+        Radius.circular(size.height / 2),
+      ),
+    );
+    final paint = Paint()..isAntiAlias = false;
+    var left = 0.0;
+    for (final run in runs) {
+      if (run.endRemainingMeters >= remaining) continue;
+      final right = size.width * (1 - run.endRemainingMeters / remaining);
+      paint.color = switch (run.traffic) {
+        RouteTraffic.unknown => unknown,
+        RouteTraffic.jam => Color(dark ? 0xffbd7956 : run.traffic.argb),
+        _ => Color(run.traffic.colorFor(dark: dark)),
+      };
+      canvas.drawRect(Rect.fromLTRB(left, 0, right, size.height), paint);
+      left = right;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TrafficStrip oldDelegate) =>
+      oldDelegate.runs != runs ||
+      oldDelegate.remaining != remaining ||
+      oldDelegate.dark != dark ||
+      oldDelegate.unknown != unknown;
 }
 
 class _StatCell extends StatelessWidget {

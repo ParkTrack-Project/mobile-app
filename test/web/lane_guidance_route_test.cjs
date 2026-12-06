@@ -27,7 +27,7 @@ test('OSRM forwards ordered lanes at the maneuver rather than a later junction',
       fetch: async () => ({ ok: true, json: async () => ({
         code: 'Ok',
         routes: [{
-          geometry: { coordinates },
+          geometry: { type: 'LineString', coordinates },
           legs: [{ steps: [
             step(0, 1, 'depart', []),
             step(1, 3, 'turn', [

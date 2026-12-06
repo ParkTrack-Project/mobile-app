@@ -6,6 +6,35 @@ import 'package:geolocator/geolocator.dart';
 
 import '../storage/location_storage.dart';
 
+abstract final class LocationAccuracyPolicy {
+  static const mapCenter = 300.0;
+  static const parking = 300.0;
+  static const routePreview = 300.0;
+  static const navigationStart = 50.0;
+  static const navigationPreferred = 25.0;
+  static const acquisitionTimeout = Duration(seconds: 10);
+  static const maximumFixAge = Duration(seconds: 15);
+
+  static bool isValid(Position fix) =>
+      fix.latitude.isFinite &&
+      fix.longitude.isFinite &&
+      fix.latitude.abs() <= 90 &&
+      fix.longitude.abs() <= 180 &&
+      fix.accuracy.isFinite &&
+      fix.accuracy >= 0;
+
+  static bool isRecent(Position fix, DateTime now) {
+    final age = now.difference(fix.timestamp);
+    return age <= maximumFixAge && age >= const Duration(seconds: -3);
+  }
+}
+
+class InsufficientLocationAccuracy implements Exception {
+  const InsufficientLocationAccuracy(this.best);
+
+  final Position best;
+}
+
 abstract interface class LocationPlatformClient {
   Future<bool> isLocationServiceEnabled();
 
@@ -121,6 +150,7 @@ class PreferredLocationService {
     this.networkFallbackDelay = const Duration(seconds: 5),
     this.networkTimeout = const Duration(seconds: 5),
     this.fallbackTimeout = const Duration(seconds: 5),
+    this.acquisitionTimeout = LocationAccuracyPolicy.acquisitionTimeout,
   }) : _platform = platform,
        _networkSource = networkSource,
        _storage = storage ?? LocationStorage(),
@@ -134,6 +164,8 @@ class PreferredLocationService {
            (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
 
   static const _fallbackStreamRetryDelay = Duration(seconds: 1);
+  static const _liveFixMaxAge = Duration(seconds: 15);
+  static const _networkAccuracyLimitMeters = 50;
   static const _logPrefix = '[ParkTrackLocation]';
 
   final LocationPlatformClient _platform;
@@ -144,6 +176,86 @@ class PreferredLocationService {
   final Duration networkFallbackDelay;
   final Duration networkTimeout;
   final Duration fallbackTimeout;
+  final Duration acquisitionTimeout;
+  final _acquisitions = <double, Future<Position>>{};
+  Stream<Position>? _sharedPositions;
+  Future<void>? _positionStreamStop;
+  Future<void>? _locationAccess;
+  Future<Position?>? _networkAcquisition;
+
+  Future<Position> acquirePosition({
+    required double maximumAccuracy,
+    Position? current,
+  }) => _acquisitions[maximumAccuracy] ??=
+      _acquirePosition(maximumAccuracy, current).whenComplete(() {
+        _acquisitions.remove(maximumAccuracy);
+      });
+
+  Future<Position> _acquirePosition(
+    double maximumAccuracy,
+    Position? current,
+  ) async {
+    final result = Completer<Position>();
+    Position? best;
+    StreamSubscription<Position>? positions;
+
+    void consider(Position? fix) {
+      if (result.isCompleted ||
+          !_isValid(fix) ||
+          !LocationAccuracyPolicy.isRecent(fix!, DateTime.now()) ||
+          (_preferAndroidNetwork && fix.isMocked)) {
+        return;
+      }
+      if (best == null || fix.accuracy < best!.accuracy) best = fix;
+      if (fix.accuracy <= maximumAccuracy) result.complete(fix);
+    }
+
+    final timeout = Timer(acquisitionTimeout, () {
+      if (result.isCompleted) return;
+      final candidate = best;
+      result.completeError(
+        candidate != null
+            ? InsufficientLocationAccuracy(candidate)
+            : const PositionUpdateException('No recent position'),
+      );
+    });
+
+    Future<void> start() async {
+      try {
+        await _ensureLocationAccess();
+        if (result.isCompleted) return;
+        consider(current);
+        if (result.isCompleted) return;
+        positions = watchCurrentPosition().listen(
+          consider,
+          onError: (Object error, StackTrace stack) {
+            if (!result.isCompleted &&
+                (error is PermissionDeniedException ||
+                    error is LocationServiceDisabledException)) {
+              result.completeError(error, stack);
+            }
+          },
+        );
+        if (_preferAndroidNetwork) {
+          final network = _networkAcquisition ??= _networkPosition()
+              .whenComplete(() => _networkAcquisition = null);
+          unawaited(network.then(consider));
+        }
+        unawaited(getLastKnownPosition().then(consider));
+      } catch (error, stack) {
+        if (!result.isCompleted) result.completeError(error, stack);
+      }
+    }
+
+    unawaited(start());
+    try {
+      return await result.future;
+    } finally {
+      timeout.cancel();
+      // Platform cancellation may itself await an outstanding location call.
+      unawaited(positions?.cancel());
+    }
+  }
 
   Future<Position> getCurrentPosition() async {
     await _ensureLocationAccess();
@@ -178,7 +290,7 @@ class PreferredLocationService {
   Future<Position> _getCurrentAndroidPosition() async {
     final wait = Stopwatch()..start();
     final networkPosition = await _networkPosition();
-    if (_isTrustedAndroidPosition(networkPosition)) {
+    if (_isUsableNetworkFix(networkPosition)) {
       _debugLog('current source=network result=${_describe(networkPosition)}');
       await _rememberNetwork(networkPosition!);
       return networkPosition;
@@ -198,7 +310,7 @@ class PreferredLocationService {
       final fresh = await _platform.getCurrentPosition(
         locationSettings: LocationSettings(timeLimit: fallbackTimeout),
       );
-      if (_isTrustedAndroidPosition(fresh)) {
+      if (_isFreshAndroidFix(fresh)) {
         _debugLog('current source=fused result=${_describe(fresh)}');
         await _remember(fresh);
         return fresh;
@@ -245,47 +357,41 @@ class PreferredLocationService {
     }
   }
 
-  Stream<Position> watchCurrentPosition({
-    LocationSettings? locationSettings,
-    bool preferNetworkInitialFix = false,
-    bool preferPreciseStream = false,
-  }) async* {
-    await _ensureLocationAccess();
-    final settings =
-        locationSettings ??
-        (!kIsWeb && defaultTargetPlatform == TargetPlatform.android
-            ? AndroidSettings(
-                accuracy: LocationAccuracy.high,
-                distanceFilter: 1,
-                intervalDuration: const Duration(seconds: 2),
-              )
-            : const LocationSettings(
-                accuracy: LocationAccuracy.high,
-                distanceFilter: 1,
-              ));
-
-    if (_preferAndroidNetwork && !preferPreciseStream) {
-      _debugLog('watch source=android-network-first');
-      yield* _watchAndroidPositions(
-        settings,
-        fallbackOnSilence: preferNetworkInitialFix,
+  /// Both map modes use the same platform subscription while either is active.
+  Stream<Position> watchCurrentPosition() => _sharedPositions ??=
+      _watchCurrentPosition(_positionStreamStop).asBroadcastStream(
+        onCancel: (subscription) {
+          _sharedPositions = null;
+          _positionStreamStop = subscription.cancel();
+        },
       );
+
+  Stream<Position> _watchCurrentPosition(Future<void>? previousStop) async* {
+    await previousStop;
+    await _ensureLocationAccess();
+    final settings = _preferAndroidNetwork
+        ? AndroidSettings(
+            accuracy: LocationAccuracy.high,
+            intervalDuration: const Duration(seconds: 2),
+          )
+        : const LocationSettings(accuracy: LocationAccuracy.high);
+
+    if (_preferAndroidNetwork) {
+      _debugLog('watch source=android-network-first');
+      yield* _watchAndroidPositions(settings);
       return;
     }
 
     yield* _platform
         .getPositionStream(locationSettings: settings)
-        .where(_preferAndroidNetwork ? _isTrustedAndroidPosition : _isValid)
+        .where(_isValid)
         .map((position) {
           unawaited(_remember(position));
           return position;
         });
   }
 
-  Stream<Position> _watchAndroidPositions(
-    LocationSettings fallbackSettings, {
-    required bool fallbackOnSilence,
-  }) {
+  Stream<Position> _watchAndroidPositions(LocationSettings fallbackSettings) {
     late final StreamController<Position> controller;
     StreamSubscription<NetworkPositionUpdate>? networkSubscription;
     StreamSubscription<Position>? fallbackSubscription;
@@ -293,8 +399,16 @@ class PreferredLocationService {
     Timer? fallbackRetryTimer;
     var fallbackGeneration = 0;
     var fallbackActive = false;
-    var hasNetworkPosition = false;
+    DateTime? lastFixAt;
     var cancelled = false;
+
+    bool isNewer(Position position) =>
+        lastFixAt == null || position.timestamp.isAfter(lastFixAt!);
+
+    void emit(Position position) {
+      lastFixAt = position.timestamp;
+      controller.add(position);
+    }
 
     Future<void> cancelFallbackSubscription() async {
       final subscription = fallbackSubscription;
@@ -317,13 +431,14 @@ class PreferredLocationService {
               if (cancelled ||
                   !fallbackActive ||
                   generation != fallbackGeneration ||
-                  !_isTrustedAndroidPosition(position)) {
+                  !_isFreshAndroidFix(position) ||
+                  !isNewer(position)) {
                 _debugLog('watch fallback rejected=${_describe(position)}');
                 return;
               }
               _debugLog('watch source=fused result=${_describe(position)}');
               unawaited(_remember(position));
-              if (!controller.isClosed) controller.add(position);
+              emit(position);
             },
             onError: (Object error, StackTrace stackTrace) {
               if (cancelled || generation != fallbackGeneration) return;
@@ -343,19 +458,26 @@ class PreferredLocationService {
                 startFallback(generation);
               });
             },
+            cancelOnError: true,
           );
     }
 
-    void armFallback() {
+    void armFallback({DateTime? lastNetworkFixAt}) {
       if (fallbackActive || (fallbackTimer?.isActive ?? false)) return;
       fallbackTimer?.cancel();
       fallbackRetryTimer?.cancel();
       fallbackActive = false;
       final generation = ++fallbackGeneration;
-      fallbackTimer = Timer(networkFallbackDelay, () {
+      final untilStale = lastNetworkFixAt == null
+          ? networkFallbackDelay
+          : lastNetworkFixAt.add(_liveFixMaxAge).difference(DateTime.now());
+      final delay = untilStale < networkFallbackDelay
+          ? untilStale
+          : networkFallbackDelay;
+      fallbackTimer = Timer(delay, () {
         _debugLog(
           'watch fallback armed reason=no_network_fix '
-          'delayMs=${networkFallbackDelay.inMilliseconds}',
+          'delayMs=${delay.inMilliseconds}',
         );
         startFallback(generation);
       });
@@ -364,32 +486,27 @@ class PreferredLocationService {
     void onNetworkUpdate(NetworkPositionUpdate update) {
       if (cancelled) return;
       final position = update.position;
-      if (_isTrustedAndroidPosition(position)) {
+      if (update.providerAvailable &&
+          _isUsableNetworkFix(position) &&
+          isNewer(position!)) {
         _debugLog(
           'watch source=network providerAvailable=${update.providerAvailable} '
           'result=${_describe(position)}',
         );
-        hasNetworkPosition = true;
         fallbackTimer?.cancel();
         fallbackRetryTimer?.cancel();
         fallbackActive = false;
         fallbackGeneration++;
         unawaited(cancelFallbackSubscription());
-        unawaited(_rememberNetwork(position!));
-        if (!controller.isClosed) controller.add(position);
-        if (fallbackOnSilence) armFallback();
+        unawaited(_rememberNetwork(position));
+        emit(position);
+        armFallback(lastNetworkFixAt: position.timestamp);
         return;
       }
-
       if (!update.providerAvailable) {
         _debugLog('watch network providerAvailable=false fallback=true');
         armFallback();
         return;
-      }
-
-      if (hasNetworkPosition && !fallbackActive && !fallbackOnSilence) {
-        _debugLog('watch network silent providerAvailable=true stale=false');
-        fallbackTimer?.cancel();
       }
     }
 
@@ -422,7 +539,12 @@ class PreferredLocationService {
     return controller.stream;
   }
 
-  Future<void> _ensureLocationAccess() async {
+  Future<void> _ensureLocationAccess() =>
+      _locationAccess ??= _requestLocationAccess()
+          .timeout(acquisitionTimeout)
+          .whenComplete(() => _locationAccess = null);
+
+  Future<void> _requestLocationAccess() async {
     final serviceEnabled = await _platform.isLocationServiceEnabled();
     _debugLog('access serviceEnabled=$serviceEnabled');
     if (!serviceEnabled) {
@@ -480,17 +602,20 @@ class PreferredLocationService {
   }
 
   bool _isValid(Position? position) {
-    if (position == null) return false;
-    return position.latitude.isFinite &&
-        position.longitude.isFinite &&
-        position.latitude >= -90 &&
-        position.latitude <= 90 &&
-        position.longitude >= -180 &&
-        position.longitude <= 180;
+    return position != null && LocationAccuracyPolicy.isValid(position);
   }
 
   bool _isTrustedAndroidPosition(Position? position) =>
       _isValid(position) && !position!.isMocked;
+
+  bool _isFreshAndroidFix(Position? position) =>
+      _isTrustedAndroidPosition(position) &&
+      DateTime.now().difference(position!.timestamp).abs() <= _liveFixMaxAge;
+
+  bool _isUsableNetworkFix(Position? position) =>
+      _isFreshAndroidFix(position) &&
+      position!.accuracy > 0 &&
+      position.accuracy <= _networkAccuracyLimitMeters;
 
   Future<void> _rememberNetwork(Position position) async {
     await Future.wait([_remember(position), _write(_networkStorage, position)]);
