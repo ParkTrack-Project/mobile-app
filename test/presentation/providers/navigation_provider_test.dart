@@ -90,6 +90,19 @@ void main() {
     expect(snapped.currentPosition, snapped.lines.first.points.first);
   });
 
+  test(
+    'keeps guidance unchanged for an identical stationary position',
+    () async {
+      final stopped = await fix(0);
+      expect(stopped.fixId, isNotNull);
+      final next = await fix(0);
+      final later = await fix(0);
+      // The ETA can still advance by a displayed minute between these fixes.
+      expect(identical(next, stopped) || identical(later, next), isTrue);
+      expect(await fix(0, speed: 8, bearing: 90), isNot(same(stopped)));
+    },
+  );
+
   test('requests one reroute on the first fix beyond 60 meters', () async {
     expect((await fix(59)).isOffRoute, isFalse);
     expect(navigation.requests, 0);
