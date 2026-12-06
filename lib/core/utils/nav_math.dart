@@ -518,8 +518,17 @@ class PreparedRoute {
         )
       : const [];
 
+  (int, double, double)? _lastLineStart;
+  List<NavigationRouteLine> _lastLines = const [];
+
   List<NavigationRouteLine> remainingLines(RouteMatch match) {
     if (!isValid) return const [];
+    final startKey = (
+      match.segment,
+      match.projectedPoint.latitude,
+      match.projectedPoint.longitude,
+    );
+    if (startKey == _lastLineStart) return _lastLines;
     final lines = <NavigationRouteLine>[];
     var start = match.segment;
     var point = match.projectedPoint;
@@ -541,7 +550,8 @@ class PreparedRoute {
       start = end;
       point = points[start];
     }
-    return lines;
+    _lastLineStart = startKey;
+    return _lastLines = List.unmodifiable(lines);
   }
 
   double _distanceAt(double position) {
@@ -806,7 +816,7 @@ class PreparedRoute {
 }
 
 class _LocatedManeuver {
-  const _LocatedManeuver(
+  _LocatedManeuver(
     this.silhouette,
     this.tip,
     this.metersPerPixel,
@@ -820,7 +830,11 @@ class _LocatedManeuver {
 
   Offset project(Point point) => _projectNear(tip, point, metersPerPixel);
 
-  ManeuverArrow toArrow() {
+  late final ManeuverArrow _arrow = _buildArrow();
+
+  ManeuverArrow toArrow() => _arrow;
+
+  ManeuverArrow _buildArrow() {
     final latitudePerPixel = metersPerPixel * 180 / (_kEarthRadius * pi);
     final longitudePerPixel = latitudePerPixel / cos(tip.latitude * pi / 180);
     return ManeuverArrow(
