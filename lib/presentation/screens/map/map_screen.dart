@@ -868,14 +868,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
       latitude: position.latitude,
       longitude: position.longitude,
     );
-    setState(() {
-      _userPosition = position;
-      _userLocationFreshness = freshness;
-    });
+    final previous = _userPosition;
+    final appearanceChanged =
+        previous?.latitude != position.latitude ||
+        previous?.longitude != position.longitude ||
+        previous?.accuracy != position.accuracy ||
+        _validUserHeading(previous) != _validUserHeading(position) ||
+        _userLocationFreshness != freshness;
+    _userPosition = position;
+    _userLocationFreshness = freshness;
+    final moveMarker =
+        !_usesManagedAndroidLocation && _displayedUserPoint != point;
+    if (moveMarker) _displayedUserPoint = point;
+    if (appearanceChanged || moveMarker) setState(() {});
     if (_usesManagedAndroidLocation) {
       _animateDisplayedUserPoint(point);
-    } else if (_displayedUserPoint != point) {
-      setState(() => _displayedUserPoint = point);
+    } else if (moveMarker) {
       unawaited(_syncFollowingCamera(target: point, durationSeconds: 0));
     }
     if (freshness == UserLocationFreshness.current) {
@@ -897,6 +905,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   void _animateDisplayedUserPoint(Point target) {
+    if (_userLocationAnimationEnd == target) return;
     final start = _displayedUserPoint;
     if (start == null) {
       _displayedUserPoint = target;
