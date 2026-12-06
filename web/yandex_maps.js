@@ -1906,6 +1906,10 @@
             '<span class="parktrack-user-location__point"></span>';
           entry.userMarkerHasHeading = hasUserHeading;
         }
+        if (!entry.userMarkerCoordinates) {
+          setUserMarkerCoordinates(entry, coordinates, effectiveUserHeading, userAccuracy);
+          entry.userMarkerElement.style.display = '';
+        }
         animateUserMarker(entry, coordinates, effectiveUserHeading, userAccuracy);
       } else {
         entry.userMarkerElement = createUserMarkerElement(
@@ -1926,11 +1930,8 @@
       }
       entry.userAnimation = null;
       removeMapObject(entry, entry.userAccuracyObject);
-      removeMapObject(entry, entry.userMarkerObject);
       entry.userAccuracyObject = null;
-      entry.userMarkerObject = null;
-      entry.userMarkerElement = null;
-      entry.userMarkerHasHeading = false;
+      if (entry.userMarkerCoordinates) entry.userMarkerElement.style.display = 'none';
       entry.userMarkerCoordinates = null;
     }
     if (state.destination) {
