@@ -441,7 +441,30 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final speed = position.speed.isFinite ? max(0.0, position.speed) : 0.0;
     _speedKmh = min(300.0, speed * 3.6);
     _updateCourse(position, current, speed);
-    _publishPosition(current, fromFix: true, signalSample: position);
+    final previous = state;
+    final previousFixId = previous?.fixId;
+    final arrivalOffset =
+        (previous?.remainingSeconds ?? 0) * Duration.microsecondsPerSecond;
+    final arrivalMinute =
+        (position.timestamp.microsecondsSinceEpoch + arrivalOffset) ~/
+        Duration.microsecondsPerMinute;
+    final unchangedStop =
+        previous != null &&
+        previousFixId != null &&
+        (previousFixId + arrivalOffset) ~/ Duration.microsecondsPerMinute ==
+            arrivalMinute &&
+        !previous.locationUncertain &&
+        previous.cursorForecast == null &&
+        previous.speedKmh == 0 &&
+        _speedKmh == 0 &&
+        previousPoint == current &&
+        previous.heading == (_course ?? 0) &&
+        _signalTracker == null &&
+        previous.brakeLightIntensity == _brakeLights.intensity &&
+        previous.headlightReach == _headlight.multiplier;
+    if (!unchangedStop) {
+      _publishPosition(current, fromFix: true, signalSample: position);
+    }
 
     final nav = state;
     if (nav == null) return;

@@ -113,6 +113,18 @@ void main() {
   });
 
   test(
+    'reuses unchanged stopped guidance when no maneuver signal is active',
+    () async {
+      final stopped = await fix(0);
+      expect(stopped.fixId, isNotNull);
+      final next = await fix(0);
+      final later = await fix(0);
+      expect(identical(next, stopped) || identical(later, next), isTrue);
+      expect(await fix(0, speed: 8, bearing: 90), isNot(same(stopped)));
+    },
+  );
+
+  test(
     'approaches a snapped departure and reroutes after joining the road',
     () async {
       await start(requestedOrigin: departure, initialPosition: departure);
