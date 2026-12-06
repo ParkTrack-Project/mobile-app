@@ -364,12 +364,24 @@ class PreparedRoute {
     double zoom, {
     Point? near,
     double radiusMeters = double.infinity,
-  }) {
+  }) => maneuverCandidates(
+    match,
+    zoom,
+    near: near,
+    radiusMeters: radiusMeters,
+  ).whereType<RouteManeuverArrow>().toList(growable: false);
+
+  /// Yields rejected candidates as well, so callers can bound work per frame.
+  Iterable<RouteManeuverArrow?> maneuverCandidates(
+    RouteMatch match,
+    double zoom, {
+    Point? near,
+    double radiusMeters = double.infinity,
+  }) sync* {
     if (_maneuverGeometryZoom != zoom) {
       _maneuverGeometryZoom = zoom;
       _maneuverGeometry.clear();
     }
-    final arrows = <RouteManeuverArrow>[];
     final visible = <_LocatedManeuver>[];
     final first = firstUpcomingManeuverIndex(match);
     for (var i = first; i < _arrowPositions.length; i++) {
@@ -379,6 +391,7 @@ class PreparedRoute {
         position.floor(),
       );
       if (near != null && navDistanceM(near, center) > radiusMeters) {
+        yield null;
         continue;
       }
       final arrow = _maneuverGeometry.putIfAbsent(
@@ -400,14 +413,15 @@ class PreparedRoute {
             ),
           )) {
         visible.add(arrow);
-        arrows.add((
+        yield (
           id: position == position.floor() ? position.toInt() : -i - 1,
-          primary: arrows.isEmpty,
+          primary: visible.length == 1,
           arrow: arrow.toArrow(),
-        ));
+        );
+      } else {
+        yield null;
       }
     }
-    return arrows;
   }
 
   int firstUpcomingManeuverIndex(RouteMatch match) {
