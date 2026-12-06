@@ -6,6 +6,7 @@ from pathlib import Path
 RELEASES = Path("distribution/releases")
 LOCALES = ("ru-RU", "en-US")
 MAX_NOTE_LENGTH = 500
+MAX_VERSION_CODE = 2_100_000_000
 
 
 def read_release_version(release_tag):
@@ -19,6 +20,8 @@ def read_release_version(release_tag):
         raise SystemExit(f"Invalid release version in pubspec.yaml: {version_name}")
     if not separator or not re.fullmatch(r"[0-9]+", version_code):
         raise SystemExit(f"Invalid Android version code in pubspec.yaml: {version[1]}")
+    if not 1 <= int(version_code) <= MAX_VERSION_CODE:
+        raise SystemExit(f"Android version code must be between 1 and {MAX_VERSION_CODE}")
     if release_tag is not None and release_tag.removeprefix("v") != version_name:
         raise SystemExit(
             f"GitHub release tag {release_tag} must match pubspec.yaml version {version_name}"
