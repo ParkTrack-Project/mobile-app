@@ -22,6 +22,9 @@ class DrivingRoute extends Equatable {
   /// Whether to turn right during the U-turn, when MapKit supplies the direction.
   final bool? firstUTurnRight;
 
+  /// Outgoing road names keyed by geometry edge index plus segment offset.
+  final Map<double, String> outgoingStreetNames;
+
   const DrivingRoute._(
     this.geometry,
     this.metadata,
@@ -29,6 +32,7 @@ class DrivingRoute extends Equatable {
     this.firstUTurnIndex,
     this.firstUTurnSegmentOffset,
     this.firstUTurnRight,
+    this.outgoingStreetNames,
   );
 
   factory DrivingRoute._fromJson(Map<dynamic, dynamic> json) {
@@ -39,6 +43,12 @@ class DrivingRoute extends Equatable {
       json['firstUTurnIndex'] as int?,
       (json['firstUTurnSegmentOffset'] as num?)?.toDouble() ?? 0,
       json['firstUTurnRight'] as bool?,
+      Map.unmodifiable({
+        for (final entry
+            in (json['outgoingStreetNames'] as Map? ?? const {}).entries)
+          if (entry.key is num && entry.value is String)
+            (entry.key as num).toDouble(): entry.value as String,
+      }),
     );
   }
 
@@ -50,6 +60,7 @@ class DrivingRoute extends Equatable {
         firstUTurnIndex,
         firstUTurnSegmentOffset,
         firstUTurnRight,
+        outgoingStreetNames,
       ];
 
   @override

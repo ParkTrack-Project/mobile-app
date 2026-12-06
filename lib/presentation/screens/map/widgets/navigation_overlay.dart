@@ -108,9 +108,10 @@ class _TurnCard extends ConsumerWidget {
     final distance = hasArrived || recalculating || currentTurn == null
         ? null
         : formatNavDistance(currentTurn.distanceMeters, s);
+    final streetName = distance == null ? null : currentTurn?.streetName;
 
     return Semantics(
-      label: label,
+      label: streetName == null ? label : '$label, $streetName',
       value: distance,
       excludeSemantics: true,
       child: Material(
@@ -135,17 +136,36 @@ class _TurnCard extends ConsumerWidget {
                 size: 54,
               ),
               if (distance != null)
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Text(
-                    distance,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 34,
-                      fontWeight: FontWeight.w800,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        distance,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 34,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
-                  ),
+                    if (streetName != null)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 165),
+                        child: Text(
+                          streetName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               if (recalculating || direction == TurnDirection.arrive)
                 Text(

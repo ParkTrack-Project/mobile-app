@@ -38,10 +38,17 @@ Future<YandexRoute?> requestYandexWebRoute({
       .toList(growable: false);
   if (points.length < 2) return null;
   final firstUTurnIndex = value['firstUTurnIndex'];
+  final outgoingStreetNames = <double, String>{};
+  for (final item in (value['outgoingStreetNames'] as List? ?? const [])) {
+    if (item case [final num position, final String name]) {
+      outgoingStreetNames[position.toDouble()] = name;
+    }
+  }
   return YandexRoute(
     points: points,
     durationSeconds: (value['duration'] as num?)?.toDouble() ?? 0,
     distanceMeters: (value['distance'] as num?)?.toDouble() ?? 0,
+    outgoingStreetNames: Map.unmodifiable(outgoingStreetNames),
     firstUTurnIndex:
         firstUTurnIndex is int &&
             firstUTurnIndex > 0 &&

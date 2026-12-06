@@ -10,6 +10,7 @@ class YandexRoute {
     this.firstUTurnIndex,
     this.firstUTurnRight,
     this.originalPoints,
+    this.outgoingStreetNames = const {},
   });
 
   final List<Point> points;
@@ -25,6 +26,7 @@ class YandexRoute {
 
   /// Original geometry, when [points] includes an inserted U-turn vertex.
   final List<Point>? originalPoints;
+  final Map<double, String> outgoingStreetNames;
 
   factory YandexRoute.fromMapKit(DrivingRoute route) {
     var points = route.geometry;
@@ -73,6 +75,21 @@ class YandexRoute {
       firstUTurnRight: firstUTurnIndex == null ? null : route.firstUTurnRight,
       originalPoints: originalPoints,
       traffic: traffic,
+      outgoingStreetNames: originalPoints == null
+          ? route.outgoingStreetNames
+          : Map.unmodifiable({
+              for (final name in route.outgoingStreetNames.entries)
+                _remapStreetPosition(name.key, edge!, offset): name.value,
+            }),
     );
   }
+}
+
+double _remapStreetPosition(double position, int edge, double offset) {
+  if (position <= edge) return position;
+  if (position >= edge + 1) return position + 1;
+  final fraction = position - edge;
+  return fraction < offset
+      ? edge + fraction / offset
+      : edge + 1 + (fraction - offset) / (1 - offset);
 }

@@ -101,6 +101,7 @@
         duration: Number(route.duration) || 0,
         distance: Number(route.distance) || 0,
         firstUTurnIndex: osrmFirstUTurnIndex(route.legs?.[0]?.steps, points),
+        outgoingStreetNames: osrmOutgoingStreetNames(route.legs, points),
       };
     } finally {
       clearTimeout(timeout);
@@ -122,6 +123,33 @@
     if (!Array.isArray(maneuver.location)) return null;
     const [lon, lat] = maneuver.location;
     return points[index][0] === lat && points[index][1] === lon ? index : null;
+  }
+
+  function osrmOutgoingStreetNames(legs, points) {
+    const actions = new Set([
+      'turn', 'merge', 'ramp', 'on ramp', 'off ramp', 'fork', 'end of road',
+      'continue', 'roundabout turn', 'exit roundabout', 'exit rotary',
+    ]);
+    const names = [];
+    let index = 0;
+    for (const leg of Array.isArray(legs) ? legs : []) {
+      for (const { maneuver, geometry, name } of Array.isArray(leg?.steps) ? leg.steps : []) {
+        if (maneuver?.type === 'arrive') continue;
+        const coordinates = geometry?.coordinates;
+        if (!Array.isArray(coordinates) || coordinates.length < 1 ||
+            !coordinates.every((point, i) => Array.isArray(point) &&
+              points[index + i]?.[0] === point[1] && points[index + i]?.[1] === point[0])) return [];
+        if (actions.has(maneuver?.type) &&
+            (maneuver.type !== 'continue' || maneuver.modifier !== 'straight') &&
+            typeof name === 'string' && name.trim() &&
+            maneuver.location?.[0] === points[index][1] &&
+            maneuver.location?.[1] === points[index][0]) {
+          names.push([index, name.trim()]);
+        }
+        index += coordinates.length - 1;
+      }
+    }
+    return index === points.length - 1 ? names : [];
   }
 
   function loadSearchServiceConfig(locale, apiKey, forceRefresh = false) {
