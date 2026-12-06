@@ -36,6 +36,7 @@ class ManeuverSilhouette {
     required double headLength,
     required double outlineWidth,
     required double turnRadius,
+    required double minimumLength,
     required double maximumLength,
   }) {
     final base = -direction * headLength;
@@ -85,7 +86,7 @@ class ManeuverSilhouette {
     for (var i = 1; i < rounded.length; i++) {
       length += (rounded[i] - rounded[i - 1]).distance;
     }
-    if (length > maximumLength) return null;
+    if (length < minimumLength || length > maximumLength) return null;
     final shaft = _sweep(rounded, shaftWidth / 2);
     if (shaft.contains(Offset.zero)) return null;
     final head = Path()
@@ -115,10 +116,19 @@ class ManeuverSilhouette {
       // cannot combine a tightly overlapping shaft and head.
       return null;
     }
-    if (exterior.length < 3 ||
-        !exterior.any((vertex) => vertex.distance < 0.01)) {
-      return null;
+    if (exterior.length < 3) return null;
+    var tipIndex = -1;
+    var tipError = 0.0001;
+    for (var i = 0; i < exterior.length; i++) {
+      final error = exterior[i].distanceSquared;
+      if (error < tipError) {
+        tipIndex = i;
+        tipError = error;
+      }
     }
+    if (tipIndex < 0) return null;
+    // Keep the tip on the exit tangent after subpixel contour sampling.
+    exterior[tipIndex] = Offset.zero;
     return ManeuverSilhouette._(List.unmodifiable(exterior), outlineWidth);
   }
 }
