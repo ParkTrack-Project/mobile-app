@@ -4,3 +4,4 @@
 • The trip panel highlights remaining time and groups distance with arrival. The theme switch sits above My location during navigation.
 • In north-up mode, My location shows the standard arrow.
 • Navigation has a compact new 3D marker.
+• Maneuver arrowheads follow the outgoing road at more zoom levels. Parking refreshes share requests for the same map area.
