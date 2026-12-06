@@ -1867,6 +1867,7 @@
           'pinchRotate',
           'mouseRotate',
           'mouseTilt',
+          'panTilt',
           'dblClick'
         ]
       });
