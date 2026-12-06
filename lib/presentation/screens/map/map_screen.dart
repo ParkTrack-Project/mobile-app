@@ -1198,8 +1198,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
       ]);
       if (!mounted ||
           controller != _mapController ||
-          zoom != _maneuverCameraZoom)
+          zoom != _maneuverCameraZoom) {
         return;
+      }
       final navigation = ref.read(navigationProvider);
       final [left, right] = edges;
       if (navigation == null || left == null || right == null) return;
