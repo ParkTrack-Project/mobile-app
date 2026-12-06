@@ -574,7 +574,7 @@
     canvas.className = 'parktrack-navigation-overlay';
     canvas.setAttribute('aria-hidden', 'true');
     canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
-    renderer = {canvas, disposed: false};
+    renderer = {canvas, samples: [], disposed: false};
     rendererCache.set(container, renderer);
     const steps = [
       () => model(),
@@ -632,13 +632,9 @@
     canvas.style.visibility = 'hidden';
 
     const samples = [[0, 0], [1, 0], [0, 1], [1, 1]];
-    const sampleElements = samples.map(() => {
-      const element = document.createElement('div');
-      element.style.cssText = 'width:0;height:0;pointer-events:none';
-      element.setAttribute('aria-hidden', 'true');
-      return element;
-    });
-    const markers = [];
+    // The map owns these invisible anchors until it is destroyed. Reusing them
+    // avoids attaching four new SDK markers on every navigation session.
+    const probes = renderer.samples;
     const sampleLength = 96;
     let point, samplePoint, sampleZoom;
     let unlitFrameSubmitted = false;
@@ -687,14 +683,17 @@
           x: point.x + east * step,
           y: point.y + north * step * northSign,
         });
-        if (markers[index]) {
-          markers[index].update({ coordinates });
+        if (probes[index]) {
+          probes[index].marker.update({ coordinates });
         } else {
+          const element = document.createElement('div');
+          element.style.cssText = 'width:0;height:0;pointer-events:none';
+          element.setAttribute('aria-hidden', 'true');
           const marker = new api.YMapMarker({
             coordinates, disableRoundCoordinates: true,
-          }, sampleElements[index]);
-          markers.push(marker);
+          }, element);
           map.addChild(marker);
+          probes[index] = {marker, element};
         }
       });
       return true;
@@ -730,8 +729,8 @@
         const zoom = map.zoom;
         const updated = updateSamples(zoom);
         if (updated) requestRender();
-        if (sampleElements.some(element => !element.isConnected)) return;
-        const screen = sampleElements.map(element => {
+        if (probes.some(({element}) => !element.isConnected)) return;
+        const screen = probes.map(({element}) => {
           const { left, top } = element.getBoundingClientRect();
           return {
             x: 2 * (left - bounds.left) / bounds.width - 1,
@@ -855,7 +854,6 @@
         document.removeEventListener('visibilitychange', visibilityChanged);
         canvas.removeEventListener('webglcontextlost', contextLost);
         canvas.remove();
-        for (const marker of markers) map.removeChild(marker);
         renderer.changed = null;
       },
     };
