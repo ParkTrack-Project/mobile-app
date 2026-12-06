@@ -1227,19 +1227,50 @@ class _MapScreenState extends ConsumerState<MapScreen>
       viewport: viewport,
     );
     if (input != _cachedManeuverInput) {
+      final previous = _cachedManeuverInput;
       _cachedManeuverInput = input;
       final zoom = input.zoom / _maneuverZoomStepsPerLevel;
       final metersPerPixel = NavigationMapStyle.metersPerLogicalPixel(
         near.latitude,
         zoom,
       );
-      _cachedManeuvers = route.maneuverArrows(
+      final candidates = route.maneuverCandidates(
         match,
         zoom,
         near: near,
         // Include margin for tilt, arrow extent and the rounded camera center.
         radiusMeters: viewport.longestSide * metersPerPixel * 1.5 + 150,
       );
+      if (kIsWeb) {
+        if (previous?.route != route ||
+            previous?.maneuverIndex != input.maneuverIndex) {
+          _cachedManeuvers = const [];
+        }
+        final pending = candidates.iterator;
+        final arrows = <RouteManeuverArrow>[];
+        void prepare(Duration _) {
+          if (!mounted ||
+              _cachedManeuverInput != input ||
+              ref.read(navigationProvider)?.preparedRoute != route)
+            return;
+          final budget = Stopwatch()..start();
+          do {
+            if (!pending.moveNext()) {
+              setState(() => _cachedManeuvers = arrows);
+              return;
+            }
+            if (pending.current case final arrow?) arrows.add(arrow);
+          } while (budget.elapsedMicroseconds < 4000);
+          WidgetsBinding.instance.addPostFrameCallback(prepare);
+          WidgetsBinding.instance.ensureVisualUpdate();
+        }
+
+        WidgetsBinding.instance.addPostFrameCallback(prepare);
+      } else {
+        _cachedManeuvers = candidates.whereType<RouteManeuverArrow>().toList(
+          growable: false,
+        );
+      }
     }
     return _cachedManeuvers;
   }
