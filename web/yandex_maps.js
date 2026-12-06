@@ -170,6 +170,7 @@
         distance: Number(route.distance) || 0,
         firstUTurnIndex: osrmFirstUTurnIndex(legs?.[0]?.steps, points),
         outgoingStreetNames: osrmOutgoingStreetNames(legs, points),
+        maneuverPositions: osrmManeuverPositions(legs, points),
         routeLaneSigns: osrmRouteLaneSigns(legs, points),
         signalTopology: osrmSignalTopology(legs, points),
       };
@@ -195,6 +196,48 @@
     if (!Array.isArray(maneuver.location)) return null;
     const [lon, lat] = maneuver.location;
     return points[index][0] === lat && points[index][1] === lon ? index : null;
+  }
+
+  function osrmManeuverPositions(legs, points) {
+    const actionableTypes = new Set([
+      'turn', 'merge', 'ramp', 'on ramp', 'off ramp', 'fork', 'end of road',
+      'continue', 'roundabout', 'rotary', 'roundabout turn', 'exit roundabout', 'exit rotary'
+    ]);
+    const positions = [];
+    let index = 0;
+    for (const leg of legs || []) {
+      if (!Array.isArray(leg?.steps)) return positions;
+      for (const step of leg.steps) {
+        if (!step) return positions;
+        const { maneuver, geometry } = step;
+        const intersection = step.intersections?.[0];
+        const choices = intersection?.entry;
+        const incoming = intersection?.in;
+        const outgoing = intersection?.out;
+        if (
+          index > 0 &&
+          index < points.length - 1 &&
+          index !== positions.at(-1) &&
+          actionableTypes.has(maneuver?.type) &&
+          Array.isArray(maneuver.location) &&
+          maneuver.location[0] === points[index][1] &&
+          maneuver.location[1] === points[index][0] &&
+          Array.isArray(choices) &&
+          Number.isInteger(incoming) &&
+          incoming >= 0 &&
+          incoming < choices.length &&
+          Number.isInteger(outgoing) &&
+          choices[outgoing] === true &&
+          choices.some((legal, i) => legal === true && i !== incoming && i !== outgoing)
+        ) {
+          positions.push(index);
+        }
+        // Full overview and step geometries share the vertices at step joins.
+        if (!Array.isArray(geometry?.coordinates) || !geometry.coordinates.length) return positions;
+        index += geometry.coordinates.length - 1;
+      }
+    }
+    return positions;
   }
 
   function osrmOutgoingStreetNames(legs, points) {

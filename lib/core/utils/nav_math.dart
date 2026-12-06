@@ -159,6 +159,7 @@ class PreparedRoute {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
     Map<double, String> outgoingStreetNames = const {},
+    List<double>? maneuverPositions,
   }) : points = List.unmodifiable(points),
        _segmentLengths = _buildSegmentLengths(points),
        _remainingAtPoint = _buildRemainingDistances(points),
@@ -167,7 +168,10 @@ class PreparedRoute {
            ? List.unmodifiable(traffic)
            : const [],
        _trafficRunStarts = _buildTrafficRunStarts(traffic),
-       _outgoingStreetNames = Map.unmodifiable(outgoingStreetNames);
+       _outgoingStreetNames = Map.unmodifiable(outgoingStreetNames),
+       _annotatedManeuverPositions = maneuverPositions == null
+           ? null
+           : List.unmodifiable(maneuverPositions);
 
   final List<Point> points;
   final List<double> _segmentLengths;
@@ -176,11 +180,13 @@ class PreparedRoute {
   final List<RouteTraffic> _traffic;
   final List<int> _trafficRunStarts;
   final Map<double, String> _outgoingStreetNames;
+  final List<double>? _annotatedManeuverPositions;
   late final Map<int, String> _streetNamesByTurn = _matchStreetNames();
   final _maneuverGeometry = <int, _LocatedManeuver?>{};
   double? _maneuverGeometryZoom;
   late final List<double> _arrowPositions =
-      [for (final turn in _turns) turn.pointIndex.toDouble()]
+      (_annotatedManeuverPositions ??
+              [for (final turn in _turns) turn.pointIndex.toDouble()])
           .where(
             (position) =>
                 position.isFinite &&
@@ -846,52 +852,6 @@ Offset _projectNear(Point origin, Point point, double metersPerPixel) {
   );
 }
 
-TurnDirection _classifyTurn(double diff) {
-  final a = diff.abs();
-  if (a > 150) return TurnDirection.uTurn;
-  if (diff > 60) return TurnDirection.right;
-  if (diff > 18) return TurnDirection.slightRight;
-  if (diff < -60) return TurnDirection.left;
-  if (diff < -18) return TurnDirection.slightLeft;
-  return TurnDirection.straight;
-}
-
-String formatNavDistance(num meters, [AppStrings? s]) {
-  final metersSign = s?.metersSign ?? 'm';
-  final kmSign = s?.kmSign ?? 'km';
-  if (!meters.isFinite || meters <= 0) return '0 $metersSign';
-  if (meters < 1000) return '${(meters / 10).round() * 10} $metersSign';
-  if (meters > 3000) return '${(meters / 1000).round()} $kmSign';
-  final km = (meters / 1000).toStringAsFixed(1);
-  return '${kmSign == 'км' ? km.replaceAll('.', ',') : km} $kmSign';
-}
-
-String formatPreviewDistance(num meters, [AppStrings? s]) {
-  final metersSign = s?.metersSign ?? 'm';
-  final kmSign = s?.kmSign ?? 'km';
-  final value = meters.toDouble();
-  if (value <= 0) return '0 $metersSign';
-  if (value < 10) return '10 $metersSign';
-  if (value < 1000) return '${(value ~/ 10) * 10} $metersSign';
-  if (value < 10000) {
-    final kmTenths = value ~/ 100;
-    final whole = kmTenths ~/ 10;
-    final fraction = kmTenths % 10;
-    final separator = s?.kmSign == 'км' ? ',' : '.';
-    return '$whole$separator$fraction $kmSign';
-  }
-  return '${value ~/ 1000} $kmSign';
-}
-
-String formatNavDuration(num seconds, [AppStrings? s]) {
-  final minSign = s?.minutesSign ?? 'min';
-  final hourSign = s?.hourSign ?? 'h';
-  if (seconds < 3600) return '${(seconds / 60).round()} $minSign';
-  final h = seconds ~/ 3600;
-  final m = (seconds % 3600) ~/ 60;
-  return m == 0 ? '$h $hourSign' : '$h $hourSign $m $minSign';
-}
-
 /// Keeps the road departure in view while the Web camera follows a raw fix.
 double navigationDepartureZoom({
   required double normalZoom,
@@ -968,17 +928,6 @@ List<Point> routeFromProgress(List<Point> path, double progress) {
 }
 
 double _bearingDiff(double to, double from) => (to - from + 540) % 360 - 180;
-
-Point _pointAlongBearing(Point point, double bearing, double meters) {
-  final radians = bearing * pi / 180;
-  final offset = meters * 180 / (_kEarthRadius * pi);
-  return Point(
-    latitude: point.latitude + cos(radians) * offset,
-    longitude:
-        point.longitude +
-        sin(radians) * offset / max(0.0001, cos(point.latitude * pi / 180)),
-  );
-}
 
 TurnDirection _classifyTurn(double diff) {
   final a = diff.abs();

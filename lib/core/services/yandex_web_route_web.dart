@@ -51,6 +51,7 @@ Future<YandexRoute?> requestYandexWebRoute({
   }
   final geometry = points.cast<Point>();
   final roadStart = _point(value['roadStart']);
+  final maneuvers = value['maneuverPositions'];
   final firstUTurnIndex = value['firstUTurnIndex'];
   final outgoingStreetNames = <double, String>{};
   for (final item in (value['outgoingStreetNames'] as List? ?? const [])) {
@@ -66,6 +67,15 @@ Future<YandexRoute?> requestYandexWebRoute({
         : null,
     durationSeconds: _nonNegative(value['duration']),
     distanceMeters: _nonNegative(value['distance']),
+    maneuverPositions: maneuvers is List
+        ? [
+            for (final position in maneuvers.whereType<num>())
+              if (position.isFinite &&
+                  position > 0 &&
+                  position < points.length - 1)
+                position.toDouble(),
+          ]
+        : null,
     outgoingStreetNames: Map.unmodifiable(outgoingStreetNames),
     routeLaneSigns: parseLaneSigns(
       value['routeLaneSigns'] as List? ?? const [],

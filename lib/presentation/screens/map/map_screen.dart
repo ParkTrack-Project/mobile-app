@@ -1478,8 +1478,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
         void prepare(Duration _) {
           if (!mounted ||
               _cachedManeuverInput != input ||
-              ref.read(navigationProvider)?.preparedRoute != route)
+              ref.read(navigationProvider)?.preparedRoute != route) {
             return;
+          }
           final budget = Stopwatch()..start();
           do {
             if (!pending.moveNext()) {
@@ -3015,6 +3016,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         initialPosition: origin,
         initialFixAt: fix.timestamp,
         requestedOrigin: metadata?.requestedOrigin,
+        maneuverPositions: metadata?.maneuverPositions,
         totalSeconds: totalSeconds,
         totalMeters: totalMeters,
         destLat: toLat,

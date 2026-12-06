@@ -150,6 +150,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required Point initialPosition,
     DateTime? initialFixAt,
     Point? requestedOrigin,
+    List<double>? maneuverPositions,
     required double totalSeconds,
     required double totalMeters,
     required double destLat,
@@ -200,6 +201,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       routeLaneSigns: routeLaneSigns,
       signalTopology: signalTopology,
       requestedOrigin: requestedOrigin,
+      maneuverPositions: maneuverPositions,
     );
     _publishPosition(initialPosition);
     _armLocationSignalTimeout();
@@ -293,6 +295,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required List<RouteLaneSign> routeLaneSigns,
     required List<dynamic> signalTopology,
     Point? requestedOrigin,
+    List<double>? maneuverPositions,
   }) {
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
@@ -303,6 +306,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       firstUTurnIndex: firstUTurnIndex,
       firstUTurnRight: firstUTurnRight,
       outgoingStreetNames: _outgoingStreetNames,
+      maneuverPositions: maneuverPositions,
     );
     _route = prepared.points;
     _preparedRoute = prepared;
@@ -677,6 +681,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         routeLaneSigns: route.routeLaneSigns,
         signalTopology: route.signalTopology,
         requestedOrigin: route.requestedOrigin,
+        maneuverPositions: route.maneuverPositions,
       );
       if (kIsWeb) {
         debugPrint(

@@ -477,11 +477,13 @@ Position _position(
   double latitude,
   double longitude, {
   bool isMocked = false,
+  double accuracy = 10,
+  DateTime? timestamp,
 }) => Position(
   longitude: longitude,
   latitude: latitude,
-  timestamp: DateTime.utc(2026),
-  accuracy: 10,
+  timestamp: timestamp ?? DateTime.utc(2026),
+  accuracy: accuracy,
   altitude: 0,
   altitudeAccuracy: 0,
   heading: 0,
