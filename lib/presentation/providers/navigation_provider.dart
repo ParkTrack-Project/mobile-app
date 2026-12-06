@@ -77,7 +77,9 @@ class NavigationData {
 }
 
 class NavigationNotifier extends Notifier<NavigationData?> {
-  static const _offRouteMeters = 60.0;
+  static const _snapEnterMeters = 10.0;
+  static const _snapExitMeters = 20.0;
+  static const _offRouteMeters = 30.0;
 
   StreamSubscription<Position>? _sub;
   Timer? _arrivalTimer;
@@ -152,6 +154,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _zoneId = zoneId;
     _headingOrigin = null;
     _course = null;
+    _snapped = true;
     _lastPosition = initialPosition;
     _lastFixAt = initialFixAt;
     _speedKmh = 0;
@@ -257,7 +260,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _totalMeters = meters > 0 ? meters : prepared.totalDistance;
     _totalSeconds = seconds > 0 ? seconds : _totalMeters / 10;
     _segmentIndex = 0;
-    _snapped = true;
     _cursorForecast = null;
     _cursorFixId = null;
   }
@@ -439,7 +441,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (prepared == null || !prepared.isValid) return;
     final observedMatch = prepared.match(point, hintSegment: _segmentIndex);
     final offset = observedMatch.distanceFromRoute;
-    _snapped = _snapped ? offset <= 40 : offset <= 30;
+    _snapped = offset <= (_snapped ? _snapExitMeters : _snapEnterMeters);
     final approach = _departureApproach;
     if (approach != null &&
         (_snapped ||

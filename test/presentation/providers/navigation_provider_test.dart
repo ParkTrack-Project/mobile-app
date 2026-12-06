@@ -78,14 +78,19 @@ void main() {
     return container.read(navigationProvider)!;
   }
 
-  test('snaps within 30 meters and releases past 40 meters', () async {
-    expect((await fix(35)).isSnapped, isTrue);
-    final offLine = await fix(41);
+  test('keeps the previous display mode between 10 and 20 meters', () async {
+    await start(
+      initialPosition: const Point(latitude: 15 / 111195, longitude: 0.001),
+    );
+    expect(container.read(navigationProvider)!.isSnapped, isTrue);
+    expect((await fix(20)).isSnapped, isTrue);
+    final offLine = await fix(20.1);
     expect(offLine.isSnapped, isFalse);
-    expect(offLine.currentPosition.latitude, greaterThan(0));
+    expect(offLine.currentPosition.latitude, 20.1 / 111195);
     expect(offLine.lines.first.points.first.latitude, 0);
-    expect((await fix(35)).isSnapped, isFalse);
-    final snapped = await fix(29);
+    expect((await fix(20)).isSnapped, isFalse);
+    expect((await fix(10.1)).isSnapped, isFalse);
+    final snapped = await fix(10);
     expect(snapped.isSnapped, isTrue);
     expect(snapped.currentPosition, snapped.lines.first.points.first);
   });
@@ -103,12 +108,18 @@ void main() {
     },
   );
 
-  test('requests one reroute on the first fix beyond 60 meters', () async {
-    expect((await fix(59)).isOffRoute, isFalse);
+  test('reroutes beyond 30 meters and displays the GPS fix', () async {
+    expect((await fix(30)).isOffRoute, isFalse);
     expect(navigation.requests, 0);
-    expect((await fix(61)).isRecalculating, isTrue);
+    final offRoute = await fix(30.1);
+    expect(offRoute.isRecalculating, isTrue);
+    expect(offRoute.isSnapped, isFalse);
+    expect(offRoute.currentPosition.latitude, 30.1 / 111195);
     expect(navigation.requests, 1);
-    expect((await fix(70)).isRecalculating, isTrue);
+    final pending = await fix(15);
+    expect(pending.isRecalculating, isTrue);
+    expect(pending.isSnapped, isFalse);
+    expect(pending.currentPosition.latitude, 15 / 111195);
     expect(navigation.requests, 1);
 
     navigation.stop();
