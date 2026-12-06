@@ -143,6 +143,7 @@ class WebMapView extends StatefulWidget {
     this.navigationForecastPath = const [],
     this.navigationForecastMs = 0,
     this.navigationFixId,
+    this.navigationBrakeIntensity = 0,
     this.onDeviceHeading,
     this.destinationLatitude,
     this.destinationLongitude,
@@ -174,6 +175,7 @@ class WebMapView extends StatefulWidget {
   final List<Point> navigationForecastPath;
   final int navigationForecastMs;
   final int? navigationFixId;
+  final double navigationBrakeIntensity;
   final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
   final double? destinationLongitude;
@@ -278,6 +280,7 @@ class _WebMapViewState extends State<WebMapView> {
         ) ||
         oldWidget.navigationForecastMs != widget.navigationForecastMs ||
         oldWidget.navigationFixId != widget.navigationFixId ||
+        oldWidget.navigationBrakeIntensity != widget.navigationBrakeIntensity ||
         oldWidget.destinationLatitude != widget.destinationLatitude ||
         oldWidget.destinationLongitude != widget.destinationLongitude;
   }
@@ -482,6 +485,7 @@ class _WebMapViewState extends State<WebMapView> {
     'navigationForecastPath': _mapCoordinates(widget.navigationForecastPath),
     'navigationForecastMs': widget.navigationForecastMs,
     'navigationFixId': widget.navigationFixId,
+    'navigationBrakeIntensity': widget.navigationBrakeIntensity,
     'navigationManeuvers': [
       for (final maneuver in widget.navigationManeuvers)
         {

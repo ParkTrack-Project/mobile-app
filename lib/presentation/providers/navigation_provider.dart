@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
+import '../../core/utils/brake_light_controller.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/services/yandex_web_route.dart';
 import 'app_providers.dart';
@@ -29,6 +30,7 @@ class NavigationData {
   final PreparedRoute? preparedRoute;
   final CursorForecast? cursorForecast;
   final int? fixId;
+  final double brakeLightIntensity;
 
   const NavigationData({
     required this.zoneId,
@@ -46,6 +48,7 @@ class NavigationData {
     this.preparedRoute,
     this.cursorForecast,
     this.fixId,
+    this.brakeLightIntensity = 0,
     this.nextTurn,
     this.isOffRoute = false,
     this.isRecalculating = false,
@@ -76,6 +79,8 @@ class NavigationData {
 class NavigationNotifier extends Notifier<NavigationData?> {
   StreamSubscription<Position>? _sub;
   Timer? _arrivalTimer;
+  Timer? _brakeExpiry;
+  final _brakeLights = BrakeLightController();
   DrivingSession? _drivingSession;
 
   int _segmentIndex = 0;
@@ -124,6 +129,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final generation = ++_navigationGeneration;
     _arrivalTimer?.cancel();
     _arrivalTimer = null;
+    _brakeExpiry?.cancel();
+    _brakeLights.reset();
     final subscription = _sub;
     _sub = null;
     final session = _drivingSession;
@@ -171,6 +178,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _navigationGeneration++;
     _arrivalTimer?.cancel();
     _arrivalTimer = null;
+    _brakeExpiry?.cancel();
+    _brakeLights.reset();
     _sub?.cancel();
     _sub = null;
     _drivingSession?.close();
@@ -276,7 +285,26 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       latitude: position.latitude,
       longitude: position.longitude,
     );
+    final previousPoint = _lastPosition;
     _lastPosition = current;
+    _brakeLights.update(
+      time: position.timestamp,
+      speed: position.speed,
+      speedError: position.speedAccuracy,
+      positionError: position.accuracy,
+      displacement: previousPoint == null
+          ? 0
+          : navDistanceM(previousPoint, current),
+    );
+    _brakeExpiry?.cancel();
+    if (_brakeLights.intensity > 0) {
+      _brakeExpiry = Timer(BrakeLightController.sampleTimeout, () {
+        _brakeLights.reset();
+        if (_lastPosition case final last? when state != null) {
+          _publishPosition(last);
+        }
+      });
+    }
     final speed = position.speed.isFinite ? max(0.0, position.speed) : 0.0;
     _speedKmh = min(300.0, speed * 3.6);
     _updateCourse(position, current, speed);
@@ -373,6 +401,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       preparedRoute: prepared,
       cursorForecast: _cursorForecast,
       fixId: _cursorFixId,
+      brakeLightIntensity: _brakeLights.intensity,
       remainingMeters: remaining,
       remainingSeconds: (_totalSeconds * fraction).round(),
       speedKmh: _speedKmh,

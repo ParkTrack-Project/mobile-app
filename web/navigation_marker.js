@@ -61,6 +61,7 @@
       }`, `
       precision mediump float;
       uniform float uKind, uStrength, uSoftness, uHover, uInternalIntensity;
+      uniform float uBrakeIntensity;
       uniform vec3 uViewDirection;
       uniform vec2 uRearIntensity, uTurnSignalIntensity;
       varying vec2 vUv;
@@ -71,7 +72,7 @@
         float rearPower = vLocal.x < 0.0 ? uRearIntensity.x : uRearIntensity.y;
         float turnPower = vLocal.x < 0.0 ? uTurnSignalIntensity.x : uTurnSignalIntensity.y;
         vec3 lampColor = mix(red, amber, turnPower);
-        float lampPower = max(rearPower, turnPower);
+        float lampPower = turnPower > 0.0 ? turnPower : rearPower * (1.0 + .62*uBrakeIntensity);
         float r = length(vUv);
         float alpha = uStrength;
         vec3 color = lampColor;
@@ -154,7 +155,7 @@
       this.uniforms = Object.fromEntries([
         'uViewProjection', 'uAnchor', 'uHeading', 'uNorthSign', 'uScale', 'uCrop',
         'uViewDirection', 'uPitch', 'uRoll', 'uAttached', 'uHover', 'uKind', 'uRadius',
-        'uStrength', 'uSoftness', 'uRearIntensity', 'uTurnSignalIntensity', 'uInternalIntensity',
+        'uStrength', 'uSoftness', 'uRearIntensity', 'uTurnSignalIntensity', 'uInternalIntensity', 'uBrakeIntensity',
       ].map((name) => [name, gl.getUniformLocation(this.program, name)]));
       this.attributes = ['aPosition', 'aNormal', 'aUv'].map((name) =>
         gl.getAttribLocation(this.program, name));
@@ -226,6 +227,7 @@
       gl.uniform2f(u.uRearIntensity, state.rearLightLeftIntensity, state.rearLightRightIntensity);
       gl.uniform2f(u.uTurnSignalIntensity, state.turnSignalLeftIntensity, state.turnSignalRightIntensity);
       gl.uniform1f(u.uInternalIntensity, state.internalLightIntensity);
+      gl.uniform1f(u.uBrakeIntensity, state.brakeIntensity);
       const rearLighting = Math.max(state.rearLightLeftIntensity, state.rearLightRightIntensity,
         state.turnSignalLeftIntensity, state.turnSignalRightIntensity);
       gl.enable(gl.DEPTH_TEST);
@@ -463,6 +465,13 @@
     let point;
     let heading = 0;
     let visual = defaultVisualState;
+    const brakeTransitionMs = 220;
+    let brakeStarted = -Infinity;
+    let brakeFrom = 0;
+    const brakeAt = (now) => {
+      const progress = Math.min(1, (now - brakeStarted) / brakeTransitionMs);
+      return brakeFrom + (visual.brakeIntensity - brakeFrom) * progress;
+    };
     let fromHeading = 0;
     let started = 0;
     let startupWakeup = null;
@@ -560,7 +569,9 @@
             const scale = markerLength(zoom) * period / (256 * 2**zoom);
             const angle = displayedHeading(now) * Math.PI / 180;
             const takeoffElapsed = startup.takeoffElapsed(now);
-            const lightVisual = flight.landing ? visual : startup.apply(now, visual);
+            const brakeChanging = now < brakeStarted + brakeTransitionMs;
+            const lightVisual = flight.landing ? { ...visual, brakeIntensity: 0 } :
+              startup.apply(now, brakeChanging ? { ...visual, brakeIntensity: brakeAt(now) } : visual);
             this.mesh.state = flight.apply(now, takeoffElapsed, lightVisual);
             const firstOnScreen = startup.waitingForVisibility && worlds.some(({ lookAt, viewProjMatrix }) =>
               bodyIsVisible(viewProjMatrix, point.x - lookAt.x, point.y - lookAt.y,
@@ -572,7 +583,8 @@
             }
             if (firstOnScreen) startup.firstVisibleFrame(performance.now());
             const nextLightingFrame = startup.nextVisualChange(now);
-            if (now < started + turnMs || nextLightingFrame === now || flight.running(now, takeoffElapsed)) {
+            if (now < started + turnMs || nextLightingFrame === now || flight.running(now, takeoffElapsed) ||
+                (brakeChanging && !startup.running && !startup.waitingForVisibility)) {
               this.requestRender();
             } else {
               watchStartup(nextLightingFrame);
@@ -626,7 +638,15 @@
         instance?.requestRender();
       },
       setVisualState(update) {
+        if (Object.keys(update).every((key) => update[key] === visual[key])) return;
+        const previousBrake = visual.brakeIntensity;
+        const now = performance.now();
+        const from = brakeAt(now);
         visual = visualState(visual, update);
+        if (visual.brakeIntensity !== previousBrake) {
+          brakeFrom = from;
+          brakeStarted = now;
+        }
         instance?.requestRender();
       },
       beginLanding(completed) {

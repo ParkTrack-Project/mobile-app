@@ -35,6 +35,14 @@ test('startup lighting follows the exact boundaries from the first visible frame
   }
 });
 
+test('startup suppresses braking until the normal lighting state', () => {
+  const startup = new NavigationMarkerStartup();
+  startup.firstVisibleFrame(30_000);
+  const braking = { ...defaultVisualState, brakeIntensity: 1 };
+  assert.equal(startup.apply(32_532, braking).brakeIntensity, 0);
+  assert.equal(startup.apply(33_032, braking).brakeIntensity, 1);
+});
+
 test('later visible frames and independent visual changes do not restart startup', () => {
   const startup = new NavigationMarkerStartup();
   startup.firstVisibleFrame(1_000);
