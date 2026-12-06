@@ -31,13 +31,13 @@
   // Milliseconds after the first visible frame. The native exporter writes
   // these same phase boundaries into the Android marker resource.
   const startupTiming = Object.freeze({
-    firstFlash: 1000,
-    firstOff: 1333,
-    secondFlash: 1666,
-    secondOff: 1999,
-    rearStart: 2332,
-    rearFull: 2532,
-    end: 3032,
+    firstFlash: 1500,
+    firstOff: 1833,
+    secondFlash: 2166,
+    secondOff: 2499,
+    rearStart: 2832,
+    rearFull: 3032,
+    end: 3532,
   });
   const startupBoundaries = Object.values(startupTiming);
 

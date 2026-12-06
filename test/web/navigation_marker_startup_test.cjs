@@ -23,9 +23,10 @@ test('a hidden tab does not consume either startup flash', () => {
   assert.deepEqual(lights(startup.apply(9000, defaultVisualState)), off);
   assert.equal(startup.nextVisualChange(9000), Infinity);
   startup.resume(9100);
-  assert.deepEqual(lights(startup.apply(9300, defaultVisualState)), amber);
-  assert.deepEqual(lights(startup.apply(9633, defaultVisualState)), off);
-  assert.deepEqual(lights(startup.apply(9966, defaultVisualState)), amber);
+  assert.deepEqual(lights(startup.apply(9799, defaultVisualState)), off);
+  assert.deepEqual(lights(startup.apply(9800, defaultVisualState)), amber);
+  assert.deepEqual(lights(startup.apply(10133, defaultVisualState)), off);
+  assert.deepEqual(lights(startup.apply(10466, defaultVisualState)), amber);
 });
 
 test('overlay projection reproduces the rotated and tilted ground samples', () => {
@@ -48,17 +49,17 @@ test('startup lighting follows the exact boundaries from the first visible frame
   assert.deepEqual(lights(startup.apply(20_000, defaultVisualState)), off);
   startup.firstVisibleFrame(30_000);
   for (const [ms, expected] of [
-    [0, off], [999.999, off], [1000, amber], [1332.999, amber],
-    [1333, off], [1665.999, off], [1666, amber], [1998.999, amber],
-    [1999, off], [2331.999, off], [2332, off],
-    [2432, [0, 0, .5, .5, 0, 0]], [2532, rear], [3031.999, rear],
-    [3032, ready], [4000, ready],
+    [0, off], [1499.999, off], [1500, amber], [1832.999, amber],
+    [1833, off], [2165.999, off], [2166, amber], [2498.999, amber],
+    [2499, off], [2831.999, off], [2832, off],
+    [2932, [0, 0, .5, .5, 0, 0]], [3032, rear], [3531.999, rear],
+    [3532, ready], [4000, ready],
   ]) {
     const state = startup.apply(30_000 + ms, defaultVisualState);
     assert.deepEqual(lights(state), expected, `at ${ms} ms`);
     assert.equal(state.shadowOpacity, defaultVisualState.shadowOpacity);
     assert.equal(state.hoverHeight, defaultVisualState.hoverHeight);
-    assert.equal(startup.running, ms < 3032);
+    assert.equal(startup.running, ms < 3532);
   }
 });
 
@@ -67,9 +68,9 @@ test('later visible frames and independent visual changes do not restart startup
   startup.firstVisibleFrame(1_000);
   startup.firstVisibleFrame(1_600);
   const updatedVisuals = { ...defaultVisualState, hoverHeight: .2, frontLightIntensity: .8 };
-  assert.deepEqual(lights(startup.apply(2_000, updatedVisuals)), amber);
-  assert.equal(startup.apply(2_932, updatedVisuals).hoverHeight, .2);
-  assert.strictEqual(startup.apply(4_032, updatedVisuals), updatedVisuals);
+  assert.deepEqual(lights(startup.apply(2_500, updatedVisuals)), amber);
+  assert.equal(startup.apply(3_432, updatedVisuals).hoverHeight, .2);
+  assert.strictEqual(startup.apply(4_532, updatedVisuals), updatedVisuals);
   startup.firstVisibleFrame(10_000);
   assert.strictEqual(startup.apply(10_000, updatedVisuals), updatedVisuals);
 });
@@ -85,7 +86,7 @@ test('a destroyed session ignores late callbacks and a new session starts fresh'
   const next = new NavigationMarkerStartup();
   assert.deepEqual(lights(next.apply(10_000, defaultVisualState)), off);
   next.firstVisibleFrame(10_001);
-  assert.deepEqual(lights(next.apply(11_001, defaultVisualState)), amber);
+  assert.deepEqual(lights(next.apply(11_501, defaultVisualState)), amber);
 });
 
 test('an empty corner of the projected bounds does not count as a visible marker', () => {
@@ -98,10 +99,10 @@ test('an empty corner of the projected bounds does not count as a visible marker
 test('stable lighting phases only request the next absolute deadline', () => {
   const startup = new NavigationMarkerStartup();
   startup.firstVisibleFrame(10_000);
-  assert.equal(startup.nextVisualChange(10_000), 11_000);
-  assert.equal(startup.nextVisualChange(11_057), 11_333);
-  assert.equal(startup.nextVisualChange(12_401), 12_401);
-  assert.equal(startup.nextVisualChange(12_532), 13_032);
-  startup.apply(13_032, defaultVisualState);
-  assert.equal(startup.nextVisualChange(13_032), Infinity);
+  assert.equal(startup.nextVisualChange(10_000), 11_500);
+  assert.equal(startup.nextVisualChange(11_557), 11_833);
+  assert.equal(startup.nextVisualChange(12_901), 12_901);
+  assert.equal(startup.nextVisualChange(13_032), 13_532);
+  startup.apply(13_532, defaultVisualState);
+  assert.equal(startup.nextVisualChange(13_532), Infinity);
 });
