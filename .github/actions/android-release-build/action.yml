@@ -1,0 +1,92 @@
+name: Android release build
+description: Analyze, test, and build signed Android release artifacts
+runs:
+  using: composite
+  steps:
+    - name: Set up Java
+      uses: actions/setup-java@v5.5.0
+      with:
+        distribution: temurin
+        java-version: "17"
+        cache: gradle
+
+    - name: Set up Flutter
+      uses: subosito/flutter-action@v2.23.0
+      with:
+        flutter-version: '3.41.7'
+        channel: stable
+        cache: true
+
+    - name: Accept Android SDK licenses and install NDK
+      env:
+        NDK_VERSION: 30.0.14904198
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        ANDROID_SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+        SDKMANAGER="$ANDROID_SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+
+        if [ ! -x "$SDKMANAGER" ]; then
+          SDKMANAGER="$(
+            find "$ANDROID_SDK_DIR/cmdline-tools" \
+              -type f \
+              -name sdkmanager \
+              -print \
+              -quit \
+              2>/dev/null || true
+          )"
+        fi
+
+        if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+          echo "sdkmanager was not found in $ANDROID_SDK_DIR"
+          exit 1
+        fi
+
+        echo "Using sdkmanager: $SDKMANAGER"
+        "$SDKMANAGER" --licenses < <(yes)
+        "$SDKMANAGER" "ndk;${NDK_VERSION}"
+        test -d "$ANDROID_SDK_DIR/ndk/${NDK_VERSION}"
+
+    - name: Show versions
+      shell: bash
+      run: |
+        flutter --version
+        java --version
+
+    - name: Install dependencies
+      shell: bash
+      run: flutter pub get
+
+    - name: Generate source files
+      shell: bash
+      run: dart run build_runner build --delete-conflicting-outputs
+
+    - name: Analyze project
+      shell: bash
+      run: flutter analyze
+
+    - name: Run tests
+      shell: bash
+      run: |
+        if [ -d test ]; then
+          flutter test
+        else
+          echo "No test directory, skipping tests"
+        fi
+
+    - name: Build signed Android App Bundle
+      shell: bash
+      run: flutter build appbundle --release
+
+    - name: Build signed Android APK
+      shell: bash
+      run: flutter build apk --release
+
+    - name: Check generated Android artifacts
+      shell: bash
+      run: |
+        ls -lh build/app/outputs/bundle/release/
+        ls -lh build/app/outputs/flutter-apk/
+        test -f build/app/outputs/bundle/release/app-release.aab
+        test -f build/app/outputs/flutter-apk/app-release.apk

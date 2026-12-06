@@ -1,10 +1,5 @@
-• Smoother navigation camera follows your direction of travel and resumes after map gestures.
-• A compact 3D position marker has refined lighting, headlights, rear lamps, and a smoother startup.
-• Maneuver arrows use turn-specific shapes, remain visible over traffic, and adapt to map zoom and screen density.
-• Route progress follows the road, updates as you drive, and starts rebuilding when you stray more than 60 m.
-• Route traffic uses a continuous line, smooth color transitions, and a distinct color for severe jams.
-• The trip panel highlights remaining time and groups distance with arrival. The theme switch sits above My location during navigation.
-• The regular map and navigation share network-first positioning with GPS fallback and retain the Wi-Fi reminder.
-• Map theme changes apply immediately, and parking details remain visible while data loads.
-• Route previews show traffic by segment when available. Explicit first U-turns appear in navigation, including after rerouting.
-• Maneuver arrowheads follow the outgoing road at more zoom levels. Parking refreshes share requests for the same map area.
+• The navigation camera follows your heading smoothly and resumes after map gestures.
+• A new 3D marker has headlights and tail lights. Maneuver arrows follow the shape of each turn and stay visible over traffic.
+• The route updates as you drive and reroutes when you stray more than 60 m.
+• See traffic in route previews and during navigation. The trip panel highlights remaining time.
+• Location uses network positioning with GPS fallback. Parking details stay visible while loading.
