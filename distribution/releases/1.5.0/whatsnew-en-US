@@ -1,5 +1,10 @@
-• A compact 3D marker lights up when navigation begins. A new pin marks selected places and destinations.
-• Upcoming turns appear on the map, with a larger arrow and distance in the next-turn card.
-• Preview available traffic before you start. Route colors are clearer in both themes.
-• See remaining time, distance, and estimated arrival together during navigation.
-• The red location marker is back on the regular map.
+• Smoother navigation camera follows your direction of travel and resumes after map gestures.
+• A compact 3D position marker has refined lighting, headlights, rear lamps, and a smoother startup.
+• Maneuver arrows use turn-specific shapes, remain visible over traffic, and adapt to map zoom and screen density.
+• Route progress follows the road, updates as you drive, and starts rebuilding when you stray more than 60 m.
+• Route traffic uses a continuous line, smooth color transitions, and a distinct color for severe jams.
+• The trip panel highlights remaining time and groups distance with arrival. The theme switch sits above My location during navigation.
+• The regular map and navigation share network-first positioning with GPS fallback and retain the Wi-Fi reminder.
+• Map theme changes apply immediately, and parking details remain visible while data loads.
+• Route previews show traffic by segment when available. Explicit first U-turns appear in navigation, including after rerouting.
+• Maneuver arrowheads follow the outgoing road at more zoom levels. Parking refreshes share requests for the same map area.

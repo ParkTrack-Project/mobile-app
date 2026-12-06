@@ -12,6 +12,7 @@ class PolylineMapObject extends Equatable implements MapObject {
     this.consumeTapEvents = false,
     this.isVisible = true,
     this.strokeColor = const Color(0xFF0066FF),
+    this.strokeColors = const [],
     this.strokeWidth = 5.0,
     this.outlineColor = const Color(0x00000000),
     this.outlineWidth = 0.0,
@@ -48,6 +49,11 @@ class PolylineMapObject extends Equatable implements MapObject {
   ///
   /// Setting the stroke color to any transparent color (i.e. RGBA code 0x00000000) effectively disables the stroke.
   final Color strokeColor;
+
+  /// Stroke colors in geometry edge order, one for each pair of adjacent points.
+  ///
+  /// An empty list uses [strokeColor] for the entire polyline.
+  final List<Color> strokeColors;
 
   /// Stroke width in units.
   ///
@@ -94,6 +100,7 @@ class PolylineMapObject extends Equatable implements MapObject {
     bool? consumeTapEvents,
     bool? isVisible,
     Color? strokeColor,
+    List<Color>? strokeColors,
     double? strokeWidth,
     Color? outlineColor,
     double? outlineWidth,
@@ -113,6 +120,7 @@ class PolylineMapObject extends Equatable implements MapObject {
       consumeTapEvents: consumeTapEvents ?? this.consumeTapEvents,
       isVisible: isVisible ?? this.isVisible,
       strokeColor: strokeColor ?? this.strokeColor,
+      strokeColors: strokeColors ?? this.strokeColors,
       strokeWidth: strokeWidth ?? this.strokeWidth,
       outlineColor: outlineColor ?? this.outlineColor,
       outlineWidth: outlineWidth ?? this.outlineWidth,
@@ -142,6 +150,7 @@ class PolylineMapObject extends Equatable implements MapObject {
       consumeTapEvents: consumeTapEvents,
       isVisible: isVisible,
       strokeColor: strokeColor,
+      strokeColors: strokeColors,
       strokeWidth: strokeWidth,
       outlineColor: outlineColor,
       outlineWidth: outlineWidth,
@@ -185,7 +194,7 @@ class PolylineMapObject extends Equatable implements MapObject {
 
   @override
   Map<String, dynamic> toJson() {
-    return <String, dynamic>{
+    final json = <String, dynamic>{
       'id': mapId.value,
       'polyline': polyline.toJson(),
       'zIndex': zIndex,
@@ -203,6 +212,27 @@ class PolylineMapObject extends Equatable implements MapObject {
       'gradientLength': gradientLength,
       'isInnerOutlineEnabled': isInnerOutlineEnabled,
     };
+    if (strokeColors.isEmpty) return json;
+
+    if (strokeColors.length != polyline.points.length - 1) {
+      throw ArgumentError.value(
+        strokeColors.length,
+        'strokeColors.length',
+        'Expected one stroke color per polyline edge',
+      );
+    }
+
+    final paletteIndices = <int, int>{};
+    final edgeIndices = [
+      for (final color in strokeColors)
+        paletteIndices.putIfAbsent(
+          color.toARGB32(),
+          () => paletteIndices.length,
+        ),
+    ];
+    json['strokePalette'] = paletteIndices.keys.toList();
+    json['strokeColorIndices'] = edgeIndices;
+    return json;
   }
 
   @override
@@ -237,6 +267,7 @@ class PolylineMapObject extends Equatable implements MapObject {
     consumeTapEvents,
     isVisible,
     strokeColor,
+    strokeColors,
     strokeWidth,
     outlineColor,
     outlineWidth,
