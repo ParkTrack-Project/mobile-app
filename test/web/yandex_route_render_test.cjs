@@ -191,10 +191,36 @@ test('OSRM exposes route-vertex decisions only where a legal alternative exists'
       ok: true,
       json: async () => ({
         code: 'Ok',
-        routes: [{ geometry: { coordinates }, legs: [{ steps }] }],
+        routes: [{ geometry: { type: 'LineString', coordinates }, legs: [{ steps }] }],
       }),
     }),
   });
   const response = JSON.parse(await bridge.parkTrackYandexMaps.route(0, 0, 0, 6));
   assert.deepEqual(response.maneuverPositions, [3, 4]);
+});
+
+test('keeps the OSRM road departure and rejects unsuccessful or invalid payloads', async () => {
+  const geometry = { type: 'LineString', coordinates: [[34.393795, 61.792632], [34.373229, 61.790921]] };
+  const waypoints = [{ location: geometry.coordinates[0], distance: 445.29 }];
+  const request = async (payload, status = 200) => {
+    const bridge = loadBridge({
+      AbortController, setTimeout, clearTimeout,
+      console: { debug() {}, error() {} },
+      fetch: async url => {
+        assert.match(url, /34\.387,61\.795;34\.37285,61\.7912\?/);
+        return { ok: status === 200, status, json: async () => payload };
+      },
+    });
+    return JSON.parse(await bridge.parkTrackYandexMaps.route(61.795, 34.387, 61.7912, 34.37285));
+  };
+  const route = await request({ code: 'Ok', routes: [{ geometry, legs: [null] }], waypoints });
+  assert.deepEqual(route.roadStart, [61.792632, 34.393795]);
+  assert.deepEqual(route.points, [[61.792632, 34.393795], [61.790921, 34.373229]]);
+  assert.deepEqual(route.maneuverPositions, []);
+  assert.equal(await request({ code: 'NoRoute' }).then(r => r.error), 'osrm_http_200_NoRoute');
+  assert.equal(await request({ code: 'NoSegment' }, 400).then(r => r.error), 'osrm_http_400_NoSegment');
+  assert.equal(await request({ code: 'Ok', routes: [] }).then(r => r.error), 'osrm_invalid_geometry');
+  assert.equal(await request({ code: 'Ok', routes: [{
+    geometry: { ...geometry, coordinates: [...geometry.coordinates, [null, 61.7]] },
+  }] }).then(r => r.error), 'osrm_invalid_geometry');
 });
