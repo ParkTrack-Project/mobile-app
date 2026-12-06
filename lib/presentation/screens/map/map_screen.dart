@@ -1610,7 +1610,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _compassAzimuth.value = position.azimuth;
     final navigation = ref.read(navigationProvider);
     if (navigation != null) {
-      unawaited(_sampleNativeManeuverSpan());
+      if (cameraUpdateFinished) unawaited(_sampleNativeManeuverSpan());
       if (reason == CameraUpdateReason.gestures) {
         _pauseNavigationFollow(finished: cameraUpdateFinished);
       }
