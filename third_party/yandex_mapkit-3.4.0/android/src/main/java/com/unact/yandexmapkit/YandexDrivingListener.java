@@ -3,6 +3,7 @@ package com.unact.yandexmapkit;
 import androidx.annotation.NonNull;
 
 import com.yandex.mapkit.directions.driving.Action;
+import com.yandex.mapkit.directions.driving.Annotation;
 import com.yandex.mapkit.directions.driving.DrivingRoute;
 import com.yandex.mapkit.directions.driving.DrivingSection;
 import com.yandex.mapkit.directions.driving.DrivingSession;
@@ -45,6 +46,7 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
         jamTypes.add(segment.getJamType().name());
       }
       resultRoute.put("jamTypes", jamTypes);
+      resultRoute.put("outgoingStreetNames", outgoingStreetNames(route));
       addFirstUTurn(route, resultRoute);
 
       resultRoutes.add(resultRoute);
@@ -54,6 +56,37 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
     resultMap.put("routes", resultRoutes);
 
     result.success(resultMap);
+  }
+
+  private Map<Double, String> outgoingStreetNames(DrivingRoute route) {
+    Map<Double, String> names = new HashMap<>();
+    for (DrivingSection section : route.getSections()) {
+      Annotation annotation = section.getMetadata().getAnnotation();
+      String name = annotation.getToponym();
+      Action action = annotation.getAction();
+      if (name == null || name.trim().isEmpty() || action == null) continue;
+      switch (action) {
+        case SLIGHT_LEFT:
+        case SLIGHT_RIGHT:
+        case LEFT:
+        case RIGHT:
+        case HARD_LEFT:
+        case HARD_RIGHT:
+        case FORK_LEFT:
+        case FORK_RIGHT:
+        case UTURN_LEFT:
+        case UTURN_RIGHT:
+        case LEAVE_ROUNDABOUT:
+        case EXIT_LEFT:
+        case EXIT_RIGHT:
+          PolylinePosition begin = section.getGeometry().getBegin();
+          names.put(begin.getSegmentIndex() + begin.getSegmentPosition(), name.trim());
+          break;
+        default:
+          break;
+      }
+    }
+    return names;
   }
 
   private void addFirstUTurn(DrivingRoute route, Map<String, Object> resultRoute) {

@@ -2763,6 +2763,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         destLat: toLat,
         destLon: toLon,
         s: ref.read(l10nProvider),
+        outgoingStreetNames: metadata?.outgoingStreetNames ?? const {},
       );
       if (!mounted) return;
       if (!kIsWeb && !traffic.any((level) => level != RouteTraffic.unknown)) {
@@ -2828,6 +2829,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         firstUTurnIndex: sameGeometry ? source.firstUTurnIndex : null,
         firstUTurnRight: sameGeometry ? source.firstUTurnRight : null,
         equivalentGeometry: splitGeometry,
+        outgoingStreetNames: sameGeometry ? source.outgoingStreetNames : null,
       );
     } catch (_) {
       // The chosen route remains usable when traffic data is unavailable.

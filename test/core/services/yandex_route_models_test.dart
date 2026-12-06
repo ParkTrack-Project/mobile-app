@@ -50,6 +50,11 @@ void main() {
             'firstUTurnIndex': 1,
             'firstUTurnSegmentOffset': 0.5,
             'firstUTurnRight': true,
+            'outgoingStreetNames': {
+              1.25: 'Before split',
+              1.5: 'At split',
+              2.75: 'After split',
+            },
           },
           geometry,
         ],
@@ -75,6 +80,11 @@ void main() {
     expect(routes[1].points, routes.first.points);
     expect(routes[2].firstUTurnIndex, 2);
     expect(routes[2].firstUTurnRight, isTrue);
+    expect(routes[2].outgoingStreetNames, {
+      1.5: 'Before split',
+      2.0: 'At split',
+      3.75: 'After split',
+    });
     expect(routes[2].originalPoints, routes.first.points);
     expect(() => routes[2].originalPoints!.clear(), throwsUnsupportedError);
     expect(routes[2].points[2].latitude, closeTo(61.05, 0.000001));

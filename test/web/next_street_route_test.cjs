@@ -1,0 +1,43 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+test('OSRM forwards names on the outgoing step and omits unnamed turns', async () => {
+  const window = {};
+  const coordinates = [[0, 0], [0, .01], [.01, .01], [.01, .02], [.02, .02]];
+  const step = (index, type, name) => ({
+    name,
+    maneuver: { type, location: coordinates[index] },
+    geometry: { coordinates: coordinates.slice(index, index + 2) },
+  });
+  vm.runInNewContext(
+    fs.readFileSync(path.join(__dirname, '../../web/yandex_maps.js'), 'utf8'),
+    {
+      window, AbortController, clearTimeout, setTimeout,
+      document: { querySelector: () => null },
+      fetch: async () => ({ ok: true, json: async () => ({
+        code: 'Ok',
+        routes: [{
+          geometry: { coordinates },
+          legs: [{ steps: [
+            step(0, 'depart', 'Incoming Street'),
+            step(1, 'off ramp', 'Exit Road'),
+            step(2, 'turn', ''),
+            step(3, 'exit roundabout', 'Market Street'),
+            step(4, 'arrive', 'Not an instruction'),
+          ] }],
+        }],
+      }) }),
+    },
+  );
+
+  const route = JSON.parse(await window.parkTrackYandexMaps.route(0, 0, .02, .02));
+  assert.deepEqual(route.outgoingStreetNames, [
+    [1, 'Exit Road'],
+    [3, 'Market Street'],
+  ]);
+});

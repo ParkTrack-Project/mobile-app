@@ -18,17 +18,23 @@ class NavTurn {
   final TurnDirection direction;
   final double distanceMeters;
   final bool uTurnRight;
+  final String? streetName;
   final ManeuverArrow? Function(double zoom)? _arrowAtZoom;
 
-  const NavTurn(this.direction, this.distanceMeters, {this.uTurnRight = false})
-    : _arrowAtZoom = null;
+  const NavTurn(
+    this.direction,
+    this.distanceMeters, {
+    this.uTurnRight = false,
+    this.streetName,
+  }) : _arrowAtZoom = null;
 
   NavTurn._(
     this.direction,
     this.distanceMeters,
     this._arrowAtZoom,
-    this.uTurnRight,
-  );
+    this.uTurnRight, {
+    this.streetName,
+  });
 
   ManeuverArrow? arrowAtZoom(double zoom) => _arrowAtZoom?.call(zoom);
 }
@@ -109,6 +115,7 @@ class PreparedRoute {
     List<RouteTraffic> traffic = const [],
     int? firstUTurnIndex,
     bool? firstUTurnRight,
+    Map<double, String> outgoingStreetNames = const {},
   }) : points = List.unmodifiable(points),
        _segmentLengths = _buildSegmentLengths(points),
        _remainingAtPoint = _buildRemainingDistances(points),
@@ -116,7 +123,8 @@ class PreparedRoute {
        _traffic = traffic.length == points.length - 1
            ? List.unmodifiable(traffic)
            : const [],
-       _trafficRunStarts = _buildTrafficRunStarts(traffic);
+       _trafficRunStarts = _buildTrafficRunStarts(traffic),
+       _outgoingStreetNames = Map.unmodifiable(outgoingStreetNames);
 
   final List<Point> points;
   final List<double> _segmentLengths;
@@ -124,6 +132,49 @@ class PreparedRoute {
   final List<_PreparedTurn> _turns;
   final List<RouteTraffic> _traffic;
   final List<int> _trafficRunStarts;
+  final Map<double, String> _outgoingStreetNames;
+  late final Map<int, String> _streetNamesByTurn = _matchStreetNames();
+
+  Map<int, String> _matchStreetNames() {
+    if (_outgoingStreetNames.isEmpty) return const {};
+    final annotations = <({double remaining, String name})>[];
+    for (final MapEntry(key: position, value: rawName)
+        in _outgoingStreetNames.entries) {
+      final name = rawName.trim();
+      if (name.isEmpty ||
+          !position.isFinite ||
+          position < 0 ||
+          position >= points.length - 1)
+        continue;
+      final edge = position.floor();
+      final remaining =
+          _remainingAtPoint[edge] - _segmentLengths[edge] * (position - edge);
+      annotations.add((remaining: remaining, name: name));
+    }
+    annotations.sort((a, b) => b.remaining.compareTo(a.remaining));
+    final result = <int, String>{};
+    var first = 0;
+    const tolerance = 6.0;
+    for (final turn in _turns) {
+      final remaining = _remainingAtPoint[turn.pointIndex];
+      while (first < annotations.length &&
+          annotations[first].remaining > remaining + tolerance) {
+        first++;
+      }
+      String? name;
+      for (var i = first; i < annotations.length; i++) {
+        final annotation = annotations[i];
+        if (annotation.remaining < remaining - tolerance) break;
+        if (name != null && name != annotation.name) {
+          name = null;
+          break;
+        }
+        name = annotation.name;
+      }
+      if (name != null) result[turn.pointIndex] = name;
+    }
+    return result;
+  }
 
   bool get isValid => points.length >= 2;
   double get totalDistance =>
@@ -213,6 +264,7 @@ class PreparedRoute {
       max(0, distance),
       (zoom) => _maneuverArrow(turnIndex, remaining, zoom),
       turn.uTurnRight,
+      streetName: _streetNamesByTurn[turn.pointIndex],
     );
   }
 

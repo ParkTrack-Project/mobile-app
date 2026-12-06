@@ -99,6 +99,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int? _cursorFixId;
   int? _firstUTurnIndex;
   bool? _firstUTurnRight;
+  Map<double, String> _outgoingStreetNames = const {};
 
   @override
   NavigationData? build() {
@@ -118,6 +119,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required double destLat,
     required double destLon,
     required AppStrings s,
+    Map<double, String> outgoingStreetNames = const {},
   }) async {
     final generation = ++_navigationGeneration;
     _arrivalTimer?.cancel();
@@ -147,6 +149,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       traffic,
       firstUTurnIndex: firstUTurnIndex,
       firstUTurnRight: firstUTurnRight,
+      outgoingStreetNames: outgoingStreetNames,
     );
     _publishPosition(initialPosition);
 
@@ -201,14 +204,17 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     List<RouteTraffic> traffic, {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
+    required Map<double, String> outgoingStreetNames,
   }) {
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
+    _outgoingStreetNames = Map.unmodifiable(outgoingStreetNames);
     final prepared = PreparedRoute(
       points,
       traffic: traffic,
       firstUTurnIndex: firstUTurnIndex,
       firstUTurnRight: firstUTurnRight,
+      outgoingStreetNames: _outgoingStreetNames,
     );
     _route = prepared.points;
     _preparedRoute = prepared;
@@ -226,10 +232,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
     List<Point>? equivalentGeometry,
+    Map<double, String>? outgoingStreetNames,
   }) {
     final current = _lastPosition;
     if (!identical(state?.route, route) ||
-        (traffic.isEmpty && firstUTurnIndex == null) ||
+        (traffic.isEmpty &&
+            firstUTurnIndex == null &&
+            outgoingStreetNames == null) ||
         current == null) {
       return;
     }
@@ -242,11 +251,15 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _cursorForecast = null;
       _cursorFixId = null;
     }
+    if (outgoingStreetNames != null || equivalentGeometry != null) {
+      _outgoingStreetNames = Map.unmodifiable(outgoingStreetNames ?? const {});
+    }
     _preparedRoute = PreparedRoute(
       _route,
       traffic: traffic,
       firstUTurnIndex: _firstUTurnIndex,
       firstUTurnRight: _firstUTurnRight,
+      outgoingStreetNames: _outgoingStreetNames,
     );
     _publishPosition(current);
   }
@@ -393,6 +406,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         route.traffic,
         firstUTurnIndex: route.firstUTurnIndex,
         firstUTurnRight: route.firstUTurnRight,
+        outgoingStreetNames: route.outgoingStreetNames,
       );
       _retryAfter = null;
     } catch (_) {
