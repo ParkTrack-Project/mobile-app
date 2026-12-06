@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
+import '../../core/utils/maneuver_signal.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/services/yandex_web_route.dart';
 import 'app_providers.dart';
@@ -29,6 +30,7 @@ class NavigationData {
   final PreparedRoute? preparedRoute;
   final CursorForecast? cursorForecast;
   final int? fixId;
+  final ({String key, String side})? maneuverSignal;
 
   const NavigationData({
     required this.zoneId,
@@ -46,6 +48,7 @@ class NavigationData {
     this.preparedRoute,
     this.cursorForecast,
     this.fixId,
+    this.maneuverSignal,
     this.nextTurn,
     this.isOffRoute = false,
     this.isRecalculating = false,
@@ -99,6 +102,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int? _cursorFixId;
   int? _firstUTurnIndex;
   bool? _firstUTurnRight;
+  ManeuverSignalTracker? _signalTracker;
+  SignalCommand? _signalCommand;
+  int _signalRouteRevision = 0;
 
   @override
   NavigationData? build() {
@@ -118,6 +124,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required double destLat,
     required double destLon,
     required AppStrings s,
+    List<dynamic> signalTopology = const [],
   }) async {
     final generation = ++_navigationGeneration;
     _arrivalTimer?.cancel();
@@ -147,6 +154,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       traffic,
       firstUTurnIndex: firstUTurnIndex,
       firstUTurnRight: firstUTurnRight,
+      signalTopology: signalTopology,
     );
     _publishPosition(initialPosition);
 
@@ -173,6 +181,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _drivingSession?.close();
     _drivingSession = null;
     _preparedRoute = null;
+    _signalTracker = null;
+    _signalCommand = null;
   }
 
   LocationSettings _buildLocationSettings(AppStrings s) {
@@ -201,6 +211,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     List<RouteTraffic> traffic, {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
+    required List<dynamic> signalTopology,
   }) {
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
@@ -212,6 +223,11 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     );
     _route = prepared.points;
     _preparedRoute = prepared;
+    _signalRouteRevision++;
+    _signalTracker = kIsWeb
+        ? buildManeuverSignalTracker(prepared, signalTopology)
+        : null;
+    _signalCommand = null;
     _totalMeters = meters > 0 ? meters : prepared.totalDistance;
     _totalSeconds = seconds > 0 ? seconds : _totalMeters / 10;
     _segmentIndex = 0;
@@ -241,6 +257,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _route = List.unmodifiable(equivalentGeometry);
       _cursorForecast = null;
       _cursorFixId = null;
+      _signalTracker = null;
+      _signalCommand = null;
     }
     _preparedRoute = PreparedRoute(
       _route,
@@ -267,7 +285,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final speed = position.speed.isFinite ? max(0.0, position.speed) : 0.0;
     _speedKmh = min(300.0, speed * 3.6);
     _updateCourse(position, current, speed);
-    _publishPosition(current, fromFix: true);
+    _publishPosition(current, fromFix: true, signalSample: position);
 
     final nav = state;
     if (nav == null) return;
@@ -325,7 +343,11 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       position.heading < 360 &&
       (position.headingAccuracy <= 45 || !position.headingAccuracy.isFinite);
 
-  void _publishPosition(Point point, {bool fromFix = false}) {
+  void _publishPosition(
+    Point point, {
+    bool fromFix = false,
+    Position? signalSample,
+  }) {
     final prepared = _preparedRoute;
     if (prepared == null || !prepared.isValid) return;
     final match = prepared.match(point, hintSegment: _segmentIndex);
@@ -352,6 +374,32 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           : null;
     }
 
+    if (signalSample != null && _signalTracker != null) {
+      final accuracy = signalSample.accuracy;
+      final bearing = navBearingDeg(
+        prepared.points[match.segment],
+        prepared.points[match.segment + 1],
+      );
+      final headingError = (bearing - signalSample.heading + 540) % 360 - 180;
+      final fixAge = DateTime.now().difference(signalSample.timestamp).abs();
+      _signalCommand = _signalTracker!.update(
+        remaining: remaining,
+        speedMps: signalSample.speed,
+        speedAccuracy: signalSample.speedAccuracy,
+        sampleMilliseconds: signalSample.timestamp.millisecondsSinceEpoch,
+        positionAccuracy: accuracy,
+        reliable:
+            _snapped &&
+            !_recalculating &&
+            accuracy.isFinite &&
+            accuracy >= 0 &&
+            accuracy <= 20 &&
+            fixAge <= const Duration(milliseconds: 2500) &&
+            offset <= 12 &&
+            (!_hasTravelBearing(signalSample) || headingError.abs() <= 55),
+      );
+    }
+    final signal = _recalculating ? null : _signalCommand;
     state = NavigationData(
       zoneId: _zoneId,
       route: _route,
@@ -360,6 +408,12 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       preparedRoute: prepared,
       cursorForecast: _cursorForecast,
       fixId: _cursorFixId,
+      maneuverSignal: signal == null
+          ? null
+          : (
+              key: '$_signalRouteRevision/${signal.decision}',
+              side: signal.side,
+            ),
       remainingMeters: remaining,
       remainingSeconds: (_totalSeconds * fraction).round(),
       speedKmh: _speedKmh,
@@ -393,6 +447,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         route.traffic,
         firstUTurnIndex: route.firstUTurnIndex,
         firstUTurnRight: route.firstUTurnRight,
+        signalTopology: route.signalTopology,
       );
       _retryAfter = null;
     } catch (_) {

@@ -159,6 +159,14 @@ class PreparedRoute {
     return segmentRemainder + _remainingAtPoint[match.segment + 1];
   }
 
+  double? remainingAtRoutePosition(double position) {
+    if (!position.isFinite || position < 0 || position >= points.length - 1) {
+      return null;
+    }
+    final edge = position.floor();
+    return _remainingAtPoint[edge] - _segmentLengths[edge] * (position - edge);
+  }
+
   List<RouteTraffic> trafficAlong(List<Point> route) {
     if (_traffic.isEmpty || route.length < 2) return const [];
     final result = <RouteTraffic>[];

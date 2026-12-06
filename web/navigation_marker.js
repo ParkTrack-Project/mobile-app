@@ -446,6 +446,53 @@
     }
   }
 
+  class ManeuverSignalLighting {
+    static interval = 333;
+    static fixLifetime = 2500;
+    #key;
+    #side;
+    #fix;
+    #expires = 0;
+    #started;
+
+    update(now, command, fix) {
+      const [key, side] = Array.isArray(command) ? command : [];
+      if (typeof key !== 'string' || (side !== 'left' && side !== 'right') ||
+          !Number.isFinite(fix)) {
+        const wasActive = this.#key !== undefined;
+        this.#key = this.#side = this.#fix = this.#started = undefined;
+        this.#expires = 0;
+        return wasActive;
+      }
+      if (key === this.#key && side === this.#side && fix === this.#fix) return false;
+      const changed = key !== this.#key || side !== this.#side || now >= this.#expires;
+      if (changed) this.#started = undefined;
+      this.#key = key;
+      this.#side = side;
+      this.#fix = fix;
+      this.#expires = now + ManeuverSignalLighting.fixLifetime;
+      return changed;
+    }
+
+    apply(now, visual, startupOwnsLighting) {
+      if (startupOwnsLighting || now >= this.#expires || this.#key === undefined) return visual;
+      this.#started ??= now;
+      if (Math.floor((now - this.#started) / ManeuverSignalLighting.interval) % 2 !== 0) {
+        return visual;
+      }
+      return this.#side === 'left'
+        ? { ...visual, turnSignalLeftIntensity: 1, rearLightLeftIntensity: 0 }
+        : { ...visual, turnSignalRightIntensity: 1, rearLightRightIntensity: 0 };
+    }
+
+    nextVisualChange(now) {
+      if (this.#started === undefined || now >= this.#expires) return Infinity;
+      const interval = ManeuverSignalLighting.interval;
+      const nextHalfCycle = Math.floor((now - this.#started) / interval) + 1;
+      return Math.min(this.#expires, this.#started + nextHalfCycle * interval);
+    }
+  }
+
   function createLayer(api, map, startup) {
     startup ??= new NavigationMarkerStartup();
     const { projection } = map;
@@ -459,22 +506,33 @@
     let visual = defaultVisualState;
     let fromHeading = 0;
     let started = 0;
-    let startupWakeup = null;
+    let lightingWakeup = null;
+    let scheduledLightingChange = Infinity;
+    const maneuverSignal = new ManeuverSignalLighting();
     const turnMs = 150;
     function displayedHeading(now) {
       const t = Math.min(1, Math.max(0, (now - started) / turnMs));
       return fromHeading + (heading - fromHeading) * (1 - (1 - t) ** 3);
     }
 
-    function watchStartup(deadline) {
-      if (startupWakeup !== null || !Number.isFinite(deadline)) return;
+    function watchLighting(deadline) {
+      if (scheduledLightingChange === deadline) return;
+      if (lightingWakeup !== null) cancelAnimationFrame(lightingWakeup);
+      lightingWakeup = null;
+      scheduledLightingChange = deadline;
+      if (!Number.isFinite(deadline)) return;
       const tick = () => {
-        startupWakeup = null;
-        if (!instance || document.hidden) return;
-        if (performance.now() >= deadline) instance.requestRender();
-        else startupWakeup = requestAnimationFrame(tick);
+        lightingWakeup = null;
+        if (!instance || document.hidden) {
+          scheduledLightingChange = Infinity;
+          return;
+        }
+        if (performance.now() >= deadline) {
+          scheduledLightingChange = Infinity;
+          instance.requestRender();
+        } else lightingWakeup = requestAnimationFrame(tick);
       };
-      startupWakeup = requestAnimationFrame(tick);
+      lightingWakeup = requestAnimationFrame(tick);
     }
 
     class VectorLayer {
@@ -547,16 +605,20 @@
             const firstOnScreen = startup.waitingForVisibility && worlds.some(({ lookAt, viewProjMatrix }) =>
               bodyIsVisible(viewProjMatrix, point.x - lookAt.x, point.y - lookAt.y,
                 scale, angle, northSign, width, height));
-            this.mesh.state = startup.apply(now, visual);
+            const lighting = startup.apply(now, visual);
+            const startupOwnsLighting = lighting !== visual;
+            this.mesh.state = maneuverSignal.apply(now, lighting, startupOwnsLighting);
             for (const { lookAt, viewProjMatrix } of worlds) {
               this.coverage.draw(this.framebuffer, width, height, this.mesh, viewProjMatrix,
                 point.x - lookAt.x, point.y - lookAt.y,
                 scale, angle, northSign);
             }
             if (firstOnScreen) startup.firstVisibleFrame(performance.now());
-            const nextLightingFrame = startup.nextVisualChange(now);
+            const nextLightingFrame = startupOwnsLighting
+              ? startup.nextVisualChange(now)
+              : maneuverSignal.nextVisualChange(now);
             if (now < started + turnMs || nextLightingFrame === now) this.requestRender();
-            else watchStartup(nextLightingFrame);
+            else watchLighting(nextLightingFrame);
           }
         } finally {
           this.vao?.bindVertexArrayOES(oldVao);
@@ -608,10 +670,13 @@
         visual = visualState(visual, update);
         instance?.requestRender();
       },
+      setManeuverSignal(command, fix) {
+        if (maneuverSignal.update(performance.now(), command, fix)) instance?.requestRender();
+      },
       destroy() {
         point = undefined;
-        if (startupWakeup !== null) cancelAnimationFrame(startupWakeup);
-        startupWakeup = null;
+        if (lightingWakeup !== null) cancelAnimationFrame(lightingWakeup);
+        lightingWakeup = null;
         document.removeEventListener('visibilitychange', requestVisibleRender);
         map.removeChild(layer);
       },
@@ -621,6 +686,6 @@
   if (typeof window !== 'undefined') {
     window.parkTrackNavigationMarker = { createLayer, MarkerMesh, markerLength };
   } else {
-    module.exports = { markerShaderSources, bodyIsVisible };
+    module.exports = { markerShaderSources, bodyIsVisible, ManeuverSignalLighting };
   }
 })();

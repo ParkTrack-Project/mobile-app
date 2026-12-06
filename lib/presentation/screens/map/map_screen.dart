@@ -2763,6 +2763,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         destLat: toLat,
         destLon: toLon,
         s: ref.read(l10nProvider),
+        signalTopology: metadata?.signalTopology ?? const [],
       );
       if (!mounted) return;
       if (!kIsWeb && !traffic.any((level) => level != RouteTraffic.unknown)) {
@@ -3478,6 +3479,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 navigationForecastMs:
                     navState?.cursorForecast?.duration.inMilliseconds ?? 0,
                 navigationFixId: navState?.fixId,
+                navigationSignal: navState?.maneuverSignal,
                 activeRouteZoneId: _activeRouteZoneId,
                 userLatitude: isNavigating ? null : _userPosition?.latitude,
                 userLongitude: isNavigating ? null : _userPosition?.longitude,

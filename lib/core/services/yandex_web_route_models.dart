@@ -10,6 +10,7 @@ class YandexRoute {
     this.firstUTurnIndex,
     this.firstUTurnRight,
     this.originalPoints,
+    this.signalTopology = const [],
   });
 
   final List<Point> points;
@@ -25,6 +26,7 @@ class YandexRoute {
 
   /// Original geometry, when [points] includes an inserted U-turn vertex.
   final List<Point>? originalPoints;
+  final List<dynamic> signalTopology;
 
   factory YandexRoute.fromMapKit(DrivingRoute route) {
     var points = route.geometry;

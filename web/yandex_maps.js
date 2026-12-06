@@ -101,6 +101,7 @@
         duration: Number(route.duration) || 0,
         distance: Number(route.distance) || 0,
         firstUTurnIndex: osrmFirstUTurnIndex(route.legs?.[0]?.steps, points),
+        signalTopology: osrmSignalTopology(route.legs, points),
       };
     } finally {
       clearTimeout(timeout);
@@ -122,6 +123,90 @@
     if (!Array.isArray(maneuver.location)) return null;
     const [lon, lat] = maneuver.location;
     return points[index][0] === lat && points[index][1] === lon ? index : null;
+  }
+
+  function osrmSignalTopology(legs, points) {
+    const topology = [];
+    const samePosition = (coordinate, i) => Array.isArray(coordinate) &&
+      points[i]?.[1] === coordinate[0] && points[i]?.[0] === coordinate[1];
+    const turnAngle = (from, to) => (to - from + 540) % 360 - 180;
+    const leadTimes = {
+      turn: 4, 'end of road': 4, fork: 3.5, continue: 3.5, merge: 5,
+      ramp: 5, 'on ramp': 5, 'off ramp': 5, 'use lane': 3,
+      'roundabout turn': 3.5, 'exit roundabout': 3.5, 'exit rotary': 3.5,
+      roundabout: 3, rotary: 3,
+    };
+    const noSide = new Set(['roundabout', 'rotary']);
+    let index = 0;
+    for (const leg of Array.isArray(legs) ? legs : []) {
+      for (const step of Array.isArray(leg?.steps) ? leg.steps : []) {
+        const { maneuver, geometry, intersections } = step;
+        if (maneuver?.type === 'arrive') continue;
+        const coordinates = geometry?.coordinates;
+        if (!Array.isArray(coordinates) || !coordinates.length ||
+            !coordinates.every((coordinate, i) => samePosition(coordinate, index + i)) ||
+            !Array.isArray(intersections) || !intersections.length ||
+            !samePosition(intersections[0]?.location, index)) return [];
+
+        let vertex = index;
+        for (const [j, intersection] of intersections.entries()) {
+          while (vertex < index + coordinates.length && !samePosition(intersection?.location, vertex)) vertex++;
+          if (vertex >= index + coordinates.length) return [];
+          if (index === 0 && j === 0 && maneuver?.type === 'depart') continue;
+          const { bearings, entry, in: inIndex, out } = intersection;
+          if (!Array.isArray(bearings) || !bearings.every((value) =>
+              Number.isFinite(value) && value >= 0 && value <= 360) ||
+              !Array.isArray(entry) || entry.length !== bearings.length ||
+              !entry.every((legal) => typeof legal === 'boolean') ||
+              !Number.isInteger(inIndex) || inIndex < 0 || inIndex >= bearings.length ||
+              !Number.isInteger(out) || out < 0 || out >= bearings.length || !entry[out]) return [];
+          if (vertex >= points.length - 1) continue;
+
+          let left = false, right = false;
+          const approach = (bearings[inIndex] + 180) % 360;
+          for (let k = 0; k < bearings.length; k++) {
+            if (!entry[k] || k === out) continue;
+            const angle = turnAngle(approach, bearings[k]);
+            if (k === inIndex || Math.abs(angle) >= 165) {
+              left = right = true;
+            } else {
+              if (angle < -15) left = true;
+              if (angle > 15) right = true;
+            }
+          }
+
+          let side = null, lead = 0;
+          if (j === 0 && samePosition(maneuver?.location, vertex) &&
+              Object.hasOwn(leadTimes, maneuver.type)) {
+            lead = leadTimes[maneuver.type];
+            const modifier = maneuver.modifier;
+            if (!noSide.has(maneuver.type)) {
+              if (modifier === 'uturn') {
+                const angle = turnAngle(maneuver.bearing_before, maneuver.bearing_after);
+                if (Math.abs(angle) >= 135 && Math.abs(angle) < 175) {
+                  side = angle < 0 ? 'left' : 'right';
+                }
+              } else if (['left', 'slight left', 'sharp left'].includes(modifier)) {
+                side = 'left';
+              } else if (['right', 'slight right', 'sharp right'].includes(modifier)) {
+                side = 'right';
+              }
+            }
+            if (ordinaryCurvature(maneuver, entry, inIndex, out)) side = null;
+          }
+          topology.push([vertex, left, right, side, lead]);
+        }
+        index += coordinates.length - 1;
+      }
+    }
+    return index === points.length - 1 ? topology : [];
+  }
+
+  function ordinaryCurvature(maneuver, entry, incoming, outgoing) {
+    if (!['turn', 'continue'].includes(maneuver.type) || maneuver.modifier === 'uturn') {
+      return false;
+    }
+    return !entry.some((legal, i) => legal && i !== incoming && i !== outgoing);
   }
 
   function loadSearchServiceConfig(locale, apiKey, forceRefresh = false) {
@@ -1322,6 +1407,7 @@
     const positionSignature = JSON.stringify([
       state.navigation || null,
       state.navigationFixId ?? null,
+      state.navigationSignal ?? null,
       navigationHeading,
       state.user
         ? [
@@ -1348,6 +1434,8 @@
         entry.navigationTarget = coordinates;
       }
       entry.navigationMarkerObject.setHeading(navigationHeading);
+      entry.navigationMarkerObject.setManeuverSignal?.(
+        state.navigationSignal, state.navigationFixId);
       animateNavigationMarker(entry, coordinates, state);
     } else if (entry.navigationMarkerObject || entry.navigationMarkerStartup) {
       clearNavigationMarker(entry);
