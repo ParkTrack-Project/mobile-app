@@ -183,8 +183,8 @@ void main() {
         final route = PreparedRoute(const [
           Point(latitude: 0, longitude: 0),
           Point(latitude: 0.003, longitude: 0),
-          Point(latitude: 0.003, longitude: 0.00027),
-          Point(latitude: 0.006, longitude: 0.00027),
+          Point(latitude: 0.003, longitude: 0.00023),
+          Point(latitude: 0.006, longitude: 0.00023),
         ]);
         final turn = route.nextTurn(route.match(route.points.first))!;
 
