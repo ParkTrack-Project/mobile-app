@@ -14,6 +14,7 @@
   const zoomScale = [[10, 22.4], [12, 26.6], [13, 30.8], [14, 35],
     [15, 39.2], [16, 43.4], [17, 47.6], [18, 51.8]];
   const defaultVisualState = Object.freeze({
+    headlightReach: 1,
     frontLightIntensity: 1,
     internalLightIntensity: 1,
     rearLightLeftIntensity: 1,
@@ -102,6 +103,7 @@
       if (!Number.isFinite(update[key])) continue;
       if (key === 'bodyPitch' || key === 'bodyRoll') state[key] = clamp(update[key], -Math.PI/2, Math.PI/2);
       else if (key === 'shadowRadius') state[key] = clamp(update[key], .01, 2);
+      else if (key === 'headlightReach') state[key] = clamp(update[key], .85, 1.25);
       else state[key] = clamp(update[key], 0, 1);
     }
     return Object.freeze(state);

@@ -26,6 +26,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   private static final int CROP_DP = 256;
   private static final int ANCHOR_HISTORY_SIZE = 32;
   private static final long MAX_FRAME_AGE_NANOS = 500_000_000L;
+  private static final long REACH_TRANSITION_NANOS = 320_000_000L;
   final int cropSize;
   private final float density;
   private final MapWindow window;
@@ -46,6 +47,8 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   private SurfaceTextureListener previousMapListener;
   private NavigationMarkerModel.VisualState visual;
   private NavigationMarkerModel.VisualState frameVisual;
+  private float reachFrom;
+  private long reachStarted;
   private Point point;
   private float heading;
   private NavigationMarkerRenderer renderer;
@@ -146,7 +149,18 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   }
 
   void setVisualState(Map<?, ?> update) {
+    long now = System.nanoTime();
+    float previousReach = visual.headlightReach;
+    float displayedReach = reachAt(now);
     visual = new NavigationMarkerModel.VisualState(model, visual, update);
+    if (visual.headlightReach != previousReach) {
+      reachFrom = displayedReach;
+      reachStarted = now;
+      if (point != null && !paused && startup.complete()) {
+        removeCallbacks(startupFrame);
+        postOnAnimation(startupFrame);
+      }
+    }
     if (point != null) updateStartupVisual();
     if (point != null && !paused && !disposed) {
       updateProjection(window.getMap().getCameraPosition());
@@ -156,13 +170,15 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   void setPaused(boolean paused) {
     this.paused = paused;
     removeCallbacks(startupFrame);
-    if (!paused && startup.running()) advanceStartup();
+    if (!paused) advanceStartup();
     refresh();
   }
 
   private void updateStartupVisual() {
     if (startup.complete()) {
-      frameVisual = visual;
+      float reach = reachAt(System.nanoTime());
+      frameVisual = reach == visual.headlightReach ? visual : new NavigationMarkerModel.VisualState(
+          model, visual, Collections.singletonMap("headlightReach", reach));
       return;
     }
     Map<String, Number> lights = new HashMap<>();
@@ -177,11 +193,24 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
 
   private void advanceStartup() {
     if (paused || disposed || point == null) return;
-    if (startup.advance(System.nanoTime())) {
+    long now = System.nanoTime();
+    if (startup.advance(now) || (startup.complete() && frameVisual.headlightReach != reachAt(now))) {
       updateStartupVisual();
       if (renderer != null && lastSubmitted != null) submit(lastSubmitted.matrix);
     }
-    if (startup.running()) postOnAnimation(startupFrame);
+    if (startup.running() || (startup.complete() && reachChanging(now))) {
+      postOnAnimation(startupFrame);
+    }
+  }
+
+  private boolean reachChanging(long now) {
+    return reachStarted != 0 && now - reachStarted < REACH_TRANSITION_NANOS;
+  }
+
+  private float reachAt(long now) {
+    if (!reachChanging(now)) return visual.headlightReach;
+    float progress = (float) (now - reachStarted) / REACH_TRANSITION_NANOS;
+    return reachFrom + (visual.headlightReach - reachFrom) * progress;
   }
 
   void refresh() {

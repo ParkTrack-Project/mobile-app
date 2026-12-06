@@ -95,9 +95,10 @@ test('supports independent continuous controls without changing geometry', () =>
   assert.equal(defaults.turnSignalRightIntensity, 0);
   const mesh = geometry.model();
   for (const key of Object.keys(defaults)) {
-    const state = geometry.visualState(defaults, { [key]: .2 });
+    const edit = key === 'headlightReach' ? .9 : .2;
+    const state = geometry.visualState(defaults, { [key]: edit });
     for (const other of Object.keys(defaults)) {
-      assert.equal(state[other], other === key ? .2 : defaults[other]);
+      assert.equal(state[other], other === key ? edit : defaults[other]);
     }
   }
   const state = geometry.visualState(defaults, {

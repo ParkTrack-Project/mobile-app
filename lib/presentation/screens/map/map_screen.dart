@@ -2945,6 +2945,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
     });
 
     ref.listen(navigationProvider, (prev, nav) {
+      final reach = nav?.headlightReach ?? 1;
+      if (reach != (prev?.headlightReach ?? 1)) {
+        unawaited(
+          _mapController?.setAndroidNavigationMarkerVisualState(
+            headlightReach: reach,
+          ),
+        );
+      }
       if (nav == null) {
         if (prev == null) return;
         _navigationFollowTimer?.cancel();
@@ -3327,7 +3335,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
           PlacemarkMapObject(
             mapId: const MapObjectId('nav_arrow'),
             point: _navigationMarkerPoint ?? navState.currentPosition,
-            direction: (_navigationHeadingAnimation?.value ??
+            direction:
+                (_navigationHeadingAnimation?.value ??
                     _navigationHeading(navState)) %
                 360,
             zIndex: 51,
@@ -3478,6 +3487,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 navigationForecastMs:
                     navState?.cursorForecast?.duration.inMilliseconds ?? 0,
                 navigationFixId: navState?.fixId,
+                navigationHeadlightReach: navState?.headlightReach ?? 1,
                 activeRouteZoneId: _activeRouteZoneId,
                 userLatitude: isNavigating ? null : _userPosition?.latitude,
                 userLongitude: isNavigating ? null : _userPosition?.longitude,

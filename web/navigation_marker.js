@@ -31,7 +31,7 @@
       uniform vec4 uCrop;
       uniform float uScale, uNorthSign;
       uniform vec2 uPitch, uRoll;
-      uniform float uAttached, uRadius;
+      uniform float uAttached, uRadius, uHeadlightReach;
       uniform mediump float uHover, uKind;
       varying vec2 vUv;
       varying vec3 vNormal, vLocal;
@@ -51,6 +51,12 @@
           vNormal = tilt(aNormal);
         } else if (uKind == 1.0) {
           p.xz += aUv * (uRadius - 1.0);
+        } else if (uKind == 2.0) {
+          float source = ${config.frontLightOrigin} - ${config.pivot};
+          float stretch = (${config.frontLightOrigin} + ${config.frontLightReach} * uHeadlightReach)
+            / (${config.frontLightOrigin} + ${config.frontLightReach});
+          p.x *= stretch;
+          p.z = source + (p.z - source) * stretch;
         }
         vec3 offset = vec3(c*p.x - s*p.z, uNorthSign*(-s*p.x - c*p.z), p.y);
         gl_Position = uViewProjection * vec4(vec3(uAnchor, 0.0) + uScale*offset, 1.0);
@@ -154,6 +160,7 @@
         'uViewProjection', 'uAnchor', 'uHeading', 'uNorthSign', 'uScale', 'uCrop',
         'uViewDirection', 'uPitch', 'uRoll', 'uAttached', 'uHover', 'uKind', 'uRadius',
         'uStrength', 'uSoftness', 'uRearIntensity', 'uTurnSignalIntensity', 'uInternalIntensity',
+        'uHeadlightReach',
       ].map((name) => [name, gl.getUniformLocation(this.program, name)]));
       this.attributes = ['aPosition', 'aNormal', 'aUv'].map((name) =>
         gl.getAttribLocation(this.program, name));
@@ -182,12 +189,14 @@
     }
 
     get bounds() {
-      const { bodyPitch, bodyRoll, shadowRadius, hoverHeight } = this.state;
+      const { bodyPitch, bodyRoll, shadowRadius, hoverHeight, headlightReach } = this.state;
       const tilted = bodyPitch !== 0 || bodyRoll !== 0;
-      const side = Math.max(tilted ? .67 : .58, shadowRadius, config.frontLightHalfWidth);
+      const stretch = (config.frontLightOrigin + config.frontLightReach * headlightReach) /
+        (config.frontLightOrigin + config.frontLightReach);
+      const side = Math.max(tilted ? .67 : .58, shadowRadius, config.frontLightHalfWidth * stretch);
       return {
         min: [-side, tilted ? Math.min(0, hoverHeight-.67) : 0,
-          -Math.max(config.pivot+config.frontLightReach, shadowRadius-.11)],
+          -Math.max(config.pivot+config.frontLightReach*headlightReach, shadowRadius-.11)],
         max: [side, hoverHeight + (tilted ? .67 : .31), Math.max(.67, shadowRadius+.11)],
       };
     }
@@ -225,6 +234,7 @@
       gl.uniform2f(u.uRearIntensity, state.rearLightLeftIntensity, state.rearLightRightIntensity);
       gl.uniform2f(u.uTurnSignalIntensity, state.turnSignalLeftIntensity, state.turnSignalRightIntensity);
       gl.uniform1f(u.uInternalIntensity, state.internalLightIntensity);
+      gl.uniform1f(u.uHeadlightReach, state.headlightReach);
       const rearLighting = Math.max(state.rearLightLeftIntensity, state.rearLightRightIntensity,
         state.turnSignalLeftIntensity, state.turnSignalRightIntensity);
       gl.enable(gl.DEPTH_TEST);
@@ -457,6 +467,13 @@
     let point;
     let heading = 0;
     let visual = defaultVisualState;
+    const reachTransitionMs = 320;
+    let reachStarted = -Infinity;
+    let reachFrom = 1;
+    const reachAt = (now) => {
+      const progress = Math.min(1, (now - reachStarted) / reachTransitionMs);
+      return reachFrom + (visual.headlightReach - reachFrom) * progress;
+    };
     let fromHeading = 0;
     let started = 0;
     let startupWakeup = null;
@@ -547,7 +564,9 @@
             const firstOnScreen = startup.waitingForVisibility && worlds.some(({ lookAt, viewProjMatrix }) =>
               bodyIsVisible(viewProjMatrix, point.x - lookAt.x, point.y - lookAt.y,
                 scale, angle, northSign, width, height));
-            this.mesh.state = startup.apply(now, visual);
+            const reachChanging = now < reachStarted + reachTransitionMs;
+            this.mesh.state = startup.apply(now, reachChanging
+              ? { ...visual, headlightReach: reachAt(now) } : visual);
             for (const { lookAt, viewProjMatrix } of worlds) {
               this.coverage.draw(this.framebuffer, width, height, this.mesh, viewProjMatrix,
                 point.x - lookAt.x, point.y - lookAt.y,
@@ -555,7 +574,8 @@
             }
             if (firstOnScreen) startup.firstVisibleFrame(performance.now());
             const nextLightingFrame = startup.nextVisualChange(now);
-            if (now < started + turnMs || nextLightingFrame === now) this.requestRender();
+            if (now < started + turnMs || nextLightingFrame === now ||
+                (reachChanging && this.mesh.state.frontLightIntensity > 0)) this.requestRender();
             else watchStartup(nextLightingFrame);
           }
         } finally {
@@ -605,7 +625,15 @@
         instance?.requestRender();
       },
       setVisualState(update) {
+        if (Object.keys(update).every((key) => update[key] === visual[key])) return;
+        const previousReach = visual.headlightReach;
+        const now = performance.now();
+        const from = reachAt(now);
         visual = visualState(visual, update);
+        if (visual.headlightReach !== previousReach) {
+          reachFrom = from;
+          reachStarted = now;
+        }
         instance?.requestRender();
       },
       destroy() {

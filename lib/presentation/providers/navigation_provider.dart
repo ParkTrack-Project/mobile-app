@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
+import '../../core/utils/headlight_reach.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/services/yandex_web_route.dart';
 import 'app_providers.dart';
@@ -29,6 +30,7 @@ class NavigationData {
   final PreparedRoute? preparedRoute;
   final CursorForecast? cursorForecast;
   final int? fixId;
+  final double headlightReach;
 
   const NavigationData({
     required this.zoneId,
@@ -46,6 +48,7 @@ class NavigationData {
     this.preparedRoute,
     this.cursorForecast,
     this.fixId,
+    this.headlightReach = 1,
     this.nextTurn,
     this.isOffRoute = false,
     this.isRecalculating = false,
@@ -76,6 +79,8 @@ class NavigationData {
 class NavigationNotifier extends Notifier<NavigationData?> {
   StreamSubscription<Position>? _sub;
   Timer? _arrivalTimer;
+  Timer? _headlightExpiry;
+  final _headlight = HeadlightReach();
   DrivingSession? _drivingSession;
 
   int _segmentIndex = 0;
@@ -122,6 +127,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final generation = ++_navigationGeneration;
     _arrivalTimer?.cancel();
     _arrivalTimer = null;
+    _headlightExpiry?.cancel();
+    _headlight.reset();
     final subscription = _sub;
     _sub = null;
     final session = _drivingSession;
@@ -168,6 +175,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _navigationGeneration++;
     _arrivalTimer?.cancel();
     _arrivalTimer = null;
+    _headlightExpiry?.cancel();
+    _headlight.reset();
     _sub?.cancel();
     _sub = null;
     _drivingSession?.close();
@@ -259,6 +268,21 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       return;
     }
     _lastFixAt = position.timestamp;
+    _headlight.update(
+      position.timestamp,
+      position.speed,
+      position.speedAccuracy,
+      position.accuracy,
+    );
+    _headlightExpiry?.cancel();
+    if (_headlight.multiplier != 1) {
+      _headlightExpiry = Timer(HeadlightReach.timeout, () {
+        _headlight.reset();
+        if (_lastPosition case final last? when state != null) {
+          _publishPosition(last);
+        }
+      });
+    }
     final current = Point(
       latitude: position.latitude,
       longitude: position.longitude,
@@ -360,6 +384,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       preparedRoute: prepared,
       cursorForecast: _cursorForecast,
       fixId: _cursorFixId,
+      headlightReach: _headlight.multiplier,
       remainingMeters: remaining,
       remainingSeconds: (_totalSeconds * fraction).round(),
       speedKmh: _speedKmh,

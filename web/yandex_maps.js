@@ -1322,6 +1322,7 @@
     const positionSignature = JSON.stringify([
       state.navigation || null,
       state.navigationFixId ?? null,
+      state.navigationHeadlightReach ?? 1,
       navigationHeading,
       state.user
         ? [
@@ -1348,6 +1349,7 @@
         entry.navigationTarget = coordinates;
       }
       entry.navigationMarkerObject.setHeading(navigationHeading);
+      entry.navigationMarkerObject.setVisualState({ headlightReach: state.navigationHeadlightReach ?? 1 });
       animateNavigationMarker(entry, coordinates, state);
     } else if (entry.navigationMarkerObject || entry.navigationMarkerStartup) {
       clearNavigationMarker(entry);
