@@ -22,25 +22,42 @@ class NavigationTurnCard extends ConsumerWidget {
       distanceToRouteStart: nav.distanceToRouteStart,
       hasArrived: nav.hasArrived,
     );
-    if (nav.laneGuidance.isEmpty ||
-        nav.hasArrived ||
-        nav.isOffRoute ||
-        nav.isRecalculating) {
-      return card;
-    }
+    final showLanes =
+        nav.laneGuidance.isNotEmpty &&
+        !nav.hasArrived &&
+        !nav.isOffRoute &&
+        !nav.isRecalculating;
+    if (!nav.locationUncertain && !showLanes) return card;
+    final theme = Theme.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         card,
         const SizedBox(height: 4),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: NavigationLaneStrip(
-            lanes: nav.laneGuidance,
-            strings: ref.watch(l10nProvider),
+        if (nav.locationUncertain)
+          Semantics(
+            liveRegion: true,
+            child: Material(
+              color: theme.colorScheme.surface,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                child: Text(ref.watch(l10nProvider).navigationSignalLost),
+              ),
+            ),
+          )
+        else
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: NavigationLaneStrip(
+              lanes: nav.laneGuidance,
+              strings: ref.watch(l10nProvider),
+            ),
           ),
-        ),
       ],
     );
   }

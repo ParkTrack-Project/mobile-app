@@ -356,6 +356,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   int? _activeRouteZoneId;
   DrivingSession? _drivingSession;
   bool _routeBuilding = false;
+  bool _parkingLocationLoading = false;
   bool _navBuilding = false;
   bool _nativeUserLayerVisible = false;
   String? _lastShownZonesErrorSignature;
@@ -1133,7 +1134,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
             headingDegrees: nav.heading,
             route: nav.preparedRoute,
             match: nav.routeMatch,
-            reliable: nav.hasMoved &&
+            reliable:
+                nav.hasMoved &&
                 nav.isSnapped &&
                 !nav.isOffRoute &&
                 !nav.isRecalculating,
@@ -1160,9 +1162,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (target == _navigationBodyRoll) return;
     _navigationBodyRoll = target;
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
-    unawaited(_mapController?.setAndroidNavigationMarkerVisualState(
-      bodyRoll: target,
-    ).onError<PlatformException>((_, _) {}));
+    unawaited(
+      _mapController
+          ?.setAndroidNavigationMarkerVisualState(bodyRoll: target)
+          .onError<PlatformException>((_, _) {}),
+    );
   }
 
   EdgeInsets _navigationMargins() {
@@ -1354,8 +1358,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final forecastMs = resumed?.duration.inMilliseconds ?? 0;
     final totalMs = approachMs + forecastMs;
     if (totalMs == 0) return;
-    final animation = _navigationMarkerAnimation ??=
-        AnimationController(vsync: this)..addListener(_sampleNavigationMarker);
+    final animation = _navigationMarkerAnimation ??= AnimationController(
+      vsync: this,
+    )..addListener(_sampleNavigationMarker);
     final correctionPath = NavigationMotionPath(
       routePath.isEmpty ? [start, target] : [start, ...routePath.skip(1)],
     );
@@ -1366,7 +1371,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
       if (elapsedMs < approachMs) {
         final progress = elapsedMs / approachMs;
         if (routePath.isEmpty) {
-          return (point: correctionPath.pointAt(progress), trail: const <Point>[]);
+          return (
+            point: correctionPath.pointAt(progress),
+            trail: const <Point>[],
+          );
         }
         final remaining = correctionPath.tailAt(progress);
         return (point: remaining.first, trail: remaining);
@@ -2037,46 +2045,73 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  Future<Position?> _getCurrentPosition({bool showDeniedDialog = true}) async {
+  Future<Position?> _getCurrentPosition({
+    required double maximumAccuracy,
+    required VoidCallback onRetry,
+  }) async {
     try {
       final pos = await ref
           .read(preferredLocationServiceProvider)
-          .getCurrentPosition();
+          .acquirePosition(
+            maximumAccuracy: maximumAccuracy,
+            current: _userPosition,
+          );
+      if (!mounted) return null;
       _applyUserPosition(
         pos,
         freshness: isUserPositionFresh(pos, DateTime.now())
             ? UserLocationFreshness.current
             : UserLocationFreshness.stale,
       );
-      return pos;
-    } catch (error, stackTrace) {
-      _markUserPositionStale();
+      final latest = _userPosition;
+      return latest != null &&
+              latest.timestamp.isAfter(pos.timestamp) &&
+              latest.accuracy <= maximumAccuracy &&
+              LocationAccuracyPolicy.isRecent(latest, DateTime.now())
+          ? latest
+          : pos;
+    } catch (error) {
+      if (!mounted) return null;
+      final s = ref.read(l10nProvider);
       if (error is PermissionDeniedException) {
-        if (showDeniedDialog) _showLocationDeniedDialog();
-      } else if (showDeniedDialog && mounted) {
+        _markUserPositionStale();
+        _showLocationDeniedDialog();
+      } else if (error is LocationServiceDisabledException) {
+        _markUserPositionStale();
+        _showLocationDeniedDialog(servicesDisabled: true);
+      } else {
+        if (error is InsufficientLocationAccuracy) {
+          _applyUserPosition(
+            error.best,
+            freshness: UserLocationFreshness.current,
+          );
+        } else {
+          _markUserPositionStale();
+        }
         showErrorSnackBar(
           context,
-          ref.read(l10nProvider).unknownError,
-          error: error,
-          stackTrace: stackTrace,
-          s: ref.read(l10nProvider),
-          onRetry: _goToMyLocation,
+          error is InsufficientLocationAccuracy
+              ? s.insufficientLocationAccuracy
+              : s.currentLocationUnavailable,
+          s: s,
+          onRetry: onRetry,
         );
       }
       return null;
     }
   }
 
-  Future<Point?> _routingOrigin({bool requireLocation = false}) async {
+  Future<Point?> _routingOrigin({
+    double maximumAccuracy = LocationAccuracyPolicy.routePreview,
+    required VoidCallback onRetry,
+  }) async {
     final position = await _getCurrentPosition(
-      showDeniedDialog: requireLocation || !kIsWeb,
+      maximumAccuracy: maximumAccuracy,
+      onRetry: onRetry,
     );
-    if (position != null) {
-      return Point(latitude: position.latitude, longitude: position.longitude);
-    }
-    if (!kIsWeb || requireLocation) return null;
-    return _lastCameraTarget ??
-        const Point(latitude: 61.789114, longitude: 34.359757);
+    return position == null
+        ? null
+        : Point(latitude: position.latitude, longitude: position.longitude);
   }
 
   EdgeInsets _getCurrentMapMargins() {
@@ -2144,25 +2179,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
       return;
     }
 
-    Position? pos;
-    if (_usesManagedAndroidLocation) {
-      pos = _userPosition;
-      if (pos != null) {
-        final generation = _locationTrackingGeneration;
-        if (generation == 0 || !_androidLocationTrackingStarted) {
-          unawaited(_startAndroidLocationTracking(restart: true));
-        }
-      } else {
-        if (!_androidLocationTrackingStarted) {
-          await _startAndroidLocationTracking(restart: true);
-          pos = _userPosition;
-        }
-        pos ??= await _getCurrentPosition();
-      }
-    } else {
-      pos = await _getCurrentPosition();
-    }
-    if (pos == null) return;
+    final pos = await _getCurrentPosition(
+      maximumAccuracy: LocationAccuracyPolicy.mapCenter,
+      onRetry: _goToMyLocation,
+    );
+    if (!mounted || pos == null) return;
 
     final margins = _getCurrentMapMargins();
     final target =
@@ -2345,15 +2366,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  void _showLocationDeniedDialog() {
+  void _showLocationDeniedDialog({bool servicesDisabled = false}) {
     final s = ref.read(l10nProvider);
     showDialog(
       context: context,
       builder: (_) => PointerInterceptor(
         intercepting: kIsWeb,
         child: AlertDialog(
-          title: Text(s.locationPermissionDenied),
-          content: Text(s.locationPermissionReason),
+          title: Text(
+            servicesDisabled
+                ? s.locationServicesDisabled
+                : s.locationPermissionDenied,
+          ),
+          content: servicesDisabled ? null : Text(s.locationPermissionReason),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
@@ -2363,7 +2388,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
               FilledButton(
                 onPressed: () {
                   Navigator.pop(context);
-                  Geolocator.openAppSettings();
+                  if (servicesDisabled) {
+                    Geolocator.openLocationSettings();
+                  } else {
+                    Geolocator.openAppSettings();
+                  }
                 },
                 child: Text(s.settings),
               ),
@@ -2400,8 +2429,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   Future<void> _findParking() async {
-    final origin = await _routingOrigin();
-    if (origin == null) return;
+    if (_parkingLocationLoading) return;
+    setState(() => _parkingLocationLoading = true);
+    Point? origin;
+    try {
+      origin = await _routingOrigin(
+        maximumAccuracy: LocationAccuracyPolicy.parking,
+        onRetry: _findParking,
+      );
+    } finally {
+      if (mounted) setState(() => _parkingLocationLoading = false);
+    }
+    if (!mounted || origin == null) return;
     setState(() {
       _routePolyline = null;
       _setPreviewTraffic(null, null);
@@ -2770,7 +2809,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }) async {
     if (mounted) setState(() => _routeBuilding = true);
     try {
-      final origin = await _routingOrigin();
+      final origin = await _routingOrigin(
+        onRetry: () => _buildRouteForZone(
+          zoneId,
+          candidate: candidate,
+          knownZone: knownZone,
+        ),
+      );
+      if (!mounted) return;
       if (origin == null) {
         ref.read(parkingSearchProvider.notifier).backToResults();
         return;
@@ -2837,7 +2883,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (_routeBuilding) return;
     if (mounted) setState(() => _routeBuilding = true);
     try {
-      final origin = await _routingOrigin();
+      final origin = await _routingOrigin(
+        onRetry: () => _buildRouteForDestination(destination),
+      );
       if (origin == null) return;
       final target = Point(
         latitude: destination.latitude,
@@ -2874,12 +2922,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final previewAtStart = ref.read(routingProvider);
     setState(() => _navBuilding = true);
     try {
-      final origin = await _routingOrigin(requireLocation: true);
+      final fix = await _getCurrentPosition(
+        maximumAccuracy: LocationAccuracyPolicy.navigationStart,
+        onRetry: () =>
+            _startInAppNavigation(zoneId: zoneId, toLat: toLat, toLon: toLon),
+      );
       if (!mounted ||
-          origin == null ||
+          fix == null ||
           (kIsWeb && !identical(ref.read(routingProvider), previewAtStart))) {
         return;
       }
+      final origin = Point(latitude: fix.latitude, longitude: fix.longitude);
       final target = Point(latitude: toLat, longitude: toLon);
       var route = _routePolyline;
       var totalSeconds = _routeDurationSeconds;
@@ -2921,12 +2974,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
         await subscription?.cancel();
         if (!mounted) return;
       }
-      final position = _userPosition;
-      final latest = kIsWeb &&
-              position != null &&
-              isUserPositionFresh(position, DateTime.now())
-          ? position
-          : null;
       final notifier = ref.read(navigationProvider.notifier);
       await notifier.startNavigation(
         zoneId: zoneId,
@@ -2934,10 +2981,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
         traffic: traffic,
         firstUTurnIndex: metadata?.firstUTurnIndex,
         firstUTurnRight: metadata?.firstUTurnRight,
-        initialPosition: latest == null
-            ? origin
-            : Point(latitude: latest.latitude, longitude: latest.longitude),
-        initialFixAt: latest?.timestamp,
+        initialPosition: origin,
+        initialFixAt: fix.timestamp,
         requestedOrigin: metadata?.requestedOrigin,
         totalSeconds: totalSeconds,
         totalMeters: totalMeters,
@@ -3056,10 +3101,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final destination = ref.watch(destinationProvider);
     final navState = ref.watch(navigationProvider);
     final isNavigating = navState != null;
-    final isRoutingLoading = routingState.maybeWhen(
-      searching: () => true,
-      orElse: () => false,
-    );
+    final isRoutingLoading =
+        _parkingLocationLoading ||
+        routingState.maybeWhen(searching: () => true, orElse: () => false);
     final routePreview = routingState.maybeWhen(
       routePreview: (route) => route,
       orElse: () => null,

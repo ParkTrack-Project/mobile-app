@@ -59,6 +59,7 @@ void main() {
     double offset, {
     double speed = 0,
     double bearing = 0,
+    double accuracy = 5,
   }) async {
     timestamp = timestamp.add(const Duration(milliseconds: 500));
     location.positions.add(
@@ -66,7 +67,7 @@ void main() {
         latitude: offset / 111195,
         longitude: 0.001,
         timestamp: timestamp,
-        accuracy: 5,
+        accuracy: accuracy,
         altitude: 0,
         altitudeAccuracy: 0,
         heading: bearing,
@@ -149,6 +150,20 @@ void main() {
     final stopped = await fix(0, bearing: 260);
     expect(stopped.speedKmh, 0);
     expect(stopped.heading, 87);
+  });
+
+  test('coarse fixes hold guidance and never trigger rerouting', () async {
+    final reliable = await fix(0);
+    final lost = await fix(160, accuracy: 150);
+    expect(lost.locationUncertain, isTrue);
+    expect(lost.currentPosition, reliable.currentPosition);
+    expect(lost.remainingMeters, reliable.remainingMeters);
+    expect(lost.cursorForecast, isNull);
+    expect(navigation.requests, 0);
+    expect((await fix(0, accuracy: 50)).locationUncertain, isTrue);
+    expect((await fix(0, accuracy: 50)).locationUncertain, isFalse);
+    expect((await fix(100, accuracy: 25)).isRecalculating, isTrue);
+    expect(navigation.requests, 1);
   });
 
   test('a reroute can supply an explicit U-turn before the next fix', () async {
