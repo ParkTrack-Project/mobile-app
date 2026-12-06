@@ -41,11 +41,14 @@ class ZonesNotifier extends StateNotifier<AsyncValue<List<Zone>>> {
 
     _lastBbox = bbox;
     _lastRequestKey = requestKey;
-    final request = _fetch(bbox, timeMode, isActive);
-    _pendingRequest = request;
-    return request.whenComplete(() {
-      if (identical(_pendingRequest, request)) _pendingRequest = null;
-    });
+    final request = Completer<void>();
+    _pendingRequest = request.future;
+    request.complete(
+      _fetch(bbox, timeMode, isActive).whenComplete(() {
+        if (identical(_pendingRequest, request.future)) _pendingRequest = null;
+      }),
+    );
+    return request.future;
   }
 
   Future<void> _fetch(String bbox, TimeMode timeMode, bool? isActive) async {
