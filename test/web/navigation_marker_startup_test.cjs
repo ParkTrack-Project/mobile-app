@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 require('../../web/navigation_marker_geometry.js');
-const { bodyIsVisible } = require('../../web/navigation_marker.js');
+const { bodyIsVisible, overlayMatrix } = require('../../web/navigation_marker.js');
 const { NavigationMarkerStartup, defaultVisualState } = globalThis.parkTrackMarkerGeometry;
 
 const lights = (state) => [
@@ -15,6 +15,33 @@ const off = [0, 0, 0, 0, 0, 0];
 const amber = [1, 1, 0, 0, 0, 0];
 const rear = [0, 0, 1, 1, 0, 0];
 const ready = [0, 0, 1, 1, 1, 1];
+
+test('a hidden tab does not consume either startup flash', () => {
+  const startup = new NavigationMarkerStartup();
+  startup.firstVisibleFrame(100);
+  startup.pause(900);
+  assert.deepEqual(lights(startup.apply(9000, defaultVisualState)), off);
+  assert.equal(startup.nextVisualChange(9000), Infinity);
+  startup.resume(9100);
+  assert.deepEqual(lights(startup.apply(9300, defaultVisualState)), amber);
+  assert.deepEqual(lights(startup.apply(9633, defaultVisualState)), off);
+  assert.deepEqual(lights(startup.apply(9966, defaultVisualState)), amber);
+});
+
+test('overlay projection reproduces the rotated and tilted ground samples', () => {
+  const ground = (x, y) => ({
+    x: (0.2 + 0.27 * x + 0.11 * y) / (1 + 0.03 * x + 0.09 * y),
+    y: (-0.1 - 0.15 * x + 0.2 * y) / (1 + 0.03 * x + 0.09 * y),
+  });
+  const anchors = [[0, 0], [1, 0], [0, 1], [1, 1]];
+  const matrix = overlayMatrix(anchors.map(p => ground(...p)), 800, 600, 0.5);
+  const x = 0.25, y = 0.6;
+  const w = matrix[3] * x + matrix[7] * y + matrix[15];
+  assert.ok(Math.abs((matrix[0] * x + matrix[4] * y + matrix[12]) / w - ground(x, y).x) < 1e-6);
+  assert.ok(Math.abs((matrix[1] * x + matrix[5] * y + matrix[13]) / w - ground(x, y).y) < 1e-6);
+  assert.ok(matrix[9] > 0);
+  assert.ok(matrix[11] < 0);
+});
 
 test('startup lighting follows the exact boundaries from the first visible frame', () => {
   const startup = new NavigationMarkerStartup();

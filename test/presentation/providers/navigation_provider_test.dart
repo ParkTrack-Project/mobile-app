@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:mobile/core/localization/app_localizations.dart';
 import 'package:mobile/core/services/preferred_location_service.dart';
 import 'package:mobile/core/services/yandex_web_route.dart';
 import 'package:mobile/core/utils/nav_math.dart';
@@ -21,6 +20,19 @@ void main() {
   late _Navigation navigation;
   late ProviderContainer container;
   late DateTime timestamp;
+  const departure = Point(latitude: 0.004, longitude: 0.001);
+
+  Future<void> start({Point? requestedOrigin, Point? initialPosition}) =>
+      navigation.startNavigation(
+        zoneId: 1,
+        route: _route,
+        initialPosition: initialPosition ?? _route.first,
+        requestedOrigin: requestedOrigin,
+        totalSeconds: 100,
+        totalMeters: 1112,
+        destLat: _route.last.latitude,
+        destLon: _route.last.longitude,
+      );
 
   setUp(() async {
     location = _Location();
@@ -32,18 +44,8 @@ void main() {
         navigationProvider.overrideWith(() => navigation),
       ],
     );
-    await container
-        .read(navigationProvider.notifier)
-        .startNavigation(
-          zoneId: 1,
-          route: _route,
-          initialPosition: _route.first,
-          totalSeconds: 100,
-          totalMeters: 1112,
-          destLat: _route.last.latitude,
-          destLon: _route.last.longitude,
-          s: AppStrings.en,
-        );
+    container.read(navigationProvider.notifier);
+    await start();
   });
 
   tearDown(() async {
@@ -55,6 +57,7 @@ void main() {
     double offset, {
     double speed = 0,
     double bearing = 0,
+    double accuracy = 5,
   }) async {
     timestamp = timestamp.add(const Duration(milliseconds: 500));
     location.positions.add(
@@ -62,7 +65,7 @@ void main() {
         latitude: offset / 111195,
         longitude: 0.001,
         timestamp: timestamp,
-        accuracy: 5,
+        accuracy: accuracy,
         altitude: 0,
         altitudeAccuracy: 0,
         heading: bearing,
@@ -87,6 +90,19 @@ void main() {
     expect(snapped.currentPosition, snapped.lines.first.points.first);
   });
 
+  test(
+    'keeps guidance unchanged for an identical stationary position',
+    () async {
+      final stopped = await fix(0);
+      expect(stopped.fixId, isNotNull);
+      final next = await fix(0);
+      final later = await fix(0);
+      // The ETA can still advance by a displayed minute between these fixes.
+      expect(identical(next, stopped) || identical(later, next), isTrue);
+      expect(await fix(0, speed: 8, bearing: 90), isNot(same(stopped)));
+    },
+  );
+
   test('requests one reroute on the first fix beyond 60 meters', () async {
     expect((await fix(59)).isOffRoute, isFalse);
     expect(navigation.requests, 0);
@@ -107,6 +123,36 @@ void main() {
     expect(container.read(navigationProvider), isNull);
   });
 
+  test(
+    'approaches a snapped departure and reroutes after joining the road',
+    () async {
+      await start(requestedOrigin: departure, initialPosition: departure);
+      final waiting = await fix(444);
+      expect(waiting.distanceToRouteStart, greaterThan(400));
+      expect(waiting.isOffRoute, isFalse);
+      expect(waiting.isSnapped, isFalse);
+      expect(waiting.lines.first.points.first, _route.first);
+      expect(waiting.nextTurn, isNull);
+      expect(navigation.requests, 0);
+
+      final joined = await fix(0);
+      expect(joined.isSnapped, isTrue);
+      expect(joined.distanceToRouteStart, isNull);
+      expect(joined.remainingMeters, lessThan(waiting.remainingMeters));
+      expect((await fix(70)).isRecalculating, isTrue);
+      expect(navigation.requests, 1);
+    },
+  );
+
+  test(
+    'a fix outside the approach corridor still triggers rerouting',
+    () async {
+      await start(requestedOrigin: departure, initialPosition: departure);
+      expect((await fix(520)).isRecalculating, isTrue);
+      expect(navigation.requests, 1);
+    },
+  );
+
   test('holds the last travel direction at a stop', () async {
     expect((await fix(0)).hasMoved, isFalse);
     final driving = await fix(0, speed: 12, bearing: 87);
@@ -115,6 +161,20 @@ void main() {
     final stopped = await fix(0, bearing: 260);
     expect(stopped.speedKmh, 0);
     expect(stopped.heading, 87);
+  });
+
+  test('coarse fixes hold guidance and never trigger rerouting', () async {
+    final reliable = await fix(0);
+    final lost = await fix(160, accuracy: 150);
+    expect(lost.locationUncertain, isTrue);
+    expect(lost.currentPosition, reliable.currentPosition);
+    expect(lost.remainingMeters, reliable.remainingMeters);
+    expect(lost.cursorForecast, isNull);
+    expect(navigation.requests, 0);
+    expect((await fix(0, accuracy: 50)).locationUncertain, isTrue);
+    expect((await fix(0, accuracy: 50)).locationUncertain, isFalse);
+    expect((await fix(100, accuracy: 25)).isRecalculating, isTrue);
+    expect(navigation.requests, 1);
   });
 
   test('a reroute can supply an explicit U-turn before the next fix', () async {
@@ -162,14 +222,10 @@ void main() {
 }
 
 class _Location extends PreferredLocationService {
-  final positions = StreamController<Position>();
+  final positions = StreamController<Position>.broadcast();
 
   @override
-  Stream<Position> watchCurrentPosition({
-    LocationSettings? locationSettings,
-    bool preferNetworkInitialFix = false,
-    bool preferPreciseStream = false,
-  }) => positions.stream;
+  Stream<Position> watchCurrentPosition() => positions.stream;
 }
 
 class _Navigation extends NavigationNotifier {

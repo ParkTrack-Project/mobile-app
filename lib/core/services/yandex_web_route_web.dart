@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:js_interop';
 
+import 'package:web/web.dart' as web;
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
+import '../utils/nav_math.dart';
 import 'yandex_web_route_models.dart';
 
 @JS('parkTrackYandexMaps.route')
@@ -11,37 +13,59 @@ external JSPromise<JSString> _requestRoute(
   JSNumber fromLongitude,
   JSNumber toLatitude,
   JSNumber toLongitude,
+  web.AbortSignal? signal,
 );
+
+class YandexWebRouteCancellation {
+  final _controller = web.AbortController();
+
+  void cancel() => _controller.abort();
+}
 
 Future<YandexRoute?> requestYandexWebRoute({
   required double fromLatitude,
   required double fromLongitude,
   required double toLatitude,
   required double toLongitude,
+  YandexWebRouteCancellation? cancellation,
 }) async {
   final response = await _requestRoute(
     fromLatitude.toJS,
     fromLongitude.toJS,
     toLatitude.toJS,
     toLongitude.toJS,
-  ).toDart.timeout(const Duration(seconds: 10));
+    cancellation?._controller.signal,
+  ).toDart;
   final value = jsonDecode(response.toDart) as Map<String, dynamic>;
+  if (value['error'] case final String error) throw StateError(error);
   final rawPoints = value['points'] as List<dynamic>? ?? const [];
-  final points = rawPoints
-      .map((rawPoint) {
-        final point = rawPoint as List<dynamic>;
-        return Point(
-          latitude: (point[0] as num).toDouble(),
-          longitude: (point[1] as num).toDouble(),
-        );
-      })
-      .toList(growable: false);
-  if (points.length < 2) return null;
+  if (rawPoints.isEmpty && cancellation?._controller.signal.aborted == true) {
+    return null;
+  }
+  final points = rawPoints.map(_point).toList(growable: false);
+  if (points.length < 2 ||
+      points.any((point) => point == null) ||
+      points.every((point) => point == points.first)) {
+    throw const FormatException('Web router returned invalid driving geometry');
+  }
+  final geometry = points.cast<Point>();
+  final roadStart = _point(value['roadStart']);
+  final maneuvers = value['maneuverPositions'];
   final firstUTurnIndex = value['firstUTurnIndex'];
   return YandexRoute(
-    points: points,
-    durationSeconds: (value['duration'] as num?)?.toDouble() ?? 0,
-    distanceMeters: (value['distance'] as num?)?.toDouble() ?? 0,
+    points: geometry,
+    requestedOrigin:
+        roadStart != null && navDistanceM(roadStart, geometry.first) <= 5
+        ? Point(latitude: fromLatitude, longitude: fromLongitude)
+        : null,
+    durationSeconds: _nonNegative(value['duration']),
+    distanceMeters: _nonNegative(value['distance']),
+    maneuverPositions: [
+      if (maneuvers is List)
+        for (final position in maneuvers.whereType<num>())
+          if (position.isFinite && position > 0 && position < points.length - 1)
+            position.toDouble(),
+    ],
     firstUTurnIndex:
         firstUTurnIndex is int &&
             firstUTurnIndex > 0 &&
@@ -50,3 +74,21 @@ Future<YandexRoute?> requestYandexWebRoute({
         : null,
   );
 }
+
+Point? _point(Object? coordinate) {
+  if (coordinate is! List || coordinate.length < 2) return null;
+  final latitude = coordinate[0];
+  final longitude = coordinate[1];
+  if (latitude is! num ||
+      !latitude.isFinite ||
+      latitude.abs() > 90 ||
+      longitude is! num ||
+      !longitude.isFinite ||
+      longitude.abs() > 180) {
+    return null;
+  }
+  return Point(latitude: latitude.toDouble(), longitude: longitude.toDouble());
+}
+
+double _nonNegative(Object? value) =>
+    value is num && value.isFinite && value >= 0 ? value.toDouble() : 0;
