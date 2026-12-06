@@ -144,8 +144,9 @@ class PreparedRoute {
       if (name.isEmpty ||
           !position.isFinite ||
           position < 0 ||
-          position >= points.length - 1)
+          position >= points.length - 1) {
         continue;
+      }
       final edge = position.floor();
       final remaining =
           _remainingAtPoint[edge] - _segmentLengths[edge] * (position - edge);
