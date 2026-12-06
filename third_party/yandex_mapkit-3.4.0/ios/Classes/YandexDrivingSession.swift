@@ -74,6 +74,7 @@ public class YandexDrivingSession: NSObject {
       var response: [String: Any] = [
         "polyline": Utils.polylineToJson(route.geometry),
         "jamTypes": route.jamSegments.map { jamTypeName($0.jamType) },
+        "maneuverPositions": maneuverPositions(route),
         "metadata": [
           "weight": [
             "time": Utils.localizedValueToJson(weight.time),
@@ -105,6 +106,21 @@ public class YandexDrivingSession: NSObject {
     case .veryHard: return "VERY_HARD"
     case .blocked: return "BLOCKED"
     default: return "UNKNOWN"
+    }
+  }
+
+  private func maneuverPositions(_ route: YMKDrivingRoute) -> [Double] {
+    let turns: [YMKDrivingAction] = [
+      .slightLeft, .slightRight, .left, .right, .hardLeft, .hardRight,
+      .forkLeft, .forkRight, .uturnLeft, .uturnRight, .enterRoundabout,
+      .leaveRoundabout, .exitLeft, .exitRight
+    ]
+    let turnActions = Set(turns.map { $0.rawValue })
+    return route.sections.compactMap { section in
+      guard let action = section.metadata.annotation.action?.uintValue,
+            turnActions.contains(action) else { return nil }
+      let begin = section.geometry.begin
+      return Double(begin.segmentIndex) + Double(begin.segmentPosition)
     }
   }
 

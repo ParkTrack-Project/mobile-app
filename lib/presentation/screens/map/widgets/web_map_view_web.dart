@@ -199,6 +199,9 @@ class _WebMapViewState extends State<WebMapView> {
   List<Map<String, Object?>> _serializedZones = const [];
   List<Point>? _serializedRouteSource;
   List<List<double>>? _serializedRoute;
+  List<RouteManeuverArrow>? _serializedManeuverSource;
+  List<Map<String, Object>> _serializedManeuvers = const [];
+  bool? _serializedManeuversDark;
   Map<int, Zone> _zonesById = const {};
   String? _lastStateJson;
   String? _lastPositionJson;
@@ -209,6 +212,8 @@ class _WebMapViewState extends State<WebMapView> {
     ui_web.platformViewRegistry.registerViewFactory(_viewType, (_) {
       final element = web.HTMLDivElement()..id = _elementId;
       element.style
+        ..position = 'relative'
+        ..isolation = 'isolate'
         ..width = '100%'
         ..height = '100%'
         ..minWidth = '1px'
@@ -241,7 +246,7 @@ class _WebMapViewState extends State<WebMapView> {
     if (_hasStructuralChanges(oldWidget)) {
       _updateMap();
     } else if (_hasPositionChanges(oldWidget)) {
-      _updatePosition();
+      _updatePosition(oldWidget);
     }
   }
 
@@ -427,15 +432,27 @@ class _WebMapViewState extends State<WebMapView> {
         ? 'ru_RU'
         : 'en_RU';
 
-    final position = _positionState(dark: isDark);
+    final position = _positionState();
     final state = <String, Object?>{
       'theme': isDark ? 'dark' : 'light',
       'locale': locale,
       'zones': _zoneState(),
       'route': _routeState(),
       'previewLines': _routeLineState(widget.previewLines, dark: isDark),
+      'navigationLines': _routeLineState(widget.navigationLines, dark: isDark),
+      'navigationManeuvers': _maneuverState(isDark),
+      'navigationMapStyle': {
+        'routeWidth': NavigationMapStyle.routeWidth,
+        'routeOutlineWidth': NavigationMapStyle.routeOutlineWidth,
+        'gradientLength': NavigationMapStyle.gradientLength,
+        'arrowOutlineWidth': NavigationMapStyle.arrowOutlineWidth,
+        'arrowFill': _cssColor(Color(NavigationMapStyle.arrowFill)),
+      },
       'previewFallbackColor': _cssColor(
         Color(RouteTraffic.unknown.colorFor(dark: isDark)),
+      ),
+      'previewFallbackOutline': _cssColor(
+        Color(RouteTraffic.unknown.outlineFor(dark: isDark)),
       ),
       ...position,
     };
@@ -446,15 +463,37 @@ class _WebMapViewState extends State<WebMapView> {
     _updateYandexMap(_elementId.toJS, stateJson.toJS);
   }
 
-  void _updatePosition() {
+  void _updatePosition(WebMapView oldWidget) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final positionJson = jsonEncode(_positionState(dark: isDark));
-    if (positionJson == _lastPositionJson) return;
+    final position = _positionState();
+    final positionJson = jsonEncode(position);
+    final moved = positionJson != _lastPositionJson;
+    final linesChanged = !identical(
+      oldWidget.navigationLines,
+      widget.navigationLines,
+    );
+    final arrowsChanged = !identical(
+      oldWidget.navigationManeuvers,
+      widget.navigationManeuvers,
+    );
+    if (!moved && !linesChanged && !arrowsChanged) return;
     _lastPositionJson = positionJson;
-    _updateYandexMapPosition(_elementId.toJS, positionJson.toJS);
+    _lastStateJson = null;
+    final payload = linesChanged || arrowsChanged
+        ? jsonEncode({
+            if (moved) ...position,
+            if (linesChanged)
+              'navigationLines': _routeLineState(
+                widget.navigationLines,
+                dark: isDark,
+              ),
+            if (arrowsChanged) 'navigationManeuvers': _maneuverState(isDark),
+          })
+        : positionJson;
+    _updateYandexMapPosition(_elementId.toJS, payload.toJS);
   }
 
-  Map<String, Object?> _positionState({required bool dark}) => {
+  Map<String, Object?> _positionState() => {
     'user': widget.userLatitude != null && widget.userLongitude != null
         ? [
             widget.userLatitude,
@@ -480,31 +519,41 @@ class _WebMapViewState extends State<WebMapView> {
             widget.navigationHeadingUp,
           ]
         : null,
-    'navigationLines': _routeLineState(widget.navigationLines, dark: dark),
     'navigationMotionPath': _mapCoordinates(widget.navigationMotionPath),
     'navigationForecastPath': _mapCoordinates(widget.navigationForecastPath),
     'navigationForecastMs': widget.navigationForecastMs,
     'navigationFixId': widget.navigationFixId,
     'navigationCorrectionMs': widget.navigationCorrectionMs,
     'navigationJitterMeters': widget.navigationJitterMeters,
-    'navigationManeuvers': [
-      for (final maneuver in widget.navigationManeuvers)
-        {
-          'id': maneuver.id,
-          'primary': maneuver.primary,
-          'shaft': _mapCoordinates(maneuver.arrow.shaft),
-          'head': _mapCoordinates([
-            ...maneuver.arrow.head,
-            maneuver.arrow.head.first,
-          ]),
-        },
-    ],
     'destination':
         widget.destinationLatitude != null &&
             widget.destinationLongitude != null
         ? [widget.destinationLatitude, widget.destinationLongitude]
         : null,
   };
+
+  List<Map<String, Object>> _maneuverState(bool dark) {
+    if (identical(_serializedManeuverSource, widget.navigationManeuvers) &&
+        _serializedManeuversDark == dark) {
+      return _serializedManeuvers;
+    }
+    _serializedManeuverSource = widget.navigationManeuvers;
+    _serializedManeuversDark = dark;
+    return _serializedManeuvers = [
+      for (final maneuver in widget.navigationManeuvers)
+        {
+          'id': maneuver.id,
+          'primary': maneuver.primary,
+          'outlineColor': _cssColor(
+            Color(maneuver.arrow.traffic.outlineFor(dark: dark)),
+          ),
+          'outline': _mapCoordinates([
+            ...maneuver.arrow.outline,
+            maneuver.arrow.outline.first,
+          ]),
+        },
+    ];
+  }
 
   List<Map<String, Object?>> _zoneState() {
     final brightness = Theme.of(context).brightness;
@@ -587,8 +636,8 @@ class _WebMapViewState extends State<WebMapView> {
   }) => [
     for (final line in lines)
       [
-        line.startSegment,
         _cssColor(Color(line.traffic.colorFor(dark: dark))),
+        _cssColor(Color(line.traffic.outlineFor(dark: dark))),
         _mapCoordinates(line.points),
       ],
   ];

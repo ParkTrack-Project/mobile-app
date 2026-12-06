@@ -1,6 +1,8 @@
-import 'dart:math';
+import 'dart:math' hide Point;
+import 'dart:ui' show Offset;
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../localization/app_localizations.dart';
+import 'maneuver_silhouette.dart';
 
 const _kEarthRadius = 6371000.0;
 
@@ -34,32 +36,71 @@ class NavTurn {
 }
 
 class ManeuverArrow {
-  const ManeuverArrow({required this.shaft, required this.head});
+  const ManeuverArrow({required this.outline, required this.traffic});
 
-  final List<Point> shaft;
-  final List<Point> head;
+  final List<Point> outline;
+  final RouteTraffic traffic;
+}
+
+abstract final class NavigationMapStyle {
+  static const routeWidth = 14.0;
+  static const routeOutlineWidth = 1.0;
+  static const gradientLength = 5.0;
+  static const turnRadius = 12.0;
+  static const arrowShaftWidth = routeWidth;
+  static const arrowHeadWidth = routeWidth * 1.8;
+  static const arrowHeadLength = routeWidth * 1.1;
+  static const arrowOutlineWidth = routeWidth * 0.1;
+  static const arrowFill = 0xffffffff;
+  static const arrowTurnRadius = routeWidth * 0.32;
+  static const minimumArrowLength = routeWidth * 3.5;
+  static const preferredArrowLength = routeWidth * 4.4;
+  static const maximumArrowLength = routeWidth * 5;
+  static const maneuverShowSpanMeters = 2100.0;
+  static const maneuverHideSpanMeters = 2300.0;
+
+  static double metersPerLogicalPixel(double latitude, double zoom) =>
+      2 * pi * _kEarthRadius * cos(latitude * pi / 180) / (256 * pow(2, zoom));
+
+  static bool showManeuvers(double groundSpan, {required bool wasVisible}) =>
+      groundSpan.isFinite &&
+      groundSpan <=
+          (wasVisible ? maneuverHideSpanMeters : maneuverShowSpanMeters);
 }
 
 enum RouteTraffic {
-  unknown(0xff526377),
-  free(0xff23945a),
-  slow(0xffe9b326),
-  heavy(0xffd74647);
+  unknown(0xff1975ff, 0xff0e408c),
+  free(0xff82ea0f, 0xff488108),
+  slow(0xffffff41, 0xff8c8c24),
+  heavy(0xfffc5414, 0xff8b2e0b),
+  jam(0xff902104, 0xff4f1202),
+  standstill(0xff902104, 0xff4f1202);
 
-  const RouteTraffic(this.argb);
+  const RouteTraffic(this.argb, this._outline);
   final int argb;
+  final int _outline;
 
-  int colorFor({required bool dark}) => switch ((this, dark)) {
-    (unknown, false) => 0xff2672e9,
-    (unknown, true) => 0xff648ff3,
-    (free, false) => 0xff13c65b,
-    (free, true) => 0xff38d67f,
-    (slow, false) => 0xffffbd19,
-    (slow, true) => 0xffffca4b,
-    (heavy, false) => 0xfff03b44,
-    (heavy, true) => 0xffff6265,
+  static RouteTraffic fromYandexJamType(String type) => switch (type) {
+    'FREE' => free,
+    'LIGHT' => slow,
+    'HARD' => heavy,
+    'VERY_HARD' => jam,
+    'BLOCKED' => standstill,
+    _ => unknown,
+  };
+
+  int colorFor({required bool dark}) => switch (this) {
+    unknown when dark => 0xff648ff3,
+    _ => argb,
+  };
+
+  int outlineFor({required bool dark}) => switch (this) {
+    unknown when dark => 0xff374f86,
+    _ => _outline,
   };
 }
+
+typedef RouteTrafficRun = ({double endRemainingMeters, RouteTraffic traffic});
 
 typedef CursorForecast = ({List<Point> path, Duration duration});
 typedef RouteManeuverArrow = ({int id, bool primary, ManeuverArrow arrow});
@@ -70,6 +111,21 @@ class NavigationRouteLine {
   final int startSegment;
   final List<Point> points;
   final RouteTraffic traffic;
+}
+
+({List<Point> points, List<RouteTraffic> traffic}) joinRouteLines(
+  List<NavigationRouteLine> lines,
+) {
+  final points = <Point>[];
+  final traffic = <RouteTraffic>[];
+  for (final line in lines) {
+    for (final point in line.points) {
+      if (points.isNotEmpty && points.last == point) continue;
+      if (points.isNotEmpty) traffic.add(line.traffic);
+      points.add(point);
+    }
+  }
+  return (points: points, traffic: traffic);
 }
 
 class RouteMatch {
@@ -109,10 +165,13 @@ class PreparedRoute {
     List<RouteTraffic> traffic = const [],
     int? firstUTurnIndex,
     bool? firstUTurnRight,
+    List<double>? maneuverPositions,
   }) : points = List.unmodifiable(points),
        _segmentLengths = _buildSegmentLengths(points),
-       _remainingAtPoint = _buildRemainingDistances(points),
        _turns = _buildTurns(points, firstUTurnIndex, firstUTurnRight),
+       _annotatedManeuverPositions = maneuverPositions == null
+           ? null
+           : List.unmodifiable(maneuverPositions),
        _traffic = traffic.length == points.length - 1
            ? List.unmodifiable(traffic)
            : const [],
@@ -120,14 +179,49 @@ class PreparedRoute {
 
   final List<Point> points;
   final List<double> _segmentLengths;
-  final List<double> _remainingAtPoint;
+  late final List<double> _remainingAtPoint = _buildRemainingDistances(
+    _segmentLengths,
+    points.length,
+  );
   final List<_PreparedTurn> _turns;
   final List<RouteTraffic> _traffic;
   final List<int> _trafficRunStarts;
+  final List<double>? _annotatedManeuverPositions;
+  final _maneuverGeometry = <int, _LocatedManeuver?>{};
+  double? _maneuverGeometryZoom;
+  late final List<double> _arrowPositions =
+      (_annotatedManeuverPositions ??
+              [for (final turn in _turns) turn.pointIndex.toDouble()])
+          .where(
+            (position) =>
+                position.isFinite &&
+                position > 0 &&
+                position < points.length - 1,
+          )
+          .toSet()
+          .toList()
+        ..sort();
+
+  late final List<RouteTrafficRun> trafficOverview = _buildTrafficOverview();
 
   bool get isValid => points.length >= 2;
   double get totalDistance =>
       _remainingAtPoint.isEmpty ? 0 : _remainingAtPoint.first;
+
+  List<RouteTrafficRun> _buildTrafficOverview() {
+    if (!isValid) return const [];
+    if (_traffic.isEmpty) {
+      return const [(endRemainingMeters: 0.0, traffic: RouteTraffic.unknown)];
+    }
+    return List.unmodifiable([
+      for (var edge = 0; edge < _traffic.length; edge++)
+        if (edge == _traffic.length - 1 || _traffic[edge] != _traffic[edge + 1])
+          (
+            endRemainingMeters: _remainingAtPoint[edge + 1],
+            traffic: _traffic[edge],
+          ),
+    ]);
+  }
 
   RouteMatch match(Point point, {int hintSegment = 0}) {
     if (!isValid) {
@@ -201,6 +295,48 @@ class PreparedRoute {
     return result;
   }
 
+  List<double> maneuversAlong(List<double> positions, List<Point> geometry) {
+    if (positions.isEmpty || !isValid || geometry.length < 2) return const [];
+    final other = PreparedRoute(geometry);
+    final result = <double>[];
+    var segment = 0;
+    for (final position in positions) {
+      if (!position.isFinite ||
+          position <= 0 ||
+          position >= points.length - 1) {
+        continue;
+      }
+      final edge = position.floor();
+      final distance = _distanceAt(position);
+      if (distance < 12 || totalDistance - distance < 12) continue;
+      final before = other.match(
+        _pointAtRemainingDistance(distance + 12, edge),
+        hintSegment: segment,
+      );
+      final turn = other.match(
+        _pointAtRemainingDistance(distance, edge),
+        hintSegment: before.segment,
+      );
+      final after = other.match(
+        _pointAtRemainingDistance(distance - 12, edge),
+        hintSegment: turn.segment,
+      );
+      final beforeDistance = other.remainingDistance(before);
+      final turnDistance = other.remainingDistance(turn);
+      final afterDistance = other.remainingDistance(after);
+      if (before.distanceFromRoute > 5 ||
+          turn.distanceFromRoute > 5 ||
+          after.distanceFromRoute > 5 ||
+          beforeDistance - turnDistance < 7 ||
+          turnDistance - afterDistance < 7) {
+        continue;
+      }
+      segment = turn.segment;
+      result.add(turn.segment + turn.t);
+    }
+    return result;
+  }
+
   NavTurn? nextTurn(RouteMatch match) {
     final turnIndex = _nextTurnIndex(match);
     if (turnIndex == _turns.length) return null;
@@ -211,7 +347,16 @@ class PreparedRoute {
     return NavTurn._(
       turn.direction,
       max(0, distance),
-      (zoom) => _maneuverArrow(turnIndex, remaining, zoom),
+      (zoom) => _maneuverArrow(
+        position: turn.pointIndex.toDouble(),
+        previous: turnIndex == 0
+            ? 0
+            : _turns[turnIndex - 1].pointIndex.toDouble(),
+        next: turnIndex + 1 == _turns.length
+            ? points.length - 1.0
+            : _turns[turnIndex + 1].pointIndex.toDouble(),
+        zoom: zoom,
+      )?.toArrow(),
       turn.uTurnRight,
     );
   }
@@ -240,21 +385,79 @@ class PreparedRoute {
     double zoom, {
     Point? near,
     double radiusMeters = double.infinity,
-  }) {
-    final first = _nextTurnIndex(match);
-    final remaining = remainingDistance(match);
-    final arrows = <RouteManeuverArrow>[];
-    for (var i = first; i < _turns.length; i++) {
-      final index = _turns[i].pointIndex;
-      if (near != null && navDistanceM(near, points[index]) > radiusMeters) {
+  }) => maneuverCandidates(
+    match,
+    zoom,
+    near: near,
+    radiusMeters: radiusMeters,
+  ).whereType<RouteManeuverArrow>().toList(growable: false);
+
+  /// Yields rejected candidates as well, so callers can bound work per frame.
+  Iterable<RouteManeuverArrow?> maneuverCandidates(
+    RouteMatch match,
+    double zoom, {
+    Point? near,
+    double radiusMeters = double.infinity,
+  }) sync* {
+    if (_maneuverGeometryZoom != zoom) {
+      _maneuverGeometryZoom = zoom;
+      _maneuverGeometry.clear();
+    }
+    final visible = <_LocatedManeuver>[];
+    final first = firstUpcomingManeuverIndex(match);
+    for (var i = first; i < _arrowPositions.length; i++) {
+      final position = _arrowPositions[i];
+      final center = _pointAtRemainingDistance(
+        _distanceAt(position),
+        position.floor(),
+      );
+      if (near != null && navDistanceM(near, center) > radiusMeters) {
+        yield null;
         continue;
       }
-      final arrow = _maneuverArrow(i, remaining, zoom);
-      if (arrow != null) {
-        arrows.add((id: index, primary: i == first, arrow: arrow));
+      final arrow = _maneuverGeometry.putIfAbsent(
+        i,
+        () => _maneuverArrow(
+          position: position,
+          previous: i == 0 ? 0 : _arrowPositions[i - 1],
+          next: i + 1 == _arrowPositions.length
+              ? points.length - 1.0
+              : _arrowPositions[i + 1],
+          zoom: zoom,
+        ),
+      );
+      if (arrow != null &&
+          !visible.any(
+            (earlier) => arrow.silhouette.overlaps(
+              earlier.silhouette,
+              arrow.project(earlier.tip),
+            ),
+          )) {
+        visible.add(arrow);
+        yield (
+          id: position == position.floor() ? position.toInt() : -i - 1,
+          primary: visible.length == 1,
+          arrow: arrow.toArrow(),
+        );
+      } else {
+        yield null;
       }
     }
-    return arrows;
+  }
+
+  int firstUpcomingManeuverIndex(RouteMatch match) {
+    final progress = match.segment + match.t;
+    var low = 0;
+    var high = _arrowPositions.length;
+    while (low < high) {
+      final middle = (low + high) ~/ 2;
+      if (_arrowPositions[middle] <= progress) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low;
   }
 
   CursorForecast? cursorForecast(
@@ -292,7 +495,7 @@ class PreparedRoute {
     );
   }
 
-  List<NavigationRouteLine> get fullLines => isValid
+  late final List<NavigationRouteLine> fullLines = isValid
       ? remainingLines(
           RouteMatch(
             segment: 0,
@@ -303,8 +506,17 @@ class PreparedRoute {
         )
       : const [];
 
+  (int, double, double)? _lastLineStart;
+  List<NavigationRouteLine> _lastLines = const [];
+
   List<NavigationRouteLine> remainingLines(RouteMatch match) {
     if (!isValid) return const [];
+    final startKey = (
+      match.segment,
+      match.projectedPoint.latitude,
+      match.projectedPoint.longitude,
+    );
+    if (startKey == _lastLineStart) return _lastLines;
     final lines = <NavigationRouteLine>[];
     var start = match.segment;
     var point = match.projectedPoint;
@@ -326,63 +538,160 @@ class PreparedRoute {
       start = end;
       point = points[start];
     }
-    return lines;
+    _lastLineStart = startKey;
+    return _lastLines = List.unmodifiable(lines);
   }
 
-  ManeuverArrow? _maneuverArrow(int turnIndex, double remaining, double zoom) {
-    final index = _turns[turnIndex].pointIndex;
-    if (index == 0) return null;
-    final turn = _remainingAtPoint[index];
-    final metersPerPixel =
-        2 *
-        pi *
-        _kEarthRadius *
-        cos(points[index].latitude * pi / 180) /
-        (256 * pow(2, zoom));
+  double _distanceAt(double position) {
+    final edge = position.floor();
+    return _remainingAtPoint[edge] -
+        (edge < _segmentLengths.length
+            ? _segmentLengths[edge] * (position - edge)
+            : 0);
+  }
+
+  _LocatedManeuver? _maneuverArrow({
+    required double position,
+    required double previous,
+    required double next,
+    required double zoom,
+  }) {
+    if (position == 0) return null;
+    final index = position.floor();
+    final turn = _distanceAt(position);
+    final metersPerPixel = NavigationMapStyle.metersPerLogicalPixel(
+      points[index].latitude,
+      zoom,
+    );
     if (!metersPerPixel.isFinite || metersPerPixel <= 0) return null;
 
-    final previousTurnDistance = turnIndex == 0
-        ? totalDistance
-        : _remainingAtPoint[_turns[turnIndex - 1].pointIndex];
-    final nextTurnDistance = turnIndex + 1 == _turns.length
-        ? 0.0
-        : _remainingAtPoint[_turns[turnIndex + 1].pointIndex];
-    final startDistance = min(
-      min(remaining, previousTurnDistance),
-      turn + 21 * metersPerPixel,
+    const width = NavigationMapStyle.routeWidth;
+    const head = NavigationMapStyle.arrowHeadLength;
+    const radius = NavigationMapStyle.arrowTurnRadius;
+    const tailRadius = NavigationMapStyle.arrowShaftWidth / 2;
+    const minimumIncoming = width * 1.2 - tailRadius;
+    const preferredLength = NavigationMapStyle.preferredArrowLength;
+    const maximumLength = NavigationMapStyle.maximumArrowLength;
+    final previousDistance = _distanceAt(previous);
+    final nextDistance = _distanceAt(next);
+    final center = _pointAtRemainingDistance(turn, index);
+    final approach = _projectNear(
+      center,
+      _pointAtRemainingDistance(
+        min(previousDistance, turn + width * metersPerPixel),
+        index,
+      ),
+      metersPerPixel,
     );
-    final endDistance = max(nextTurnDistance, turn - 17 * metersPerPixel);
-    // At overview scales, a short leg cannot fit a readable arrowhead.
-    if (turn - endDistance < 12 * metersPerPixel) return null;
-    final headBaseDistance = endDistance + 10 * metersPerPixel;
-    final shaftEndDistance = endDistance + 8 * metersPerPixel;
-    final pointsAlongTurn = <Point>[
-      _pointAtRemainingDistance(startDistance, index),
-    ];
-    var first = index;
-    while (first > 0 && _remainingAtPoint[first - 1] < startDistance) {
-      first--;
-    }
-    for (var i = first; i < points.length; i++) {
-      final distance = _remainingAtPoint[i];
-      if (distance <= shaftEndDistance) break;
-      if (distance < startDistance) pointsAlongTurn.add(points[i]);
-    }
-    final tip = _pointAtRemainingDistance(endDistance, index);
-    final base = _pointAtRemainingDistance(headBaseDistance, index);
-    final bearing = navBearingDeg(base, tip);
-    pointsAlongTurn.add(_pointAtRemainingDistance(shaftEndDistance, index));
-    return ManeuverArrow(
-      shaft: pointsAlongTurn,
-      head: [
-        tip,
-        _pointAlongBearing(base, bearing - 90, 6 * metersPerPixel),
-        _pointAlongBearing(base, bearing + 90, 6 * metersPerPixel),
-      ],
+    final exit = _projectNear(
+      center,
+      _pointAtRemainingDistance(
+        max(nextDistance, turn - width * metersPerPixel),
+        index,
+      ),
+      metersPerPixel,
     );
+    final tangentProduct = approach.distance * exit.distance;
+    if (tangentProduct < 0.01) return null;
+    final tangentDot = approach.dx * exit.dx + approach.dy * exit.dy;
+    // A retraced centerline cannot show two distinct shafts.
+    final tangentCross = approach.dx * exit.dy - approach.dy * exit.dx;
+    if (tangentDot > 0 && tangentCross.abs() < tangentProduct * 0.001) {
+      return null;
+    }
+    // Zero on a straight road and one for a complete reversal.
+    final bend = ((1 + tangentDot / tangentProduct) / 2).clamp(0.0, 1.0);
+    final minimumStart = turn + minimumIncoming * metersPerPixel;
+    if (previousDistance < minimumStart) return null;
+    final preferredIncoming = width * (1.5 + bend * 0.1) - tailRadius;
+    final preferredStart = min(
+      previousDistance,
+      turn + preferredIncoming * metersPerPixel,
+    );
+    final supportLength = head + width * 0.5 + radius;
+    final preferredOutgoing = width * (2.25 + bend * 0.15);
+    final firstTip = max(
+      nextDistance,
+      turn - preferredOutgoing * metersPerPixel,
+    );
+    if (turn - firstTip < supportLength * metersPerPixel) return null;
+    final lastTip = max(
+      nextDistance,
+      minimumStart - (maximumLength - tailRadius) * metersPerPixel,
+    );
+    if (firstTip < lastTip) return null;
+    final step = width * 0.125 * metersPerPixel;
+    for (var end = firstTip; ; end = max(lastTip, end - step)) {
+      final start = min(
+        preferredStart,
+        max(
+          minimumStart,
+          end + (preferredLength - tailRadius) * metersPerPixel,
+        ),
+      );
+      final supportStart = end == firstTip
+          ? turn
+          : end + supportLength * metersPerPixel;
+      final support = _arc(supportStart, end, index);
+      final tip = support.last;
+      final departure = _segmentAtRemainingDistance(end, index);
+      final tangent =
+          _projectNear(tip, points[departure + 1], metersPerPixel) -
+          _projectNear(tip, points[departure], metersPerPixel);
+      if (tangent.distance >= 0.01) {
+        final direction = tangent / tangent.distance;
+        // Check the whole head and its approach in projected pixels, including
+        // every vertex in the interval so uneven digitization cannot hide a bend.
+        if (_hasHeadSupport(
+          support,
+          tip,
+          direction,
+          metersPerPixel,
+          supportLength,
+        )) {
+          final silhouette = ManeuverSilhouette.build(
+            route: [
+              for (final point in _arc(start, supportStart, index))
+                _projectNear(tip, point, metersPerPixel),
+            ],
+            direction: direction,
+            shaftWidth: NavigationMapStyle.arrowShaftWidth,
+            headWidth: NavigationMapStyle.arrowHeadWidth,
+            headLength: head,
+            outlineWidth: NavigationMapStyle.arrowOutlineWidth,
+            turnRadius: radius,
+            minimumLength: NavigationMapStyle.minimumArrowLength,
+            maximumLength: maximumLength,
+          );
+          if (silhouette != null) {
+            return _LocatedManeuver(
+              silhouette,
+              tip,
+              metersPerPixel,
+              _traffic.isEmpty ? RouteTraffic.unknown : _traffic[index],
+            );
+          }
+        }
+      }
+      if (end == lastTip) return null;
+    }
   }
 
-  Point _pointAtRemainingDistance(double distance, int hint) {
+  List<Point> _arc(double start, double end, int hint) {
+    final first = _segmentAtRemainingDistance(start, hint);
+    return [
+      _pointAtRemainingDistance(start, first),
+      for (
+        var i = first + 1;
+        i < points.length && _remainingAtPoint[i] > end;
+        i++
+      )
+        if (_remainingAtPoint[i] < start) points[i],
+      _pointAtRemainingDistance(end, first),
+    ];
+  }
+
+  int _segmentAtRemainingDistance(double distance, int hint) {
     var i = hint;
     while (i > 0 && _remainingAtPoint[i] < distance) {
       i--;
@@ -390,6 +699,11 @@ class PreparedRoute {
     while (i < points.length - 2 && _remainingAtPoint[i + 1] > distance) {
       i++;
     }
+    return i;
+  }
+
+  Point _pointAtRemainingDistance(double distance, int hint) {
+    final i = _segmentAtRemainingDistance(distance, hint);
     final length = _segmentLengths[i];
     if (length <= 0) return points[i];
     final t = ((_remainingAtPoint[i] - distance) / length).clamp(0.0, 1.0);
@@ -459,11 +773,13 @@ class PreparedRoute {
     return starts;
   }
 
-  static List<double> _buildRemainingDistances(List<Point> points) {
-    if (points.isEmpty) return const [];
-    final result = List<double>.filled(points.length, 0);
-    for (var i = points.length - 2; i >= 0; i--) {
-      result[i] = result[i + 1] + navDistanceM(points[i], points[i + 1]);
+  static List<double> _buildRemainingDistances(
+    List<double> lengths,
+    int pointCount,
+  ) {
+    final result = List<double>.filled(pointCount, 0);
+    for (var i = lengths.length - 1; i >= 0; i--) {
+      result[i] = result[i + 1] + lengths[i];
     }
     return result;
   }
@@ -507,6 +823,20 @@ class PreparedRoute {
     }
     return List.unmodifiable(result);
   }
+}
+
+/// Keeps the road departure in view while the Web camera follows a raw fix.
+double navigationDepartureZoom({
+  required double normalZoom,
+  required double latitude,
+  required double distanceMeters,
+  required double viewportShortSide,
+}) {
+  if (distanceMeters <= 0 || viewportShortSide <= 0) return normalZoom;
+  final metersAtZoomZero = 156543.03392 * cos(latitude * pi / 180);
+  final scale = metersAtZoomZero * viewportShortSide * 0.33 / distanceMeters;
+  if (scale <= 0) return normalZoom;
+  return (log(scale) / ln2).clamp(3.0, normalZoom).toDouble();
 }
 
 double navDistanceM(Point a, Point b) {
@@ -572,14 +902,71 @@ List<Point> routeFromProgress(List<Point> path, double progress) {
 
 double _bearingDiff(double to, double from) => (to - from + 540) % 360 - 180;
 
-Point _pointAlongBearing(Point point, double bearing, double meters) {
-  final radians = bearing * pi / 180;
-  final offset = meters * 180 / (_kEarthRadius * pi);
-  return Point(
-    latitude: point.latitude + cos(radians) * offset,
-    longitude:
-        point.longitude +
-        sin(radians) * offset / max(0.0001, cos(point.latitude * pi / 180)),
+class _LocatedManeuver {
+  _LocatedManeuver(
+    this.silhouette,
+    this.tip,
+    this.metersPerPixel,
+    this.traffic,
+  );
+
+  final ManeuverSilhouette silhouette;
+  final Point tip;
+  final double metersPerPixel;
+  final RouteTraffic traffic;
+
+  Offset project(Point point) => _projectNear(tip, point, metersPerPixel);
+
+  late final ManeuverArrow _arrow = _buildArrow();
+
+  ManeuverArrow toArrow() => _arrow;
+
+  ManeuverArrow _buildArrow() {
+    final latitudePerPixel = metersPerPixel * 180 / (_kEarthRadius * pi);
+    final longitudePerPixel = latitudePerPixel / cos(tip.latitude * pi / 180);
+    return ManeuverArrow(
+      outline: [
+        for (final point in silhouette.exterior)
+          Point(
+            latitude: tip.latitude + point.dy * latitudePerPixel,
+            longitude:
+                (tip.longitude + point.dx * longitudePerPixel + 540) % 360 -
+                180,
+          ),
+      ],
+      traffic: traffic,
+    );
+  }
+}
+
+bool _hasHeadSupport(
+  List<Point> points,
+  Point tip,
+  Offset direction,
+  double metersPerPixel,
+  double minimumLength,
+) {
+  // Slight curvature is fine, but a second bend or a reversal beneath the
+  // head would misrepresent the road. Allow a subpixel centerline deviation.
+  const tolerance = 1.0;
+  var previous = 0.0;
+  for (final point in points.reversed) {
+    final offset = _projectNear(tip, point, metersPerPixel);
+    final back = -offset.dx * direction.dx - offset.dy * direction.dy;
+    final across = offset.dx * direction.dy - offset.dy * direction.dx;
+    if (across.abs() > tolerance || back < previous - tolerance) return false;
+    previous = back;
+  }
+  return previous >= minimumLength - tolerance;
+}
+
+Offset _projectNear(Point origin, Point point, double metersPerPixel) {
+  final latitudePerPixel = metersPerPixel * 180 / (_kEarthRadius * pi);
+  final longitudePerPixel = latitudePerPixel / cos(origin.latitude * pi / 180);
+  return Offset(
+    ((point.longitude - origin.longitude + 540) % 360 - 180) /
+        longitudePerPixel,
+    (point.latitude - origin.latitude) / latitudePerPixel,
   );
 }
 
