@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
+import '../../core/utils/navigation_lanes.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/services/yandex_web_route.dart';
 import 'app_providers.dart';
@@ -17,6 +18,7 @@ class NavigationData {
   final int remainingSeconds;
   final double speedKmh;
   final NavTurn? nextTurn;
+  final List<NavigationLane> laneGuidance;
   final bool isOffRoute;
   final bool isRecalculating;
   final Point currentPosition;
@@ -47,6 +49,7 @@ class NavigationData {
     this.cursorForecast,
     this.fixId,
     this.nextTurn,
+    this.laneGuidance = const [],
     this.isOffRoute = false,
     this.isRecalculating = false,
   });
@@ -99,6 +102,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int? _cursorFixId;
   int? _firstUTurnIndex;
   bool? _firstUTurnRight;
+  List<RouteLaneSign> _routeLaneSigns = const [];
+  RouteLaneIndex? _laneIndex;
 
   @override
   NavigationData? build() {
@@ -117,6 +122,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required double totalMeters,
     required double destLat,
     required double destLon,
+    List<RouteLaneSign> routeLaneSigns = const [],
     required AppStrings s,
   }) async {
     final generation = ++_navigationGeneration;
@@ -147,6 +153,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       traffic,
       firstUTurnIndex: firstUTurnIndex,
       firstUTurnRight: firstUTurnRight,
+      routeLaneSigns: routeLaneSigns,
     );
     _publishPosition(initialPosition);
 
@@ -173,6 +180,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _drivingSession?.close();
     _drivingSession = null;
     _preparedRoute = null;
+    _routeLaneSigns = const [];
+    _laneIndex = null;
   }
 
   LocationSettings _buildLocationSettings(AppStrings s) {
@@ -201,6 +210,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     List<RouteTraffic> traffic, {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
+    required List<RouteLaneSign> routeLaneSigns,
   }) {
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
@@ -212,6 +222,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     );
     _route = prepared.points;
     _preparedRoute = prepared;
+    _setLaneSigns(prepared, routeLaneSigns);
     _totalMeters = meters > 0 ? meters : prepared.totalDistance;
     _totalSeconds = seconds > 0 ? seconds : _totalMeters / 10;
     _segmentIndex = 0;
@@ -226,10 +237,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
     List<Point>? equivalentGeometry,
+    List<RouteLaneSign>? routeLaneSigns,
   }) {
     final current = _lastPosition;
     if (!identical(state?.route, route) ||
-        (traffic.isEmpty && firstUTurnIndex == null) ||
+        (traffic.isEmpty &&
+            firstUTurnIndex == null &&
+            routeLaneSigns == null) ||
         current == null) {
       return;
     }
@@ -242,13 +256,24 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _cursorForecast = null;
       _cursorFixId = null;
     }
-    _preparedRoute = PreparedRoute(
+    final prepared = PreparedRoute(
       _route,
       traffic: traffic,
       firstUTurnIndex: _firstUTurnIndex,
       firstUTurnRight: _firstUTurnRight,
     );
+    _preparedRoute = prepared;
+    _setLaneSigns(
+      prepared,
+      routeLaneSigns ??
+          (equivalentGeometry == null ? _routeLaneSigns : const []),
+    );
     _publishPosition(current);
+  }
+
+  void _setLaneSigns(PreparedRoute route, List<RouteLaneSign> signs) {
+    _routeLaneSigns = List.unmodifiable(signs);
+    _laneIndex = signs.isEmpty ? null : RouteLaneIndex(route, signs);
   }
 
   void _onPosition(Position position) {
@@ -352,6 +377,10 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           : null;
     }
 
+    final nextTurn = prepared.nextTurn(match);
+    final lanes = nextTurn != null && _snapped && !_recalculating
+        ? _laneIndex?.forTurn(remaining, nextTurn.distanceMeters)
+        : null;
     state = NavigationData(
       zoneId: _zoneId,
       route: _route,
@@ -368,7 +397,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       hasMoved: _course != null,
       isSnapped: _snapped,
       isNearDestination: navDistanceM(point, prepared.points.last) < 30,
-      nextTurn: prepared.nextTurn(match),
+      nextTurn: nextTurn,
+      laneGuidance: lanes ?? const [],
       isOffRoute: offset > 60,
       isRecalculating: _recalculating,
     );
@@ -393,6 +423,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         route.traffic,
         firstUTurnIndex: route.firstUTurnIndex,
         firstUTurnRight: route.firstUTurnRight,
+        routeLaneSigns: route.routeLaneSigns,
       );
       _retryAfter = null;
     } catch (_) {

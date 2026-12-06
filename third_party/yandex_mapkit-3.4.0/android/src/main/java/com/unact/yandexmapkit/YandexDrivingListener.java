@@ -6,6 +6,9 @@ import com.yandex.mapkit.directions.driving.Action;
 import com.yandex.mapkit.directions.driving.DrivingRoute;
 import com.yandex.mapkit.directions.driving.DrivingSection;
 import com.yandex.mapkit.directions.driving.DrivingSession;
+import com.yandex.mapkit.directions.driving.Lane;
+import com.yandex.mapkit.directions.driving.LaneDirection;
+import com.yandex.mapkit.directions.driving.LaneSign;
 import com.yandex.mapkit.directions.driving.Weight;
 import com.yandex.mapkit.geometry.PolylinePosition;
 import com.yandex.mapkit.navigation.JamSegment;
@@ -46,6 +49,7 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
       }
       resultRoute.put("jamTypes", jamTypes);
       addFirstUTurn(route, resultRoute);
+      resultRoute.put("routeLaneSigns", routeLaneSigns(route));
 
       resultRoutes.add(resultRoute);
     }
@@ -75,5 +79,55 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
   @Override
   public void onDrivingRoutesError(@NonNull Error error) {
     result.success(Utils.errorToJson(error));
+  }
+
+  private List<Object> routeLaneSigns(DrivingRoute route) {
+    List<Double> maneuvers = new ArrayList<>();
+    for (DrivingSection section : route.getSections()) {
+      Action action = section.getMetadata().getAnnotation().getAction();
+      if (action == null) continue;
+      switch (action) {
+        case SLIGHT_LEFT:
+        case SLIGHT_RIGHT:
+        case LEFT:
+        case RIGHT:
+        case HARD_LEFT:
+        case HARD_RIGHT:
+        case FORK_LEFT:
+        case FORK_RIGHT:
+        case UTURN_LEFT:
+        case UTURN_RIGHT:
+        case ENTER_ROUNDABOUT:
+        case LEAVE_ROUNDABOUT:
+        case EXIT_LEFT:
+        case EXIT_RIGHT:
+          maneuvers.add(routePosition(section.getGeometry().getBegin()));
+          break;
+        default:
+          break;
+      }
+    }
+    List<Object> result = new ArrayList<>();
+    for (LaneSign sign : route.getLaneSigns()) {
+      if (!Boolean.TRUE.equals(sign.getAnnotated())) continue;
+      double position = routePosition(sign.getPosition());
+      int index = java.util.Collections.binarySearch(maneuvers, position);
+      if (index < 0) index = -index - 1;
+      if (index >= maneuvers.size()) continue;
+      List<Object> lanes = new ArrayList<>();
+      for (Lane lane : sign.getLanes()) {
+        List<String> directions = new ArrayList<>();
+        for (LaneDirection direction : lane.getDirections()) directions.add(direction.name());
+        LaneDirection highlighted = lane.getHighlightedDirection();
+        boolean recommended = highlighted != null && lane.getDirections().contains(highlighted);
+        lanes.add(java.util.Arrays.asList(directions, recommended, recommended));
+      }
+      result.add(java.util.Arrays.asList(position, maneuvers.get(index), lanes));
+    }
+    return result;
+  }
+
+  private double routePosition(PolylinePosition position) {
+    return position.getSegmentIndex() + position.getSegmentPosition();
   }
 }

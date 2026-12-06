@@ -4,6 +4,7 @@ import 'dart:js_interop';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 import 'yandex_web_route_models.dart';
+import '../utils/navigation_lanes.dart';
 
 @JS('parkTrackYandexMaps.route')
 external JSPromise<JSString> _requestRoute(
@@ -42,6 +43,9 @@ Future<YandexRoute?> requestYandexWebRoute({
     points: points,
     durationSeconds: (value['duration'] as num?)?.toDouble() ?? 0,
     distanceMeters: (value['distance'] as num?)?.toDouble() ?? 0,
+    routeLaneSigns: parseLaneSigns(
+      value['routeLaneSigns'] as List? ?? const [],
+    ),
     firstUTurnIndex:
         firstUTurnIndex is int &&
             firstUTurnIndex > 0 &&

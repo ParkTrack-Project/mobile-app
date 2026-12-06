@@ -101,6 +101,7 @@
         duration: Number(route.duration) || 0,
         distance: Number(route.distance) || 0,
         firstUTurnIndex: osrmFirstUTurnIndex(route.legs?.[0]?.steps, points),
+        routeLaneSigns: osrmRouteLaneSigns(route.legs, points),
       };
     } finally {
       clearTimeout(timeout);
@@ -122,6 +123,37 @@
     if (!Array.isArray(maneuver.location)) return null;
     const [lon, lat] = maneuver.location;
     return points[index][0] === lat && points[index][1] === lon ? index : null;
+  }
+
+  function osrmRouteLaneSigns(legs, points) {
+    const signs = [];
+    let index = 0;
+    for (const leg of Array.isArray(legs) ? legs : []) {
+      for (const { maneuver, geometry, intersections } of Array.isArray(leg?.steps) ? leg.steps : []) {
+        if (maneuver?.type === 'arrive') continue;
+        const coordinates = geometry?.coordinates;
+        if (!Array.isArray(coordinates) || coordinates.length < 1 ||
+            !coordinates.every((point, i) => Array.isArray(point) &&
+              points[index + i]?.[0] === point[1] && points[index + i]?.[1] === point[0])) return [];
+        const intersection = intersections?.[0];
+        const lanes = intersection?.lanes;
+        if (index > 0 && Array.isArray(lanes) && lanes.length &&
+            intersection.location?.[0] === points[index][1] &&
+            intersection.location?.[1] === points[index][0] &&
+            maneuver?.location?.[0] === points[index][1] &&
+            maneuver?.location?.[1] === points[index][0] &&
+            lanes.every((lane) => Array.isArray(lane.indications) && typeof lane.valid === 'boolean')) {
+          const hasRecommendations = lanes.some((lane) => lane.active === true);
+          signs.push([index, index, lanes.map((lane) => [
+            lane.indications,
+            lane.valid,
+            lane.valid && (!hasRecommendations || lane.active === true),
+          ])]);
+        }
+        index += coordinates.length - 1;
+      }
+    }
+    return index === points.length - 1 ? signs : [];
   }
 
   function loadSearchServiceConfig(locale, apiKey, forceRefresh = false) {

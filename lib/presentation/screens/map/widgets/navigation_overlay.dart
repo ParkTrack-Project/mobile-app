@@ -6,6 +6,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/nav_math.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../providers/navigation_provider.dart';
+import 'navigation_lane_strip.dart';
 
 class NavigationTurnCard extends ConsumerWidget {
   const NavigationTurnCard({super.key});
@@ -14,10 +15,31 @@ class NavigationTurnCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final nav = ref.watch(navigationProvider);
     if (nav == null) return const SizedBox.shrink();
-    return _TurnCard(
+    final card = _TurnCard(
       turn: nav.nextTurn,
       isRecalculating: nav.isOffRoute || nav.isRecalculating,
       hasArrived: nav.hasArrived,
+    );
+    if (nav.laneGuidance.isEmpty ||
+        nav.hasArrived ||
+        nav.isOffRoute ||
+        nav.isRecalculating) {
+      return card;
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        card,
+        const SizedBox(height: 4),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: NavigationLaneStrip(
+            lanes: nav.laneGuidance,
+            strings: ref.watch(l10nProvider),
+          ),
+        ),
+      ],
     );
   }
 }

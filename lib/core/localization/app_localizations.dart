@@ -157,6 +157,9 @@ class AppStrings {
   final String timeLabel;
   final String distanceLabel;
   final String speedLabel;
+  final String recommendedLane;
+  final String permittedLane;
+  final String otherLane;
   final String selectTheme;
   final String selectLanguage;
   final String metersSign;
@@ -341,6 +344,9 @@ class AppStrings {
     required this.timeLabel,
     required this.distanceLabel,
     required this.speedLabel,
+    required this.recommendedLane,
+    required this.permittedLane,
+    required this.otherLane,
     required this.selectTheme,
     required this.selectLanguage,
     required this.metersSign,
@@ -530,6 +536,9 @@ class AppStrings {
     timeLabel: 'времени',
     distanceLabel: 'до цели',
     speedLabel: 'км/ч',
+    recommendedLane: 'Рекомендуемая полоса',
+    permittedLane: 'Подходящая полоса',
+    otherLane: 'Другая полоса',
     selectTheme: 'Выберите тему',
     selectLanguage: 'Выберите язык',
     metersSign: 'м',
@@ -732,6 +741,9 @@ class AppStrings {
     timeLabel: 'time',
     distanceLabel: 'to goal',
     speedLabel: 'km/h',
+    recommendedLane: 'Recommended lane',
+    permittedLane: 'Permitted lane',
+    otherLane: 'Other lane',
     selectTheme: 'Select theme',
     selectLanguage: 'Select language',
     metersSign: 'm',

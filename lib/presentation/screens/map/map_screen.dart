@@ -2762,6 +2762,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         totalMeters: totalMeters,
         destLat: toLat,
         destLon: toLon,
+        routeLaneSigns: metadata?.routeLaneSigns ?? const [],
         s: ref.read(l10nProvider),
       );
       if (!mounted) return;
@@ -2827,6 +2828,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _trafficForGeometry(source, splitGeometry ?? active),
         firstUTurnIndex: sameGeometry ? source.firstUTurnIndex : null,
         firstUTurnRight: sameGeometry ? source.firstUTurnRight : null,
+        routeLaneSigns: sameGeometry ? source.routeLaneSigns : null,
         equivalentGeometry: splitGeometry,
       );
     } catch (_) {
