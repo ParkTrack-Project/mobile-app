@@ -5,6 +5,30 @@ import 'package:mobile/core/utils/nav_math.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 void main() {
+  test(
+    'normalizes MapKit jam classes without treating missing traffic as free',
+    () {
+      expect(
+        [
+          'FREE',
+          'LIGHT',
+          'HARD',
+          'VERY_HARD',
+          'BLOCKED',
+          'unknown',
+        ].map(RouteTraffic.fromYandexJamType),
+        [
+          RouteTraffic.free,
+          RouteTraffic.slow,
+          RouteTraffic.heavy,
+          RouteTraffic.jam,
+          RouteTraffic.standstill,
+          RouteTraffic.unknown,
+        ],
+      );
+      expect(RouteTraffic.standstill.argb, RouteTraffic.jam.argb);
+    },
+  );
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('yandex_mapkit/yandex_driving');
   final messenger =
@@ -50,6 +74,7 @@ void main() {
             'firstUTurnIndex': 1,
             'firstUTurnSegmentOffset': 0.5,
             'firstUTurnRight': true,
+            'maneuverPositions': [1.25, 1.5, 2.75],
           },
           geometry,
         ],
@@ -67,7 +92,7 @@ void main() {
     expect(routes.first.traffic, [
       RouteTraffic.free,
       RouteTraffic.slow,
-      RouteTraffic.heavy,
+      RouteTraffic.jam,
     ]);
     expect(routes[1].firstUTurnIndex, 0);
     expect(routes[1].firstUTurnRight, isFalse);
@@ -75,6 +100,7 @@ void main() {
     expect(routes[1].points, routes.first.points);
     expect(routes[2].firstUTurnIndex, 2);
     expect(routes[2].firstUTurnRight, isTrue);
+    expect(routes[2].maneuverPositions, [1.5, 2, 3.75]);
     expect(routes[2].originalPoints, routes.first.points);
     expect(() => routes[2].originalPoints!.clear(), throwsUnsupportedError);
     expect(routes[2].points[2].latitude, closeTo(61.05, 0.000001));
@@ -83,7 +109,7 @@ void main() {
       RouteTraffic.free,
       RouteTraffic.slow,
       RouteTraffic.slow,
-      RouteTraffic.heavy,
+      RouteTraffic.jam,
     ]);
     expect(routes.last.firstUTurnIndex, isNull);
     expect(routes.last.traffic, isEmpty);
