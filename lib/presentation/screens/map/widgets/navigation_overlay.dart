@@ -291,37 +291,64 @@ class _NavBottomBar extends ConsumerWidget {
           child: Row(
             children: [
               Expanded(
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 12,
-                  runSpacing: 4,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: _StatCell(
-                        semanticsLabel: s.timeLabel,
-                        value: formatNavDuration(nav.remainingSeconds, s),
-                        prominent: true,
-                      ),
-                    ),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _StatCell(
-                            semanticsLabel: s.distanceLabel,
-                            value: formatNavDistance(nav.remainingMeters, s),
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      runSpacing: 4,
+                      children: [
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: _StatCell(
+                            semanticsLabel: s.timeLabel,
+                            value: formatNavDuration(nav.remainingSeconds, s),
+                            prominent: true,
                           ),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 8),
-                            child: ExcludeSemantics(child: Text('•')),
+                        ),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _StatCell(
+                                semanticsLabel: s.distanceLabel,
+                                value: formatNavDistance(
+                                  nav.remainingMeters,
+                                  s,
+                                ),
+                              ),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 8),
+                                child: ExcludeSemantics(child: Text('•')),
+                              ),
+                              _StatCell(semanticsLabel: s.arrival, value: time),
+                            ],
                           ),
-                          _StatCell(semanticsLabel: s.arrival, value: time),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
+                    if (nav.preparedRoute case final route?
+                        when nav.remainingMeters > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            size: const Size.fromHeight(4),
+                            painter: _TrafficStrip(
+                              runs: route.trafficOverview,
+                              remaining: nav.remainingMeters,
+                              dark:
+                                  Theme.of(context).brightness ==
+                                  Brightness.dark,
+                              unknown: colors.outlineVariant,
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -345,6 +372,50 @@ class _NavBottomBar extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _TrafficStrip extends CustomPainter {
+  const _TrafficStrip({
+    required this.runs,
+    required this.remaining,
+    required this.dark,
+    required this.unknown,
+  });
+
+  final List<RouteTrafficRun> runs;
+  final double remaining;
+  final bool dark;
+  final Color unknown;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRRect(
+      RRect.fromRectAndRadius(
+        Offset.zero & size,
+        Radius.circular(size.height / 2),
+      ),
+    );
+    final paint = Paint()..isAntiAlias = false;
+    var left = 0.0;
+    for (final run in runs) {
+      if (run.endRemainingMeters >= remaining) continue;
+      final right = size.width * (1 - run.endRemainingMeters / remaining);
+      paint.color = switch (run.traffic) {
+        RouteTraffic.unknown => unknown,
+        RouteTraffic.jam => Color(dark ? 0xffbd7956 : run.traffic.argb),
+        _ => Color(run.traffic.colorFor(dark: dark)),
+      };
+      canvas.drawRect(Rect.fromLTRB(left, 0, right, size.height), paint);
+      left = right;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TrafficStrip oldDelegate) =>
+      oldDelegate.runs != runs ||
+      oldDelegate.remaining != remaining ||
+      oldDelegate.dark != dark ||
+      oldDelegate.unknown != unknown;
 }
 
 class _StatCell extends StatelessWidget {
