@@ -301,7 +301,7 @@ class _YandexMapState extends State<YandexMap> {
     _navigationMarkerLanding = true;
     final generation = ++_navigationLandingGeneration;
     unawaited(controller._setNavigationMarker(null)
-        .onError<PlatformException>((_, _) {})
+        .onError<PlatformException>((_, __) {})
         .whenComplete(() {
       if (!mounted || generation != _navigationLandingGeneration) return;
       _navigationMarkerLanding = false;
