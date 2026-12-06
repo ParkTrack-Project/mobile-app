@@ -7,17 +7,17 @@ ParkTrack 1.5.0 improves in-app driving navigation and makes routes easier to re
 - A compact emerald 3D marker shows your position and heading during navigation.
 - The location arrow moves smoothly between fixes when the car is moving. At stops, it keeps the last direction of travel.
 - Use **My location** to return to the route or switch between heading-up and north-up views. The map resumes following seven seconds after manual interaction.
-- The map marks visible upcoming maneuvers and emphasizes the next one. The maneuver card has a larger arrow and distance.
+- The map draws upcoming maneuvers reported by the route provider as solid white arrows with a continuous outline. The maneuver card has a larger arrow and distance.
 - The bottom panel highlights remaining time and groups distance with estimated arrival. The theme switch appears above **My location** during navigation.
 
 ## Fixes and improvements
 
 - Navigation snaps the location arrow to the route when nearby and starts rebuilding the route when the driver is more than 60 m away.
-- Routes are wider and use separate high-contrast colors for light and dark maps.
+- Traffic appears as a continuous route strip with smooth color transitions and a separate color for the heaviest jams.
 
 ## Android
 
-- Active navigation uses high-accuracy location updates. The regular map retains network-first positioning and the Wi-Fi reminder.
+- The regular map and active navigation share network-first positioning with GPS fallback and retain the Wi-Fi reminder. In north-up mode, **My location** uses the standard arrow.
 - Route previews show traffic by segment when MapKit supplies it. Explicit first U-turns from MapKit appear in navigation, including after rerouting.
 
 ## iOS
@@ -26,4 +26,4 @@ ParkTrack 1.5.0 improves in-app driving navigation and makes routes easier to re
 
 ## Web/PWA
 
-- OSRM routes show an explicit first U-turn when one is provided. Routes without segment traffic data use the default color.
+- OSRM draws map arrows where a maneuver has a legal alternative and shows an explicit first U-turn when available. Routes without segment traffic data use the default color.

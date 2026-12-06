@@ -150,10 +150,12 @@ void main() {
       expect(turn!.direction, TurnDirection.right);
       expect(turn.distanceMeters, closeTo(89, 2));
       final arrow = turn.arrowAtZoom(17)!;
-      expect(arrow.shaft, contains(route.points[1]));
-      expect(arrow.head, hasLength(3));
-      expect(arrow.shaft.last.longitude, greaterThan(arrow.head[1].longitude));
-      expect(arrow.shaft.last.longitude, lessThan(arrow.head.first.longitude));
+      final tip = arrow.outline.reduce(
+        (a, b) => a.longitude > b.longitude ? a : b,
+      );
+      expect(tip.latitude, closeTo(route.points[1].latitude, 1e-10));
+      expect(tip.longitude, greaterThan(0));
+      expect(arrow.outline.length, greaterThan(12));
     });
 
     test('keeps the maneuver arrow the same screen size across zooms', () {
@@ -166,13 +168,13 @@ void main() {
       final overview = turn.arrowAtZoom(15)!;
       final close = turn.arrowAtZoom(19)!;
 
-      expect(overview.shaft, contains(route.points[1]));
-      expect(close.shaft, contains(route.points[1]));
-      expect(
-        navDistanceM(overview.head[1], overview.head[2]) /
-            navDistanceM(close.head[1], close.head[2]),
-        closeTo(16, 0.01),
-      );
+      double height(ManeuverArrow arrow) {
+        final values = arrow.outline.map((point) => point.latitude).toList()
+          ..sort();
+        return values.last - values.first;
+      }
+
+      expect(height(overview) / height(close), closeTo(16, 0.01));
     });
 
     test(
@@ -181,16 +183,36 @@ void main() {
         final route = PreparedRoute(const [
           Point(latitude: 0, longitude: 0),
           Point(latitude: 0.003, longitude: 0),
-          Point(latitude: 0.003, longitude: 0.00015),
-          Point(latitude: 0.006, longitude: 0.00015),
+          Point(latitude: 0.003, longitude: 0.00027),
+          Point(latitude: 0.006, longitude: 0.00027),
         ]);
         final turn = route.nextTurn(route.match(route.points.first))!;
 
         expect(turn.arrowAtZoom(15), isNull);
         final close = turn.arrowAtZoom(17)!;
-        expect(navDistanceM(close.head.first, route.points[2]), lessThan(0.01));
+        expect(
+          close.outline.any(
+            (point) => navDistanceM(point, route.points[2]) < 0.01,
+          ),
+          isTrue,
+        );
       },
     );
+
+    test('only draws provider-annotated maneuvers when supplied', () {
+      const points = [
+        Point(latitude: 0, longitude: 0),
+        Point(latitude: 0.002, longitude: 0),
+        Point(latitude: 0.002, longitude: 0.002),
+        Point(latitude: 0.004, longitude: 0.002),
+      ];
+      final route = PreparedRoute(points, maneuverPositions: const [2]);
+      final match = route.match(points.first);
+      expect(route.nextTurn(match)?.direction, TurnDirection.right);
+      expect(route.maneuverArrows(match, 17).single.id, 2);
+      final unannotated = PreparedRoute(points, maneuverPositions: const []);
+      expect(unannotated.maneuverArrows(match, 17), isEmpty);
+    });
 
     test(
       'clips the traversed line and preserves traffic on remaining edges',

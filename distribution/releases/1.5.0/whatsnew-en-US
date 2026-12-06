@@ -1,6 +1,6 @@
-• Smoother location arrow with high-accuracy positioning during navigation.
-• Upcoming maneuvers appear on the map. The next turn gets a larger arrow and distance.
-• Route previews show available traffic. Routes are wider with colors for each theme.
+• The map and navigation share network-first positioning with GPS fallback.
+• The map shows solid arrows for maneuvers reported by the route provider.
+• Traffic appears on a continuous line with a new color for severe jams.
 • The trip panel highlights remaining time and groups distance with arrival. The theme switch sits above My location during navigation.
-• Navigation shows explicit first U-turns from the route provider.
+• In north-up mode, My location shows the standard arrow.
 • Navigation has a compact new 3D marker.

@@ -196,26 +196,27 @@ void main() {
     final subscription = service.watchCurrentPosition().listen(received.add);
     await _flush();
 
-    network.add(_position(1, 1));
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    network.add(_position(1.1, 1.1));
+    final fixes = [
+      _position(1, 1),
+      _position(1.1, 1.1, timestamp: _fixAfter(1)),
+      _position(1.2, 1.2, timestamp: _fixAfter(2)),
+    ];
+    network.add(fixes[0]);
     await Future<void>.delayed(const Duration(milliseconds: 20));
-    network.add(_position(1.2, 1.2));
+    network.add(fixes[1]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    network.add(fixes[2]);
     await Future<void>.delayed(const Duration(milliseconds: 20));
 
     expect(platform.streamCalls, 0);
-    expect(received, [
-      _position(1, 1),
-      _position(1.1, 1.1),
-      _position(1.2, 1.2),
-    ]);
+    expect(received, fixes);
 
     await subscription.cancel();
     await gps.close();
     await network.close();
   });
 
-  test('navigation starts the precise stream without a network wait', () async {
+  test('map and navigation share the same preferred fix stream', () async {
     final network = _FakeNetworkSource();
     final gps = StreamController<Position>.broadcast(sync: true);
     final platform = _FakeLocationPlatform(
@@ -230,19 +231,33 @@ void main() {
       preferAndroidNetwork: true,
       networkFallbackDelay: grace,
     );
-    final received = <Position>[];
-    final subscription = service
-        .watchCurrentPosition(preferPreciseStream: true)
-        .listen(received.add);
+    final mapFixes = <Position>[];
+    final navFixes = <Position>[];
+    final map = service.watchCurrentPosition().listen(mapFixes.add);
+    final navigation = service.watchCurrentPosition().listen(navFixes.add);
     await _flush();
 
-    expect(platform.streamCalls, 1);
-    network.add(_position(1, 1));
+    expect(platform.streamCalls, 0);
+    expect(network.watchCalls, 1);
+    final liveFix = _position(1, 1);
+    network.add(liveFix);
     gps.add(_position(2, 2));
     await _flush();
-    expect(received, [_position(2, 2)]);
+    expect(mapFixes, [liveFix]);
+    expect(navFixes, [liveFix]);
 
-    await subscription.cancel();
+    await navigation.cancel();
+    final later = _position(3, 3, timestamp: _fixAfter(1));
+    network.add(later);
+    await _flush();
+    expect(mapFixes, [liveFix, later]);
+    expect(navFixes, [liveFix]);
+
+    await map.cancel();
+    final reopened = service.watchCurrentPosition().listen((_) {});
+    await _flush();
+    expect(network.watchCalls, 2);
+    await reopened.cancel();
     await gps.close();
     await network.close();
   });
@@ -280,7 +295,7 @@ void main() {
     await network.close();
   });
 
-  test('provider outage must last for the full grace before GPS', () async {
+  test('falls back after the last good network fix goes quiet', () async {
     final network = _FakeNetworkSource();
     final gps = StreamController<Position>.broadcast(sync: true);
     final platform = _FakeLocationPlatform(
@@ -300,16 +315,12 @@ void main() {
     network.add(_position(1, 1));
     await _flush();
 
-    network.setProviderAvailable(false);
+    network.add(_position(1.1, 1.1, accuracy: 100));
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(platform.streamCalls, 0);
 
-    network.setProviderAvailable(true);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(platform.streamCalls, 0);
-
-    network.setProviderAvailable(false);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    network.add(_position(1.2, 1.2, timestamp: _fixAfter(-60000)));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(platform.streamCalls, 1);
 
     await subscription.cancel();
@@ -337,11 +348,12 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
 
     gps.add(_position(2, 2));
-    network.add(_position(1, 1));
+    final recovered = _position(1, 1, timestamp: _fixAfter(1));
+    network.add(recovered);
     gps.add(_position(3, 3));
     await _flush();
 
-    expect(received, [_position(2, 2), _position(1, 1)]);
+    expect(received, [_position(2, 2), recovered]);
 
     await subscription.cancel();
     await gps.close();
@@ -396,15 +408,22 @@ void main() {
 
 Future<void> _flush() => Future<void>.delayed(Duration.zero);
 
+final _testNow = DateTime.now();
+
+DateTime _fixAfter(int milliseconds) =>
+    _testNow.add(Duration(milliseconds: milliseconds));
+
 Position _position(
   double latitude,
   double longitude, {
   bool isMocked = false,
+  double accuracy = 10,
+  DateTime? timestamp,
 }) => Position(
   longitude: longitude,
   latitude: latitude,
-  timestamp: DateTime.utc(2026),
-  accuracy: 10,
+  timestamp: timestamp ?? _testNow,
+  accuracy: accuracy,
   altitude: 0,
   altitudeAccuracy: 0,
   heading: 0,
@@ -427,10 +446,6 @@ class _FakeNetworkSource implements NetworkPositionSource {
     _controller.add(
       NetworkPositionUpdate(providerAvailable: true, position: position),
     );
-  }
-
-  void setProviderAvailable(bool available) {
-    _controller.add(NetworkPositionUpdate(providerAvailable: available));
   }
 
   Future<void> close() => _controller.close();

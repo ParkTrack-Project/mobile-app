@@ -101,6 +101,7 @@
         duration: Number(route.duration) || 0,
         distance: Number(route.distance) || 0,
         firstUTurnIndex: osrmFirstUTurnIndex(route.legs?.[0]?.steps, points),
+        maneuverPositions: osrmManeuverPositions(route.legs, points),
       };
     } finally {
       clearTimeout(timeout);
@@ -122,6 +123,46 @@
     if (!Array.isArray(maneuver.location)) return null;
     const [lon, lat] = maneuver.location;
     return points[index][0] === lat && points[index][1] === lon ? index : null;
+  }
+
+  function osrmManeuverPositions(legs, points) {
+    const actionableTypes = new Set([
+      'turn', 'merge', 'ramp', 'on ramp', 'off ramp', 'fork', 'end of road',
+      'continue', 'roundabout', 'rotary', 'roundabout turn', 'exit roundabout', 'exit rotary'
+    ]);
+    const positions = [];
+    let index = 0;
+    for (const leg of legs || []) {
+      for (const step of leg.steps || []) {
+        const { maneuver, geometry } = step;
+        const intersection = step.intersections?.[0];
+        const choices = intersection?.entry;
+        const incoming = intersection?.in;
+        const outgoing = intersection?.out;
+        if (
+          index > 0 &&
+          index < points.length - 1 &&
+          index !== positions.at(-1) &&
+          actionableTypes.has(maneuver?.type) &&
+          Array.isArray(maneuver.location) &&
+          maneuver.location[0] === points[index][1] &&
+          maneuver.location[1] === points[index][0] &&
+          Array.isArray(choices) &&
+          Number.isInteger(incoming) &&
+          incoming >= 0 &&
+          incoming < choices.length &&
+          Number.isInteger(outgoing) &&
+          choices[outgoing] === true &&
+          choices.some((legal, i) => legal === true && i !== incoming && i !== outgoing)
+        ) {
+          positions.push(index);
+        }
+        // Full overview and step geometries share the vertices at step joins.
+        if (!geometry?.coordinates?.length) return positions;
+        index += geometry.coordinates.length - 1;
+      }
+    }
+    return positions;
   }
 
   function loadSearchServiceConfig(locale, apiKey, forceRefresh = false) {
@@ -309,13 +350,13 @@
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
-    entry.navigationTrail = null;
     entry.navigationFeatures = new Map();
     entry.destinationMarkerObject = null;
     entry.destinationMarkerElement = null;
     entry.zoneRenderSignature = null;
     entry.renderedZoomBucket = null;
     entry.routeSignature = null;
+    entry.renderedRouteZoom = null;
     entry.positionSignature = null;
     entry.lastCameraKey = null;
   }
@@ -1060,21 +1101,127 @@
     entry.userAnimationFrame = requestAnimationFrame(tick);
   }
 
-  function navigationOutline(dark) {
-    return dark ? '#182631' : '#364451';
+  function routeZoomBucket(zoom) {
+    return Math.round(zoom * 8) / 8;
   }
 
-  function navigationLineProperties(coordinates, color, dark, zIndex = 30) {
+  function navigationLineProperties(lines, zoom, mapStyle, zIndex) {
+    const { routeWidth, routeOutlineWidth, gradientLength } = mapStyle;
+    const bodyWidth = routeWidth - 2 * routeOutlineWidth;
+    if (lines.length === 1) {
+      const [color, outline, coordinates] = lines[0];
+      return {
+        geometry: { type: 'LineString', coordinates },
+        disableRoundCoordinates: true,
+        style: {
+          zIndex,
+          stroke: [{ color, width: bodyWidth }, { color: outline, width: routeWidth }]
+        }
+      };
+    }
+
+    const { coordinates, bodyPalette, outlinePalette } = routeWithTrafficPalette(
+      lines, zoom, gradientLength
+    );
     return {
       geometry: { type: 'LineString', coordinates },
+      disableRoundCoordinates: true,
       style: {
         zIndex,
+        simplificationRate: 0,
         stroke: [
-          { color, width: 11 },
-          { color: navigationOutline(dark), width: 14 }
+          { palette: bodyPalette, width: bodyWidth, simplifyPalette: false },
+          { palette: outlinePalette, width: routeWidth, simplifyPalette: false }
         ]
       }
     };
+  }
+
+  function mixRouteColors(from, to, fraction) {
+    if (from === to) return from;
+    const start = Number.parseInt(from.slice(1, 7), 16);
+    const end = Number.parseInt(to.slice(1, 7), 16);
+    const channels = [16, 8, 0].map(shift => {
+      const a = (start >> shift) & 255;
+      const b = (end >> shift) & 255;
+      return Math.round(a + (b - a) * fraction).toString(16).padStart(2, '0');
+    });
+    return `#${channels.join('')}`;
+  }
+
+  function pushPaletteColor(palette, color) {
+    const previous = palette[palette.length - 1];
+    if (previous?.color === color) {
+      previous.count++;
+    } else {
+      palette.push({ color, count: 1 });
+    }
+  }
+
+  function routeWithTrafficPalette(lines, zoom, transitionPixels) {
+    // A single SDK feature gives the whole route continuous joins. Palette
+    // counts match the subdivided edges and keep the outline in phase.
+    const worldSize = 256 * 2 ** zoom;
+    const samplesPerSide = 6;
+    const coordinates = [lines[0][2][0]];
+    const bodyPalette = [];
+    const outlinePalette = [];
+    for (let i = 0; i < lines.length; i++) {
+      const [color, outline, points] = lines[i];
+      const previous = lines[i - 1];
+      const next = lines[i + 1];
+      const pixels = points.map(point => worldPixel(point, zoom));
+      const distances = [0];
+      for (let edge = 1; edge < points.length; edge++) {
+        const x = longitudeDelta(points[edge][0], points[edge - 1][0]) * worldSize / 360;
+        const y = pixels[edge][1] - pixels[edge - 1][1];
+        distances.push(distances[edge - 1] + Math.hypot(x, y));
+      }
+      const length = distances[distances.length - 1];
+      const halfWindow = Math.min(transitionPixels, length) / 2;
+      const incoming = previous ? halfWindow : 0;
+      const outgoing = next ? halfWindow : 0;
+      const cuts = [];
+      for (let sample = 1; incoming > 0 && sample <= samplesPerSide; sample++) {
+        cuts.push(incoming * sample / samplesPerSide);
+      }
+      for (let sample = 0; outgoing > 0 && sample < samplesPerSide; sample++) {
+        cuts.push(length - outgoing * (1 - sample / samplesPerSide));
+      }
+      const appendEdge = (point, midDistance) => {
+        coordinates.push(point);
+        if (midDistance < incoming) {
+          const t = (1 + midDistance / incoming) / 2;
+          pushPaletteColor(bodyPalette, mixRouteColors(previous[0], color, t));
+          pushPaletteColor(outlinePalette, mixRouteColors(previous[1], outline, t));
+        } else if (midDistance > length - outgoing) {
+          const t = (midDistance - length + outgoing) / (2 * outgoing);
+          pushPaletteColor(bodyPalette, mixRouteColors(color, next[0], t));
+          pushPaletteColor(outlinePalette, mixRouteColors(outline, next[1], t));
+        } else {
+          pushPaletteColor(bodyPalette, color);
+          pushPaletteColor(outlinePalette, outline);
+        }
+      };
+      let cut = 0;
+      for (let edge = 1; edge < points.length; edge++) {
+        const start = distances[edge - 1];
+        const end = distances[edge];
+        let edgeStart = start;
+        while (cut < cuts.length && cuts[cut] < end) {
+          const distance = cuts[cut++];
+          if (distance <= edgeStart) continue;
+          const t = (distance - start) / (end - start);
+          const longitude = interpolateCoordinates(points[edge - 1], points[edge], t)[0];
+          const y = pixels[edge - 1][1] + (pixels[edge][1] - pixels[edge - 1][1]) * t;
+          const latitude = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / worldSize))) * 180 / Math.PI;
+          appendEdge([longitude, latitude], (edgeStart + distance) / 2);
+          edgeStart = distance;
+        }
+        if (end > start) appendEdge(points[edge], (edgeStart + end) / 2);
+      }
+    }
+    return { coordinates, bodyPalette, outlinePalette };
   }
 
   function longitudeDelta(to, from) {
@@ -1134,27 +1281,12 @@
     return { points: [projected, ...path.slice(closestSegment + 1)], distance: bestDistance };
   }
 
-  function updateNavigationTrail(entry, remaining, color) {
-    if (!color || remaining.length < 2) {
-      removeMapObject(entry, entry.navigationTrail);
-      entry.navigationTrail = null;
-      return;
-    }
-    const props = navigationLineProperties(remaining, color, entry.theme === 'dark');
-    if (entry.navigationTrail) {
-      updateMapObject(entry.navigationTrail, props);
-    } else {
-      entry.navigationTrail = new renderingApi.YMapFeature(props);
-      entry.map.addChild(entry.navigationTrail);
-    }
-  }
-
   function setNavigationCoordinates(entry, coordinates) {
     entry.navigationCoordinates = coordinates;
     entry.navigationMarkerObject.setPosition(coordinates);
   }
 
-  function animateNavigationMarker(entry, target, state) {
+  function animateNavigationMarker(entry, target, state, handoff = false) {
     const fixId = state.navigationFixId ?? null;
     const targetChanged = !entry.navigationTarget?.every((value, i) => value === target[i]);
     if (!targetChanged && entry.navigationFixId === fixId) return;
@@ -1164,8 +1296,7 @@
     }
     entry.navigationTarget = target;
     entry.navigationFixId = fixId;
-    updateNavigationTrail(entry, [], null);
-    if (fixId == null) {
+    if (fixId == null && !handoff) {
       setNavigationCoordinates(entry, target);
       return;
     }
@@ -1192,7 +1323,6 @@
     const confirmedPoints = onRoute && !continuesForecast
       ? confirmedPathFrom(start, routePath).points
       : null;
-    const confirmed = confirmedPoints ? navigationAnimationPath(confirmedPoints) : null;
     const correction = navigationAnimationPath(
       confirmedPoints ? [start, ...confirmedPoints.slice(1)] : [start, target]
     );
@@ -1209,15 +1339,7 @@
       if (elapsed < correctionMs) {
         const progress = elapsed / correctionMs;
         setNavigationCoordinates(entry, animationPathAt(correction, progress)[0]);
-        if (confirmed?.length > 0) {
-          updateNavigationTrail(
-            entry,
-            animationPathAt(confirmed, progress),
-            entry.navigationTrailColor
-          );
-        }
       } else {
-        if (entry.navigationTrail) updateNavigationTrail(entry, [], null);
         const progress = forecast ? Math.min(1, (elapsed - correctionMs) / forecastMs) : 1;
         setNavigationCoordinates(entry, forecast ? animationPathAt(forecast, progress)[0] : target);
       }
@@ -1240,58 +1362,56 @@
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
-    updateNavigationTrail(entry, [], null);
   }
 
   function renderNavigationRoute(entry, state) {
     if (!entry.map || !renderingApi) return;
+    const mapStyle = state.navigationMapStyle;
+    if (!mapStyle) return;
     const features = entry.navigationFeatures;
     const activeKeys = new Set();
-    const updateFeature = (key, props) => {
+    const updateFeature = (key, signature, buildProps, geometryKey) => {
       activeKeys.add(key);
-      const signature = JSON.stringify(props);
       const existing = features.get(key);
       if (existing?.signature === signature) return;
+      const props = buildProps();
       if (existing) {
-        updateMapObject(existing.object, props);
+        updateMapObject(
+          existing.object,
+          geometryKey !== undefined && existing.geometryKey === geometryKey
+            ? { style: props.style }
+            : props
+        );
         existing.signature = signature;
+        existing.geometryKey = geometryKey;
       } else {
         const object = new renderingApi.YMapFeature(props);
         entry.map.addChild(object);
-        features.set(key, { object, signature });
+        features.set(key, { object, signature, geometryKey });
       }
     };
 
-    const dark = state.theme === 'dark';
-    const outline = navigationOutline(dark);
-    entry.navigationTrailColor = state.navigationLines?.[0]?.[1];
-    for (const [segment, color, coordinates] of state.navigationLines || []) {
-      updateFeature(`route-${segment}`, navigationLineProperties(coordinates, color, dark));
+    const lines = state.navigationLines || [];
+    if (lines.length) {
+      const zoom = lines.length > 1 ? routeZoomBucket(entry.map.zoom) : null;
+      updateFeature(
+        'route',
+        JSON.stringify([zoom, lines, mapStyle]),
+        () => navigationLineProperties(lines, zoom, mapStyle, 30)
+      );
     }
     for (const maneuver of state.navigationManeuvers || []) {
-      const color = maneuver.primary
-        ? (dark ? '#e4fff0' : '#ffffff')
-        : (dark ? '#bcced8' : '#e9f4ff');
-      const zIndex = maneuver.primary ? 34 : 32;
-      const width = maneuver.primary ? 5 : 4;
-      updateFeature(`maneuver-${maneuver.id}-shaft`, {
-        geometry: { type: 'LineString', coordinates: maneuver.shaft },
-        style: {
-          zIndex,
-          simplificationRate: 0,
-          stroke: [{ color, width }, { color: outline, width: width + 2 }]
-        }
-      });
-      updateFeature(`maneuver-${maneuver.id}-head`, {
-        geometry: { type: 'Polygon', coordinates: [maneuver.head] },
+      const geometryKey = JSON.stringify(maneuver.outline);
+      updateFeature(`maneuver-${maneuver.id}`, JSON.stringify([maneuver, mapStyle]), () => ({
+        geometry: { type: 'Polygon', coordinates: [maneuver.outline] },
         disableRoundCoordinates: true,
         style: {
-          zIndex: zIndex + 1,
+          zIndex: maneuver.primary ? 35 : 33,
           simplificationRate: 0,
-          fill: color,
-          stroke: [{ color: outline, width: 1 }]
+          fill: maneuver.fillColor ?? mapStyle.arrowFill,
+          stroke: [{ color: maneuver.outlineColor, width: mapStyle.arrowOutlineWidth }]
         }
-      });
+      }), geometryKey);
     }
     for (const [key, feature] of features) {
       if (!activeKeys.has(key)) {
@@ -1299,6 +1419,37 @@
         features.delete(key);
       }
     }
+  }
+
+  function renderRoutes(entry, state) {
+    const mapStyle = state.navigationMapStyle;
+    if (!mapStyle) return;
+    const lines = state.previewLines || [];
+    const routeZoom = routeZoomBucket(entry.map.zoom);
+    entry.renderedRouteZoom = routeZoom;
+    const zoom = lines.length > 1 ? routeZoom : null;
+    const signature = JSON.stringify([
+      mapStyle, zoom, lines, state.route, state.previewFallbackColor, state.previewFallbackOutline
+    ]);
+    if (signature !== entry.routeSignature) {
+      entry.routeSignature = signature;
+      const preview = lines.length
+        ? lines
+        : state.route?.length >= 2
+          ? [[state.previewFallbackColor, state.previewFallbackOutline, state.route.map(([lat, lon]) => [lon, lat])]]
+          : [];
+      if (preview.length) {
+        const props = navigationLineProperties(preview, zoom, mapStyle, 28);
+        if (entry.routeObjects.length) {
+          updateMapObject(entry.routeObjects[0], props);
+        } else {
+          addObject(entry, new renderingApi.YMapFeature(props), 'routeObjects');
+        }
+      } else {
+        clearObjectGroup(entry, 'routeObjects');
+      }
+    }
+    renderNavigationRoute(entry, state);
   }
 
   function renderPositions(entry, state) {
@@ -1337,18 +1488,21 @@
     if (positionSignature === entry.positionSignature) return;
     entry.positionSignature = positionSignature;
 
+    const navigationExit = !state.navigation ? entry.navigationCoordinates : null;
     if (state.navigation) {
       const coordinates = [state.navigation[1], state.navigation[0]];
+      const navigationEntry = !entry.navigationMarkerObject && entry.userMarkerCoordinates;
       if (!entry.navigationMarkerObject) {
+        const start = navigationEntry || coordinates;
         entry.navigationMarkerObject = window.parkTrackNavigationMarker.createLayer(
           renderingApi, entry.map, entry.navigationMarkerStartup);
         entry.navigationMarkerStartup = entry.navigationMarkerObject.startup;
         entry.navigationMarkerObject.setHeading(navigationHeading);
-        setNavigationCoordinates(entry, coordinates);
-        entry.navigationTarget = coordinates;
+        setNavigationCoordinates(entry, start);
+        entry.navigationTarget = start;
       }
       entry.navigationMarkerObject.setHeading(navigationHeading);
-      animateNavigationMarker(entry, coordinates, state);
+      animateNavigationMarker(entry, coordinates, state, Boolean(navigationEntry));
     } else if (entry.navigationMarkerObject || entry.navigationMarkerStartup) {
       clearNavigationMarker(entry);
     }
@@ -1373,11 +1527,15 @@
           effectiveUserHeading
         );
         entry.userMarkerHasHeading = hasUserHeading;
+        const start = navigationExit || coordinates;
         entry.userMarkerObject = addObject(entry, new YMapMarker({
-          coordinates
+          coordinates: start
         }, entry.userMarkerElement), 'positionObjects');
-        entry.userMarkerCoordinates = coordinates;
+        entry.userMarkerCoordinates = start;
         updateUserMarkerHeading(entry, effectiveUserHeading);
+        if (navigationExit) {
+          animateUserMarker(entry, coordinates, effectiveUserHeading, userAccuracy);
+        }
       }
     } else {
       if (entry.userAnimationFrame != null) {
@@ -1520,32 +1678,7 @@
       }
     }
 
-    const previewLines = state.previewLines || [];
-    const routeSignature = JSON.stringify(
-      previewLines.length
-        ? [theme, previewLines]
-        : [theme, state.route, state.previewFallbackColor]
-    );
-    if (routeSignature !== entry.routeSignature) {
-      entry.routeSignature = routeSignature;
-      clearObjectGroup(entry, 'routeObjects');
-      if (previewLines.length) {
-        for (const [, color, coordinates] of previewLines) {
-          addObject(entry, new YMapFeature(navigationLineProperties(
-            coordinates, color, theme === 'dark', 28
-          )), 'routeObjects');
-        }
-      } else if (state.route) {
-        addObject(entry, new YMapFeature(navigationLineProperties(
-          state.route.map(p => [p[1], p[0]]),
-          state.previewFallbackColor || '#2196f3',
-          theme === 'dark',
-          28
-        )), 'routeObjects');
-      }
-    }
-
-    renderNavigationRoute(entry, state);
+    renderRoutes(entry, state);
     renderPositions(entry, state);
   }
 
@@ -1580,6 +1713,12 @@
             zoomBucket !== entry.renderedZoomBucket
           ) {
             render(entry, entry.latestState);
+          } else if (
+            entry.latestState &&
+            (entry.latestState.previewLines?.length > 1 || entry.latestState.navigationLines?.length > 1) &&
+            routeZoomBucket(entry.map.zoom) !== entry.renderedRouteZoom
+          ) {
+            renderRoutes(entry, entry.latestState);
           }
         },
         onClick: () => {
