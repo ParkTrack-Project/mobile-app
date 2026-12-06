@@ -7,6 +7,7 @@
   let renderingLocale = null;
   let renderingPromise = null;
   let routerApiConfigured = false;
+  let trafficModule;
   const searchConfigPromises = new Map();
   let searchJsonpSequence = 0;
   const yandexRouteTimeoutMs = 4000;
@@ -47,26 +48,34 @@
     return locale === 'ru_RU' ? 'ru_RU' : 'en_US';
   }
 
-  function withTimeout(promise, timeoutMs, errorCode) {
+  function withTimeout(promise, timeoutMs, errorCode, signal) {
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error(errorCode)), timeoutMs);
-      Promise.resolve(promise).then(
-        value => {
-          clearTimeout(timeout);
-          resolve(value);
-        },
-        error => {
-          clearTimeout(timeout);
-          reject(error);
-        }
-      );
+      const cleanup = () => {
+        clearTimeout(timeout);
+        signal?.removeEventListener('abort', abort);
+      };
+      const fail = error => {
+        cleanup();
+        reject(error);
+      };
+      const abort = () => fail(signal.reason);
+      const timeout = setTimeout(() => fail(new Error(errorCode)), timeoutMs);
+      if (signal?.aborted) abort();
+      else signal?.addEventListener('abort', abort, { once: true });
+      Promise.resolve(promise).then(value => {
+        cleanup();
+        resolve(value);
+      }, fail);
     });
   }
 
-  async function routeViaOsrm(fLat, fLon, tLat, tLon) {
+  async function routeViaOsrm(fLat, fLon, tLat, tLon, signal) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), osrmRouteTimeoutMs);
+    const abort = () => controller.abort();
     try {
+      signal?.throwIfAborted();
+      signal?.addEventListener('abort', abort, { once: true });
       const coordinates =
         `${encodeURIComponent(fLon)},${encodeURIComponent(fLat)};` +
         `${encodeURIComponent(tLon)},${encodeURIComponent(tLat)}`;
@@ -105,6 +114,7 @@
       };
     } finally {
       clearTimeout(timeout);
+      signal?.removeEventListener('abort', abort);
     }
   }
 
@@ -334,6 +344,8 @@
     }
     entry.map = null;
     entry.schemeLayer = null;
+    entry.trafficLayer = null;
+    entry.trafficLoading = false;
     entry.zoneGeometryObjects = [];
     entry.zoneMarkerObjects = [];
     entry.zoneFeatures = new Map();
@@ -1283,7 +1295,7 @@
 
   function setNavigationCoordinates(entry, coordinates) {
     entry.navigationCoordinates = coordinates;
-    entry.navigationMarkerObject.setPosition(coordinates);
+    entry.navigationMarkerObject?.setPosition(coordinates);
   }
 
   function animateNavigationMarker(entry, target, state, handoff = false) {
@@ -1355,13 +1367,70 @@
       cancelAnimationFrame(entry.navigationAnimationFrame);
       entry.navigationAnimationFrame = null;
     }
-    entry.navigationMarkerObject?.destroy();
+    const marker = entry.navigationMarkerObject;
     entry.navigationMarkerObject = null;
+    renderSafely(entry, 'navigation marker cleanup', () => marker?.destroy());
     entry.navigationMarkerStartup?.cancel();
     entry.navigationMarkerStartup = null;
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
+  }
+
+  function renderSafely(entry, component, renderComponent) {
+    try {
+      renderComponent();
+    } catch (error) {
+      entry.visualErrors ??= new Set();
+      if (!entry.visualErrors.has(component)) {
+        entry.visualErrors.add(component);
+        console.warn(`Yandex map ${component} failed:`, error);
+      }
+    }
+  }
+
+  function failNavigationMarker(entry, error) {
+    if (entry.navigationMarkerFailed) return;
+    entry.navigationMarkerFailed = true;
+    console.warn('Navigation marker overlay failed:', error);
+    clearNavigationMarker(entry);
+    entry.positionSignature = null;
+    if (entry.latestState) {
+      renderSafely(entry, 'positions', () => renderPositions(entry, entry.latestState));
+    }
+  }
+
+  async function updateTraffic(entry, visible) {
+    const wasVisible = entry.trafficVisible;
+    entry.trafficVisible = visible;
+    if (!entry.map || entry.trafficFailed) return;
+    if (entry.trafficLayer) {
+      if (wasVisible !== visible) {
+        renderSafely(entry, 'traffic', () => entry.trafficLayer.update({ visible }));
+      }
+      return;
+    }
+    // The official layer requires a paid JS API tariff. Only attach it on
+    // deployments whose map key is provisioned for it.
+    if (!visible || entry.trafficLoading ||
+        document.querySelector('meta[name="yandex-traffic-layer"]')?.content !== 'enabled') return;
+    const map = entry.map;
+    entry.trafficLoading = true;
+    try {
+      trafficModule ??= withTimeout(
+        renderingApi.import('@yandex/ymaps3-layers-extra'), 5000, 'traffic_module_timeout');
+      const { YMapTrafficLayer } = await trafficModule;
+      if (entry.map !== map || !entry.trafficVisible) return;
+      const layer = new YMapTrafficLayer({ visible: true });
+      map.addChild(layer);
+      entry.trafficLayer = layer;
+    } catch (error) {
+      if (entry.map !== map) return;
+      entry.trafficFailed = true;
+      console.warn('Yandex map traffic unavailable:', error);
+    } finally {
+      if (entry.map === map) entry.trafficLoading = false;
+    }
   }
 
   function renderNavigationRoute(entry, state) {
@@ -1489,25 +1558,33 @@
     entry.positionSignature = positionSignature;
 
     const navigationExit = !state.navigation ? entry.navigationCoordinates : null;
-    if (state.navigation) {
+    if (state.navigation && !entry.navigationMarkerFailed) {
       const coordinates = [state.navigation[1], state.navigation[0]];
       const navigationEntry = !entry.navigationMarkerObject && entry.userMarkerCoordinates;
-      if (!entry.navigationMarkerObject) {
-        const start = navigationEntry || coordinates;
-        entry.navigationMarkerObject = window.parkTrackNavigationMarker.createLayer(
-          renderingApi, entry.map, entry.navigationMarkerStartup);
-        entry.navigationMarkerStartup = entry.navigationMarkerObject.startup;
+      try {
+        if (!entry.navigationMarkerObject) {
+          const start = navigationEntry || coordinates;
+          entry.navigationMarkerObject = window.parkTrackNavigationMarker.createOverlay(
+            renderingApi, entry.map, entry.element, entry.navigationMarkerStartup,
+            error => failNavigationMarker(entry, error));
+          entry.navigationMarkerStartup = entry.navigationMarkerObject.startup;
+          entry.navigationMarkerObject.setHeading(navigationHeading);
+          setNavigationCoordinates(entry, start);
+          entry.navigationTarget = start;
+        }
         entry.navigationMarkerObject.setHeading(navigationHeading);
-        setNavigationCoordinates(entry, start);
-        entry.navigationTarget = start;
+        animateNavigationMarker(entry, coordinates, state, Boolean(navigationEntry));
+      } catch (error) {
+        failNavigationMarker(entry, error);
+        return;
       }
-      entry.navigationMarkerObject.setHeading(navigationHeading);
-      animateNavigationMarker(entry, coordinates, state, Boolean(navigationEntry));
     } else if (entry.navigationMarkerObject || entry.navigationMarkerStartup) {
       clearNavigationMarker(entry);
     }
-    if (state.user) {
-      const coordinates = [Number(state.user[1]), Number(state.user[0])];
+    if (!state.navigation) entry.navigationMarkerFailed = false;
+    const user = state.user || (entry.navigationMarkerFailed ? state.navigation : null);
+    if (user) {
+      const coordinates = [Number(user[1]), Number(user[0])];
       if (userAccuracy != null) {
         updateUserAccuracy(entry, coordinates[1], coordinates[0], userAccuracy);
       }
@@ -1678,8 +1755,9 @@
       }
     }
 
-    renderRoutes(entry, state);
-    renderPositions(entry, state);
+    renderSafely(entry, 'routes', () => renderRoutes(entry, state));
+    renderSafely(entry, 'positions', () => renderPositions(entry, state));
+    updateTraffic(entry, Boolean(state.navigation || state.route?.length >= 2 || state.previewLines?.length));
   }
 
   async function initializeMap(entry) {
@@ -1696,6 +1774,8 @@
           'scrollZoom',
           'pinchZoom',
           'pinchRotate',
+          'mouseRotate',
+          'mouseTilt',
           'dblClick'
         ]
       });
@@ -1706,19 +1786,22 @@
         onUpdate: ({ mapInAction }) => {
           scheduleCameraEmit(entry, mapInAction);
           scheduleZoneRender(entry);
-          if (entry.latestState) renderPositions(entry, entry.latestState);
+          entry.navigationMarkerObject?.requestRender();
+          if (entry.latestState) {
+            renderSafely(entry, 'positions', () => renderPositions(entry, entry.latestState));
+          }
           const zoomBucket = clusterZoomBucket(entry.map.zoom);
           if (
             entry.latestState &&
             zoomBucket !== entry.renderedZoomBucket
           ) {
-            render(entry, entry.latestState);
+            renderSafely(entry, 'map objects', () => render(entry, entry.latestState));
           } else if (
             entry.latestState &&
             (entry.latestState.previewLines?.length > 1 || entry.latestState.navigationLines?.length > 1) &&
             routeZoomBucket(entry.map.zoom) !== entry.renderedRouteZoom
           ) {
-            renderRoutes(entry, entry.latestState);
+            renderSafely(entry, 'routes', () => renderRoutes(entry, entry.latestState));
           }
         },
         onClick: () => {
@@ -1727,8 +1810,6 @@
           }
         },
       }));
-      if (entry.latestState) render(entry, entry.latestState);
-
       // Ensure initial camera is emitted once map is ready and has bounds
       let attempts = 0;
       const checkBounds = () => {
@@ -1739,9 +1820,14 @@
       checkBounds();
     } catch (e) {
       console.error('Map init fail:', e);
+      destroyMapInstance(entry);
       entry.onError('map_load');
+      return;
     } finally {
       entry.initializing = false;
+    }
+    if (entry.latestState) {
+      renderSafely(entry, 'map objects', () => render(entry, entry.latestState));
     }
   }
 
@@ -1826,15 +1912,17 @@
       const entry = entries.get(id);
       if (!entry || state === entry.latestStateJson) return;
       entry.latestStateJson = state;
-      render(entry, JSON.parse(state));
+      renderSafely(entry, 'map objects', () => render(entry, JSON.parse(state)));
     },
     updatePosition(id, state) {
       const entry = entries.get(id);
       if (!entry) return;
       const positions = JSON.parse(state);
       entry.latestState = Object.assign(entry.latestState || {}, positions);
-      renderNavigationRoute(entry, entry.latestState);
-      renderPositions(entry, entry.latestState);
+      renderSafely(entry, 'routes', () => renderNavigationRoute(entry, entry.latestState));
+      renderSafely(entry, 'positions', () => renderPositions(entry, entry.latestState));
+      updateTraffic(entry, Boolean(entry.latestState.navigation ||
+        entry.latestState.route?.length >= 2 || entry.latestState.previewLines?.length));
     },
     move(id, lat, lon, zoom) {
       const entry = entries.get(id);
@@ -1953,10 +2041,11 @@
         entries.delete(id);
       }
     },
-    async route(fLat, fLon, tLat, tLon) {
+    async route(fLat, fLon, tLat, tLon, signal) {
       if (routerApiKey()) {
         try {
-          const api = await loadRenderingApi(renderingLocale || 'ru_RU');
+          const api = await withTimeout(loadRenderingApi(renderingLocale || 'ru_RU'),
+            yandexRouteTimeoutMs, 'ymaps3_load_timeout', signal);
           if (typeof api.route !== 'function') {
             throw new Error('ymaps3_route_unavailable');
           }
@@ -1967,7 +2056,8 @@
               type: 'driving',
             }),
             yandexRouteTimeoutMs,
-            'ymaps3_route_timeout'
+            'ymaps3_route_timeout',
+            signal
           );
           const response = Array.isArray(responses) ? responses[0] : null;
           const feature =
@@ -1998,12 +2088,14 @@
           }
           throw new Error('ymaps3_route_empty');
         } catch (error) {
+          if (signal?.aborted) return '{}';
           console.warn('Yandex Maps v3 route failed, using OSRM:', error);
         }
       }
       try {
-        return JSON.stringify(await routeViaOsrm(fLat, fLon, tLat, tLon));
+        return JSON.stringify(await routeViaOsrm(fLat, fLon, tLat, tLon, signal));
       } catch (error) {
+        if (signal?.aborted) return '{}';
         console.error('OSRM route failed:', error);
         return JSON.stringify({ points: [], duration: 0, distance: 0 });
       }

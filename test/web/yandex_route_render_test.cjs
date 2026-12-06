@@ -15,13 +15,13 @@ api.YMapMarker = api.YMapFeature;
 const loadBridge = (globals = {}) => {
   const window = {
     parkTrackNavigationMarker: {
-      createLayer: () => ({ setPosition() {}, setHeading() {}, destroy() {} }),
+      createOverlay: () => ({ setPosition() {}, setHeading() {}, destroy() {} }),
     },
   };
   vm.runInNewContext(source.replace(
     '  window.parkTrackYandexMaps = {',
     '  renderingApi = api; window.render = render; window.renderPositions = renderPositions; window.parkTrackYandexMaps = {',
-  ), { api, window, ...globals });
+  ), { api, window, document: { querySelector: () => null }, ...globals });
   return window;
 };
 const window = loadBridge();

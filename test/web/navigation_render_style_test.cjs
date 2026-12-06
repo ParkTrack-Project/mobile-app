@@ -21,7 +21,7 @@ function harness() {
   const objects = new Set();
   const window = {
     parkTrackNavigationMarker: {
-      createLayer() {
+      createOverlay() {
         const model = {
           setPosition(coordinates) { this.coordinates = coordinates; },
           setHeading(heading) { this.heading = heading; },
