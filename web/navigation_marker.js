@@ -423,11 +423,6 @@
       }
       const [left, bottom, w, h] = rect;
       if (w <= 0 || h <= 0) return;
-      // Preserve the map layer's full-resolution depth attachment. Only
-      // color coverage needs extra samples, and only in the marker's tile.
-      gl.colorMask(false, false, false, false);
-      mesh.draw(matrix, x, y, scale, heading, north, undefined, true);
-      gl.colorMask(true, true, true, true);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
       const active = gl.getParameter(gl.ACTIVE_TEXTURE);
       gl.activeTexture(gl.TEXTURE0);
@@ -570,6 +565,58 @@
     ]);
   }
 
+  const rendererCache = new WeakMap();
+
+  function prepare(container) {
+    let renderer = rendererCache.get(container);
+    if (renderer) return renderer;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'parktrack-navigation-overlay';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
+    renderer = {canvas, disposed: false};
+    rendererCache.set(container, renderer);
+    const steps = [
+      () => model(),
+      () => {
+        renderer.gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true });
+        if (!renderer.gl) throw new Error('Navigation marker requires WebGL');
+      },
+      () => { renderer.mesh = new MarkerMesh(renderer.gl); },
+      () => { renderer.coverage = new MarkerCoverage(renderer.gl); },
+    ];
+    const run = () => {
+      if (renderer.disposed) return;
+      try {
+        steps.shift()?.();
+        if (steps.length) {
+          schedule();
+          return;
+        }
+      } catch (error) {
+        renderer.error = error;
+      }
+      renderer.changed?.();
+    };
+    const schedule = () => {
+      if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 100 });
+      else requestAnimationFrame(() => setTimeout(run, 0));
+    };
+    schedule();
+    return renderer;
+  }
+
+  function dispose(container) {
+    const renderer = rendererCache.get(container);
+    if (!renderer) return;
+    rendererCache.delete(container);
+    renderer.disposed = true;
+    renderer.changed = null;
+    renderer.mesh?.destroy();
+    renderer.coverage?.destroy();
+    renderer.canvas.remove();
+  }
+
   function createOverlay(api, map, container, startup, onError) {
     startup ??= new NavigationMarkerStartup();
     const flight = new NavigationMarkerFlight();
@@ -579,12 +626,10 @@
       projection.toWorldCoordinates([-90, 0]).x);
     const northSign = Math.sign(projection.toWorldCoordinates([0, 1]).y -
       projection.toWorldCoordinates([0, 0]).y);
-    const canvas = document.createElement('canvas');
-    canvas.className = 'parktrack-navigation-overlay';
-    canvas.setAttribute('aria-hidden', 'true');
-    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
-    const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true });
-    if (!gl) throw new Error('Navigation marker requires WebGL');
+    const renderer = prepare(container);
+    if (renderer.error) throw renderer.error;
+    const { canvas } = renderer;
+    canvas.style.visibility = 'hidden';
 
     const samples = [[0, 0], [1, 0], [0, 1], [1, 1]];
     const sampleElements = samples.map(() => {
@@ -595,7 +640,8 @@
     });
     const markers = [];
     const sampleLength = 96;
-    let point, samplePoint, sampleZoom, mesh, coverage;
+    let point, samplePoint, sampleZoom;
+    let unlitFrameSubmitted = false;
     let frame = null, timer = null;
     let destroyed = false;
     let heading = 0, fromHeading = 0, started = -Infinity;
@@ -666,6 +712,12 @@
       if (!point || destroyed || document.hidden) return;
       if (flight.finished(now)) { finishLanding(); return; }
       try {
+        const { gl, mesh, coverage, error } = renderer;
+        if (error) throw error;
+        if (!coverage) return;
+        if (unlitFrameSubmitted && startup.waitingForVisibility) {
+          startup.firstVisibleFrame(now);
+        }
         const bounds = canvas.getBoundingClientRect();
         const ratio = window.devicePixelRatio || 1;
         const width = Math.round(bounds.width * ratio);
@@ -688,8 +740,6 @@
         });
         const matrix = overlayMatrix(screen, width, height, map.tilt || 0);
         if (!matrix) return;
-        mesh ??= new MarkerMesh(gl);
-        coverage ??= new MarkerCoverage(gl);
         const scale = markerLength(zoom) * 2 ** (sampleZoom - zoom) / sampleLength;
         const angle = displayedHeading(now) * Math.PI / 180;
         const takeoffElapsed = startup.takeoffElapsed(now);
@@ -707,7 +757,11 @@
         coverage.draw(null, width, height, mesh, matrix, 0, 0, scale, angle, 1);
         if (startup.waitingForVisibility &&
             bodyIsVisible(matrix, 0, 0, scale, angle, 1, width, height, mesh.state.hoverHeight)) {
-          startup.firstVisibleFrame(now);
+          canvas.style.visibility = '';
+          unlitFrameSubmitted = true;
+          // A second frame callback follows the browser's opportunity to
+          // present the unlit frame. Never start from the drawing callback.
+          requestRender();
         }
         const next = flight.landing ? Infinity : startupOwnsLighting
           ? startup.nextVisualChange(now) : maneuverSignal.nextVisualChange(now);
@@ -721,11 +775,28 @@
     }
 
     const observer = new ResizeObserver(requestRender);
-    const contextLost = () => onError(new Error('Navigation marker WebGL context lost'));
+    const contextLost = () => {
+      renderer.error = new Error('Navigation marker WebGL context lost');
+      onError(renderer.error);
+    };
+    const visibilityChanged = () => {
+      const now = performance.now();
+      if (document.hidden) {
+        startup.pause(now);
+        if (startup.waitingForVisibility) unlitFrameSubmitted = false;
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = null;
+        clearTimeout(timer);
+      } else {
+        startup.resume(now);
+        requestRender();
+      }
+    };
+    renderer.changed = requestRender;
     canvas.addEventListener('webglcontextlost', contextLost);
     container.appendChild(canvas);
     observer.observe(container);
-    document.addEventListener('visibilitychange', requestRender);
+    document.addEventListener('visibilitychange', visibilityChanged);
 
     return {
       startup,
@@ -781,18 +852,17 @@
         if (frame !== null) cancelAnimationFrame(frame);
         clearTimeout(timer);
         observer.disconnect();
-        document.removeEventListener('visibilitychange', requestRender);
+        document.removeEventListener('visibilitychange', visibilityChanged);
         canvas.removeEventListener('webglcontextlost', contextLost);
         canvas.remove();
         for (const marker of markers) map.removeChild(marker);
-        mesh?.destroy();
-        coverage?.destroy();
+        renderer.changed = null;
       },
     };
   }
 
   if (typeof window !== 'undefined') {
-    window.parkTrackNavigationMarker = { createOverlay, MarkerMesh, markerLength };
+    window.parkTrackNavigationMarker = { createOverlay, prepare, dispose, MarkerMesh, markerLength };
   } else {
     module.exports = { markerShaderSources, bodyIsVisible, overlayMatrix, NavigationMarkerRoll, ManeuverSignalLighting };
   }
