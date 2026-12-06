@@ -43,6 +43,7 @@
 
   class NavigationMarkerStartup {
     #startedAt = null;
+    #pausedAt = null;
     #complete = false;
     #cancelled = false;
 
@@ -58,8 +59,18 @@
       if (this.waitingForVisibility) this.#startedAt = now;
     }
 
+    pause(now) {
+      if (this.running && this.#pausedAt === null) this.#pausedAt = now;
+    }
+
+    resume(now) {
+      if (this.#pausedAt === null) return;
+      this.#startedAt += Math.max(0, now - this.#pausedAt);
+      this.#pausedAt = null;
+    }
+
     nextVisualChange(now) {
-      if (!this.running) return Infinity;
+      if (!this.running || this.#pausedAt !== null) return Infinity;
       const elapsed = now - this.#startedAt;
       if (elapsed >= startupTiming.rearStart && elapsed < startupTiming.rearFull) return now;
       const boundary = startupBoundaries.find((ms) => ms > elapsed);
@@ -69,7 +80,8 @@
     apply(now, visual) {
       const { firstFlash, firstOff, secondFlash, secondOff, rearStart, rearFull, end } =
         startupTiming;
-      const elapsed = this.#startedAt === null || this.#cancelled ? 0 : now - this.#startedAt;
+      const elapsed = this.#startedAt === null || this.#cancelled
+        ? 0 : (this.#pausedAt ?? now) - this.#startedAt;
       if (elapsed >= end) {
         this.#complete = true;
         return visual;

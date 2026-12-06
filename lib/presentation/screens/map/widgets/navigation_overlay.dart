@@ -14,10 +14,32 @@ class NavigationTurnCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final nav = ref.watch(navigationProvider);
     if (nav == null) return const SizedBox.shrink();
-    return _TurnCard(
+    final card = _TurnCard(
       turn: nav.nextTurn,
-      isRecalculating: nav.isOffRoute || nav.isRecalculating,
+      isRecalculating: nav.isRecalculating,
+      isOffRoute: nav.isOffRoute,
+      distanceToRouteStart: nav.distanceToRouteStart,
       hasArrived: nav.hasArrived,
+    );
+    if (!nav.locationUncertain) return card;
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        card,
+        const SizedBox(height: 4),
+        Semantics(
+          liveRegion: true,
+          child: Material(
+            color: theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Text(ref.watch(l10nProvider).navigationSignalLost),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -89,32 +111,46 @@ class _TurnCard extends ConsumerWidget {
   const _TurnCard({
     required this.turn,
     required this.isRecalculating,
+    required this.isOffRoute,
+    required this.distanceToRouteStart,
     required this.hasArrived,
   });
 
   final NavTurn? turn;
   final bool isRecalculating;
+  final bool isOffRoute;
+  final double? distanceToRouteStart;
   final bool hasArrived;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(l10nProvider);
     final recalculating = !hasArrived && isRecalculating;
+    final routeUnavailable = !hasArrived && isOffRoute;
+    final warning = recalculating || routeUnavailable;
+    final approachDistance = distanceToRouteStart;
     final direction = hasArrived
         ? TurnDirection.arrive
         : turn?.direction ?? TurnDirection.straight;
-    final label = recalculating ? s.recalculating : _turnLabel(direction, s);
+    final label = recalculating
+        ? s.recalculating
+        : routeUnavailable
+        ? s.errorCreatingRoute
+        : approachDistance != null
+        ? s.approachRouteStart
+        : _turnLabel(direction, s);
     final currentTurn = turn;
-    final distance = hasArrived || recalculating || currentTurn == null
+    final meters = approachDistance ?? currentTurn?.distanceMeters;
+    final distance = hasArrived || warning || meters == null
         ? null
-        : formatNavDistance(currentTurn.distanceMeters, s);
+        : formatNavDistance(meters, s);
 
     return Semantics(
       label: label,
       value: distance,
       excludeSemantics: true,
       child: Material(
-        color: recalculating ? Colors.orange.shade800 : AppColors.primary,
+        color: warning ? Colors.orange.shade800 : AppColors.primary,
         borderRadius: BorderRadius.circular(18),
         elevation: 3,
         child: Padding(
@@ -125,8 +161,10 @@ class _TurnCard extends ConsumerWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Icon(
-                recalculating
+                warning
                     ? Icons.warning_rounded
+                    : approachDistance != null
+                    ? Icons.near_me_outlined
                     : _turnIcon(
                         direction,
                         uTurnRight: currentTurn?.uTurnRight ?? false,
@@ -147,7 +185,9 @@ class _TurnCard extends ConsumerWidget {
                     ),
                   ),
                 ),
-              if (recalculating || direction == TurnDirection.arrive)
+              if (warning ||
+                  approachDistance != null ||
+                  direction == TurnDirection.arrive)
                 Text(
                   label,
                   style: const TextStyle(
