@@ -49,6 +49,7 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
         jamTypes.add(segment.getJamType().name());
       }
       resultRoute.put("jamTypes", jamTypes);
+      resultRoute.put("maneuverPositions", maneuverPositions(route));
       resultRoute.put("outgoingStreetNames", outgoingStreetNames(route));
       addFirstUTurn(route, resultRoute);
       resultRoute.put("routeLaneSigns", routeLaneSigns(route));
@@ -61,6 +62,37 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
 
     result.success(resultMap);
   }
+
+  private List<Double> maneuverPositions(DrivingRoute route) {
+    List<Double> positions = new ArrayList<>();
+    for (DrivingSection section : route.getSections()) {
+      Action action = section.getMetadata().getAnnotation().getAction();
+      if (action == null) continue;
+      switch (action) {
+        case SLIGHT_LEFT:
+        case SLIGHT_RIGHT:
+        case LEFT:
+        case RIGHT:
+        case HARD_LEFT:
+        case HARD_RIGHT:
+        case FORK_LEFT:
+        case FORK_RIGHT:
+        case UTURN_LEFT:
+        case UTURN_RIGHT:
+        case ENTER_ROUNDABOUT:
+        case LEAVE_ROUNDABOUT:
+        case EXIT_LEFT:
+        case EXIT_RIGHT:
+          PolylinePosition begin = section.getGeometry().getBegin();
+          positions.add(begin.getSegmentIndex() + begin.getSegmentPosition());
+          break;
+        default:
+          break;
+      }
+    }
+    return positions;
+  }
+
 
   private Map<Double, String> outgoingStreetNames(DrivingRoute route) {
     Map<Double, String> names = new HashMap<>();
@@ -115,31 +147,7 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
   }
 
   private List<Object> routeLaneSigns(DrivingRoute route) {
-    List<Double> maneuvers = new ArrayList<>();
-    for (DrivingSection section : route.getSections()) {
-      Action action = section.getMetadata().getAnnotation().getAction();
-      if (action == null) continue;
-      switch (action) {
-        case SLIGHT_LEFT:
-        case SLIGHT_RIGHT:
-        case LEFT:
-        case RIGHT:
-        case HARD_LEFT:
-        case HARD_RIGHT:
-        case FORK_LEFT:
-        case FORK_RIGHT:
-        case UTURN_LEFT:
-        case UTURN_RIGHT:
-        case ENTER_ROUNDABOUT:
-        case LEAVE_ROUNDABOUT:
-        case EXIT_LEFT:
-        case EXIT_RIGHT:
-          maneuvers.add(routePosition(section.getGeometry().getBegin()));
-          break;
-        default:
-          break;
-      }
-    }
+    List<Double> maneuvers = maneuverPositions(route);
     List<Object> result = new ArrayList<>();
     for (LaneSign sign : route.getLaneSigns()) {
       if (!Boolean.TRUE.equals(sign.getAnnotated())) continue;

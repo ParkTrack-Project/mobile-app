@@ -74,6 +74,7 @@ void main() {
             'firstUTurnIndex': 1,
             'firstUTurnSegmentOffset': 0.5,
             'firstUTurnRight': true,
+            'maneuverPositions': [1.25, 1.5, 2.75],
             'outgoingStreetNames': {
               1.25: 'Before split',
               1.5: 'At split',
@@ -96,7 +97,7 @@ void main() {
     expect(routes.first.traffic, [
       RouteTraffic.free,
       RouteTraffic.slow,
-      RouteTraffic.severe,
+      RouteTraffic.jam,
     ]);
     expect(routes[1].firstUTurnIndex, 0);
     expect(routes[1].firstUTurnRight, isFalse);
@@ -104,6 +105,7 @@ void main() {
     expect(routes[1].points, routes.first.points);
     expect(routes[2].firstUTurnIndex, 2);
     expect(routes[2].firstUTurnRight, isTrue);
+    expect(routes[2].maneuverPositions, [1.5, 2, 3.75]);
     expect(routes[2].outgoingStreetNames, {
       1.5: 'Before split',
       2.0: 'At split',
@@ -117,7 +119,7 @@ void main() {
       RouteTraffic.free,
       RouteTraffic.slow,
       RouteTraffic.slow,
-      RouteTraffic.severe,
+      RouteTraffic.jam,
     ]);
     expect(routes.last.firstUTurnIndex, isNull);
     expect(routes.last.traffic, isEmpty);

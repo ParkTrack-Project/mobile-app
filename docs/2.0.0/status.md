@@ -1,6 +1,6 @@
 # ParkTrack 2.0.0 development status
 
-The version-only release baseline is `e8d4a79` (`2.0.0+9`). Its parent is the final 1.5.0 commit, `e92505b`, based on `feature/custom-navigation-marker`. Each feature branch starts directly from the same 2.0.0 baseline. Development merges are on `integration/2.0.0`.
+`release/2.0.0` includes the finalized ParkTrack 1.5.0 baseline from `main` and retains version `2.0.0+9`. The route traffic bar is the sole approved feature. All other entries await manual testing and approval. Automated results in the table are from initial feature development.
 
 | Feature | Branch after `feature/2.0.0/` | Status and independent checks | Dependencies and limitations |
 |---|---|---|---|
@@ -12,12 +12,12 @@ The version-only release baseline is `e8d4a79` (`2.0.0+9`). Its parent is the fi
 | Adaptive zoom | `adaptive-zoom` | Integrated, `6d558f0`. 31 focused Flutter tests and analysis passed. | Uses fix speed, maneuver context and viewport. Road class is unavailable. |
 | Smooth movement | `smooth-movement` | Integrated, `ff50e6f`. 25 Flutter tests, 11 Node tests and analysis passed. | Corrects only visual pose. Uses the existing bounded forecast. |
 | Dynamic headlight | `dynamic-headlight` | Integrated, `7452f10`. Two controller tests, nine Node tests and analysis passed. | Returns to neutral when speed expires. The startup and landing states own light activation. |
-| Adaptive tilt | `adaptive-tilt` | Integrated, `46972bf`. 25 Flutter tests, nine Node tests and analysis passed. | Session-level 3D opt-in. Starts in 2D and respects manual gestures and orientation. |
-| Route traffic bar | `route-traffic-bar` | Integrated, `309780d`. Nine focused Flutter tests and analysis passed. | Aligned congestion levels only. Unknown sections are neutral. MapKit severe congestion is brown on the strip. |
-| Speed limit | `speed-limit` | Capability review, `8ef7acd`. Display disabled. | MapKit's raw edge limits have no documented unit or unknown sentinel. Existing Web data does not supply verified legal limits. The feature branch includes `docs/2.0.0/speed-limit.md`. |
+| Adaptive tilt | `adaptive-tilt` | Integrated, pending manual testing. | Runs during camera follow. Manual gestures pause follow and heading-up and north-up remain available. |
+| Route traffic bar | `route-traffic-bar` | Manually approved. Included in release and integration by `07e5f13`. | Uses aligned route congestion. Unknown sections are neutral. |
+| Speed limit | `speed-limit` | Capability review, `8ef7acd`. Display disabled. | MapKit's raw edge limits have no documented unit or unknown sentinel. Existing Web data does not supply verified legal limits. See [the capability review](speed-limit.md). |
 | Lane guidance | `lane-guidance` | Integrated, `289a8dc`. 16 Flutter tests, 10 Node tests, analysis and Android SDK compilation passed. | Uses annotated MapKit signs or explicit OSRM lane data. Hidden when support is absent. |
 
-## Combined validation
+## Earlier combined validation
 
 The integration animator gives termination and startup precedence over maneuver signals and brake lights. Headlight reach changes the ground geometry independently. Takeoff and landing adjust elevation and shadow. Body roll changes the attached geometry and lamps. Adaptive tilt and zoom share the camera-follow command.
 

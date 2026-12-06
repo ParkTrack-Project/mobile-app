@@ -82,8 +82,6 @@ enum RouteTraffic {
   jam(0xff902104, 0xff4f1202),
   standstill(0xff902104, 0xff4f1202);
 
-  static const severe = jam;
-
   const RouteTraffic(this.argb, this._outline);
   final int argb;
   final int _outline;
@@ -119,6 +117,21 @@ class NavigationRouteLine {
   final int startSegment;
   final List<Point> points;
   final RouteTraffic traffic;
+}
+
+({List<Point> points, List<RouteTraffic> traffic}) joinRouteLines(
+  List<NavigationRouteLine> lines,
+) {
+  final points = <Point>[];
+  final traffic = <RouteTraffic>[];
+  for (final line in lines) {
+    for (final point in line.points) {
+      if (points.isNotEmpty && points.last == point) continue;
+      if (points.isNotEmpty) traffic.add(line.traffic);
+      points.add(point);
+    }
+  }
+  return (points: points, traffic: traffic);
 }
 
 class RouteMatch {
@@ -341,6 +354,49 @@ class PreparedRoute {
     }
     return result;
   }
+
+  List<double> maneuversAlong(List<double> positions, List<Point> geometry) {
+    if (positions.isEmpty || !isValid || geometry.length < 2) return const [];
+    final other = PreparedRoute(geometry);
+    final result = <double>[];
+    var segment = 0;
+    for (final position in positions) {
+      if (!position.isFinite ||
+          position <= 0 ||
+          position >= points.length - 1) {
+        continue;
+      }
+      final edge = position.floor();
+      final distance = _distanceAt(position);
+      if (distance < 12 || totalDistance - distance < 12) continue;
+      final before = other.match(
+        _pointAtRemainingDistance(distance + 12, edge),
+        hintSegment: segment,
+      );
+      final turn = other.match(
+        _pointAtRemainingDistance(distance, edge),
+        hintSegment: before.segment,
+      );
+      final after = other.match(
+        _pointAtRemainingDistance(distance - 12, edge),
+        hintSegment: turn.segment,
+      );
+      final beforeDistance = other.remainingDistance(before);
+      final turnDistance = other.remainingDistance(turn);
+      final afterDistance = other.remainingDistance(after);
+      if (before.distanceFromRoute > 5 ||
+          turn.distanceFromRoute > 5 ||
+          after.distanceFromRoute > 5 ||
+          beforeDistance - turnDistance < 7 ||
+          turnDistance - afterDistance < 7) {
+        continue;
+      }
+      segment = turn.segment;
+      result.add(turn.segment + turn.t);
+    }
+    return result;
+  }
+
 
   NavTurn? nextTurn(RouteMatch match) {
     final turnIndex = _nextTurnIndex(match);

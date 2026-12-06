@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' show max, min;
-import 'package:flutter/foundation.dart'
-    show debugPrint, TargetPlatform, defaultTargetPlatform, kIsWeb, protected;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb, protected;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
@@ -10,7 +9,6 @@ import '../../core/utils/brake_light_controller.dart';
 import '../../core/utils/headlight_reach.dart';
 import '../../core/utils/navigation_lanes.dart';
 import '../../core/utils/maneuver_signal.dart';
-import '../../core/localization/app_localizations.dart';
 import '../../core/services/yandex_web_route.dart';
 import '../../core/services/preferred_location_service.dart';
 import 'app_providers.dart';
@@ -128,6 +126,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int? _cursorFixId;
   int? _firstUTurnIndex;
   bool? _firstUTurnRight;
+  List<double> _maneuverPositions = const [];
   Map<double, String> _outgoingStreetNames = const {};
   List<RouteLaneSign> _routeLaneSigns = const [];
   RouteLaneIndex? _laneIndex;
@@ -150,13 +149,12 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required Point initialPosition,
     DateTime? initialFixAt,
     Point? requestedOrigin,
-    List<double>? maneuverPositions,
+    List<double> maneuverPositions = const [],
     required double totalSeconds,
     required double totalMeters,
     required double destLat,
     required double destLon,
     List<RouteLaneSign> routeLaneSigns = const [],
-    required AppStrings s,
     Map<double, String> outgoingStreetNames = const {},
     List<dynamic> signalTopology = const [],
   }) async {
@@ -217,10 +215,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     String? lastLocationError;
     _sub = ref
         .read(preferredLocationServiceProvider)
-        .watchCurrentPosition(
-          locationSettings: _buildLocationSettings(s),
-          preferPreciseStream: true,
-        )
+        .watchCurrentPosition()
         .listen(
           _onPosition,
           onError: (Object error) {
@@ -261,30 +256,12 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _preparedRoute = null;
     _departureApproach = null;
     _cursorForecast = null;
+    _maneuverPositions = const [];
     _outgoingStreetNames = const {};
     _routeLaneSigns = const [];
     _laneIndex = null;
     _signalTracker = null;
     _signalCommand = null;
-  }
-
-  LocationSettings _buildLocationSettings(AppStrings s) {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return AndroidSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 0,
-        intervalDuration: const Duration(milliseconds: 500),
-        foregroundNotificationConfig: ForegroundNotificationConfig(
-          notificationTitle: s.appTitle,
-          notificationText: s.navigationActive,
-          enableWakeLock: true,
-        ),
-      );
-    }
-    return const LocationSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 0,
-    );
   }
 
   void _setRoute(
@@ -298,10 +275,11 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required List<RouteLaneSign> routeLaneSigns,
     required List<dynamic> signalTopology,
     Point? requestedOrigin,
-    List<double>? maneuverPositions,
+    required List<double> maneuverPositions,
   }) {
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
+    _maneuverPositions = maneuverPositions;
     _outgoingStreetNames = Map.unmodifiable(outgoingStreetNames);
     final prepared = PreparedRoute(
       points,
@@ -339,6 +317,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
     List<Point>? equivalentGeometry,
+    List<double> maneuverPositions = const [],
     Map<double, String>? outgoingStreetNames,
     List<RouteLaneSign>? routeLaneSigns,
   }) {
@@ -346,6 +325,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (!identical(state?.route, route) ||
         (traffic.isEmpty &&
             firstUTurnIndex == null &&
+            maneuverPositions.isEmpty &&
             outgoingStreetNames == null &&
             routeLaneSigns == null) ||
         current == null) {
@@ -365,12 +345,14 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (outgoingStreetNames != null || equivalentGeometry != null) {
       _outgoingStreetNames = Map.unmodifiable(outgoingStreetNames ?? const {});
     }
+    if (maneuverPositions.isNotEmpty) _maneuverPositions = maneuverPositions;
     final prepared = PreparedRoute(
       _route,
       traffic: traffic,
       firstUTurnIndex: _firstUTurnIndex,
       firstUTurnRight: _firstUTurnRight,
       outgoingStreetNames: _outgoingStreetNames,
+      maneuverPositions: _maneuverPositions,
     );
     _preparedRoute = prepared;
     _setLaneSigns(

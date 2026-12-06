@@ -602,6 +602,7 @@
     entry.zoneRenderSignature = null;
     entry.renderedZoomBucket = null;
     entry.routeSignature = null;
+    entry.renderedRouteZoom = null;
     entry.positionSignature = null;
     entry.lastCameraKey = null;
   }
@@ -1575,9 +1576,9 @@
     entry.navigationAnimationPositionAt = null;
   }
 
-  function animateNavigationMarker(entry, target, state) {
+  function animateNavigationMarker(entry, target, state, handoff = false) {
     const fixId = state.navigationFixId ?? null;
-    const correctionDuration = state.navigationCorrectionMs ?? 280;
+    const correctionDuration = handoff ? 280 : state.navigationCorrectionMs ?? 280;
     const targetChanged = !entry.navigationTarget?.every((value, i) => value === target[i]);
     if (!targetChanged && entry.navigationFixId === fixId &&
         entry.navigationCorrectionMs === correctionDuration) return;
@@ -1587,13 +1588,13 @@
     entry.navigationCorrectionMs = correctionDuration;
     entry.navigationJitterMeters = state.navigationJitterMeters ?? 0;
     updateNavigationTrail(entry, [], null);
-    if (fixId == null || correctionDuration <= 0 || globalThis.document?.hidden) {
+    if ((!handoff && fixId == null) || correctionDuration <= 0 || globalThis.document?.hidden) {
       setNavigationCoordinates(entry, target);
       return;
     }
 
     const start = entry.navigationCoordinates;
-    if (entry.navigationJitterMeters > 0 &&
+    if (!handoff && entry.navigationJitterMeters > 0 &&
         navigationAnimationPath([start, target]).length * 111195 < entry.navigationJitterMeters) return;
     const routePath = state.navigationMotionPath || [];
     const onRoute = targetChanged && routePath.length >= 2;
@@ -1664,12 +1665,15 @@
   function clearNavigationMarker(entry, land = false) {
     stopNavigationMotion(entry);
     const marker = entry.navigationMarkerObject;
+    const landingOrigin = entry.navigationCoordinates;
     if (land && marker?.beginLanding?.(() => {
       if (entry.landingMarkerObject !== marker) return;
       entry.landingMarkerObject = null;
       renderSafely(entry, 'navigation marker cleanup', () => marker.destroy());
       entry.positionSignature = null;
-      renderSafely(entry, 'positions', () => renderPositions(entry, entry.latestState));
+      if (entry.latestState) {
+        renderSafely(entry, 'positions', () => renderPositions(entry, entry.latestState, landingOrigin));
+      }
     })) {
       entry.landingMarkerObject = marker;
     } else {
@@ -1837,7 +1841,7 @@
     renderNavigationRoute(entry, state);
   }
 
-  function renderPositions(entry, state) {
+  function renderPositions(entry, state, landingOrigin = null) {
     if (!entry.map || !renderingApi) {
       if (!state.navigation && entry.navigationMarkerStartup) clearNavigationMarker(entry);
       return;
@@ -1878,31 +1882,34 @@
     if (positionSignature === entry.positionSignature) return;
     entry.positionSignature = positionSignature;
 
+    const navigationExit = !state.navigation ? entry.navigationCoordinates ?? landingOrigin : null;
     if (state.navigation && !entry.navigationMarkerFailed) {
       const coordinates = [state.navigation[1], state.navigation[0]];
+      const navigationEntry = !entry.navigationMarkerObject && entry.userMarkerCoordinates;
       try {
         if (entry.landingMarkerObject) {
           entry.landingMarkerObject.destroy();
           entry.landingMarkerObject = null;
         }
         if (!entry.navigationMarkerObject) {
+          const start = navigationEntry || coordinates;
           entry.navigationMarkerObject = window.parkTrackNavigationMarker.createOverlay(
             renderingApi, entry.map, entry.element, entry.navigationMarkerStartup,
             error => failNavigationMarker(entry, error));
           entry.navigationMarkerStartup = entry.navigationMarkerObject.startup;
           entry.navigationMarkerObject.setHeading(navigationHeading);
-          setNavigationCoordinates(entry, coordinates);
-          entry.navigationTarget = coordinates;
+          setNavigationCoordinates(entry, start);
+          entry.navigationTarget = start;
         }
         entry.navigationMarkerObject.setHeading(navigationHeading);
-        entry.navigationMarkerObject.setVisualState({
+        entry.navigationMarkerObject.setVisualState?.({
           brakeIntensity: state.navigationBrakeIntensity ?? 0,
           headlightReach: state.navigationHeadlightReach ?? 1,
           bodyRoll: state.navigationBodyRoll ?? 0,
         });
         entry.navigationMarkerObject.setManeuverSignal?.(
           state.navigationSignal, state.navigationFixId);
-        animateNavigationMarker(entry, coordinates, state);
+        animateNavigationMarker(entry, coordinates, state, Boolean(navigationEntry));
       } catch (error) {
         failNavigationMarker(entry, error);
         return;
@@ -1927,7 +1934,8 @@
           entry.userMarkerHasHeading = hasUserHeading;
         }
         if (!entry.userMarkerCoordinates) {
-          setUserMarkerCoordinates(entry, coordinates, effectiveUserHeading, userAccuracy);
+          setUserMarkerCoordinates(entry, navigationExit || coordinates,
+            effectiveUserHeading, userAccuracy);
           entry.userMarkerElement.style.display = '';
         }
         animateUserMarker(entry, coordinates, effectiveUserHeading, userAccuracy);
@@ -1937,11 +1945,15 @@
           effectiveUserHeading
         );
         entry.userMarkerHasHeading = hasUserHeading;
+        const start = navigationExit || coordinates;
         entry.userMarkerObject = addObject(entry, new YMapMarker({
-          coordinates
+          coordinates: start
         }, entry.userMarkerElement), 'positionObjects');
-        entry.userMarkerCoordinates = coordinates;
+        entry.userMarkerCoordinates = start;
         updateUserMarkerHeading(entry, effectiveUserHeading);
+        if (navigationExit) {
+          animateUserMarker(entry, coordinates, effectiveUserHeading, userAccuracy);
+        }
       }
     } else {
       if (entry.userAnimationFrame != null) {
@@ -2102,6 +2114,7 @@
           'pinchRotate',
           'mouseRotate',
           'mouseTilt',
+          'panTilt',
           'dblClick'
         ]
       });

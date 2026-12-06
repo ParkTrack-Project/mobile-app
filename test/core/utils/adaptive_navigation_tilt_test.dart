@@ -3,9 +3,8 @@ import 'package:mobile/core/utils/adaptive_navigation_tilt.dart';
 import 'package:mobile/core/utils/nav_math.dart';
 
 void main() {
-  test('keeps 2D and invalid fixes at neutral tilt', () {
+  test('keeps invalid and stationary fixes at neutral tilt', () {
     final controller = AdaptiveNavigationTilt();
-    expect(_tilt(controller, 1000, enabled: false), 0);
     expect(_tilt(controller, 2000, reliable: false), 0);
     expect(_tilt(controller, 3000, speed: 0), 0);
   });
@@ -42,12 +41,10 @@ void main() {
 double _tilt(
   AdaptiveNavigationTilt controller,
   int milliseconds, {
-  bool enabled = true,
   bool reliable = true,
   double speed = 92,
   NavTurn? turn,
 }) => controller.update(
-  enabled: enabled,
   fixTime: Duration(milliseconds: milliseconds),
   speedKmh: speed,
   nextTurn: turn,

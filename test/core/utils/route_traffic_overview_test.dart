@@ -13,20 +13,19 @@ void main() {
   test('measures real traffic runs from the destination and caches them', () {
     final route = PreparedRoute(
       points,
-      traffic: [RouteTraffic.free, RouteTraffic.severe, RouteTraffic.severe],
+      traffic: [RouteTraffic.free, RouteTraffic.jam, RouteTraffic.jam],
     );
     final runs = route.trafficOverview;
     expect(identical(route.trafficOverview, runs), isTrue);
     expect(runs.map((run) => run.traffic), [
       RouteTraffic.free,
-      RouteTraffic.severe,
+      RouteTraffic.jam,
     ]);
     expect(
       runs.first.endRemainingMeters / route.totalDistance,
       closeTo(.75, .001),
     );
     expect(runs.last.endRemainingMeters, 0);
-    expect(RouteTraffic.severe.colorFor(dark: false), 0xff902104);
   });
 
   test('a route without aligned traffic has one neutral run', () {

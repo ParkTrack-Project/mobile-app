@@ -75,7 +75,7 @@ Future<YandexRoute?> requestYandexWebRoute({
                   position < points.length - 1)
                 position.toDouble(),
           ]
-        : null,
+        : const [],
     outgoingStreetNames: Map.unmodifiable(outgoingStreetNames),
     routeLaneSigns: parseLaneSigns(
       value['routeLaneSigns'] as List? ?? const [],

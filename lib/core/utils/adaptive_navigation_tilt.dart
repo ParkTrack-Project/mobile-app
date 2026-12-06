@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'nav_math.dart';
 
-/// Supplies a tilt in degrees for the existing follow camera after 3D opt-in.
+/// Supplies a tilt in degrees for the navigation follow camera.
 class AdaptiveNavigationTilt {
   static const maximumFixAge = Duration(seconds: 5);
   static const _updateInterval = Duration(milliseconds: 700);
@@ -19,15 +19,13 @@ class AdaptiveNavigationTilt {
   double? _target;
 
   double update({
-    required bool enabled,
     required Duration? fixTime,
     required double speedKmh,
     required NavTurn? nextTurn,
     required double viewportHeight,
     required bool reliable,
   }) {
-    if (!enabled ||
-        !reliable ||
+    if (!reliable ||
         fixTime == null ||
         !speedKmh.isFinite ||
         speedKmh < 0) {

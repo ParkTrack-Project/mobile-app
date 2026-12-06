@@ -441,7 +441,7 @@ class _TrafficStrip extends CustomPainter {
       final right = size.width * (1 - run.endRemainingMeters / remaining);
       paint.color = switch (run.traffic) {
         RouteTraffic.unknown => unknown,
-        RouteTraffic.severe => Color(dark ? 0xffbd7956 : run.traffic.argb),
+        RouteTraffic.jam => Color(dark ? 0xffbd7956 : run.traffic.argb),
         _ => Color(run.traffic.colorFor(dark: dark)),
       };
       canvas.drawRect(Rect.fromLTRB(left, 0, right, size.height), paint);
