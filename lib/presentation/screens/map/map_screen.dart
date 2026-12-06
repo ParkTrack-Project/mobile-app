@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart'
     show
         TargetPlatform,
@@ -13,9 +12,10 @@ import 'package:flutter/foundation.dart'
         setEquals,
         visibleForTesting;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:go_router/go_router.dart';
+import 'package:go_router/go_router.dart' hide RouteMatch;
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../providers/zones_provider.dart';
@@ -26,9 +26,11 @@ import '../../providers/app_providers.dart';
 import '../../providers/parking_search_provider.dart';
 import '../../providers/routing_provider.dart';
 import '../../providers/navigation_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../../providers/time_selector_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/navigation_deeplink.dart';
+import '../../../core/utils/nav_math.dart';
 import '../../../core/utils/app_share.dart';
 import '../../../core/utils/error_snackbar.dart';
 import '../../../core/localization/app_localizations.dart';
@@ -42,8 +44,10 @@ import 'widgets/destination_marker.dart';
 import 'widgets/location_follow_icon.dart';
 import 'widgets/map_bottom_panel_switcher.dart';
 import 'widgets/map_compass_button.dart';
+import 'widgets/navigation_marker.dart';
 import 'widgets/navigation_overlay.dart'
-    show NavigationTurnCard, NavigationBottomBar;
+    show NavigationTurnCard, NavigationBottomBar, NavigationSpeed;
+import 'widgets/wifi_location_hint.dart';
 import 'widgets/parking_zone_layer.dart';
 import 'widgets/parking_result_formatter.dart';
 import 'widgets/time_selector_widget.dart';
@@ -57,14 +61,15 @@ import 'widgets/pwa_install_guide.dart';
 const double _minMapZoom = 3;
 const double _maxMapZoom = 21;
 const double _myLocationZoom = 17;
+const int _maneuverZoomStepsPerLevel = kIsWeb ? 8 : 32;
 const double _tapZoomStep = 1;
 const double _holdZoomStep = 0.224;
 const double _tapZoomDurationSeconds = 0.18;
 const double _holdZoomDurationSeconds = 0.05;
 const Duration _userLocationMoveDuration = Duration(milliseconds: 950);
 const Duration _userLocationFreshnessDuration = Duration(seconds: 20);
-const Duration _androidLocationRetryInitialDelay = Duration(seconds: 2);
-const Duration _androidLocationRetryMaxDelay = Duration(seconds: 30);
+const Duration _locationRetryInitialDelay = Duration(seconds: 2);
+const Duration _locationRetryMaxDelay = Duration(seconds: 30);
 const double userLocationAccuracyCircleThresholdMeters = 20;
 
 @visibleForTesting
@@ -79,8 +84,6 @@ double nextQueuedMapZoom({
     .toDouble();
 
 enum UserLocationFreshness { current, stale }
-
-enum _AndroidLocationRefreshResult { updated, unavailable, permissionDenied }
 
 @visibleForTesting
 double userLocationMarkerOpacity(UserLocationFreshness freshness) =>
@@ -259,15 +262,42 @@ class _MapScreenState extends ConsumerState<MapScreen>
   StreamSubscription<double>? _headingSubscription;
   Timer? _userLocationStaleTimer;
   Timer? _locationRetryTimer;
-  bool _locationRefreshInFlight = false;
-  int? _locationRefreshInFlightGeneration;
   int _locationTrackingGeneration = 0;
   int _locationRetryAttempt = 0;
   DateTime? _lastLiveLocationAt;
+  static const _compassUpdateInterval = Duration(milliseconds: 100);
+  static const _compassAnimationSeconds = 0.1;
+  final _compassHeadingFilter = CompassHeadingFilter();
+  Timer? _compassHeadingTimer;
   double? _deviceHeading;
-  bool _androidLocationTrackingStarted = false;
+  bool _navigationFollowing = true;
+  bool _navigationHeadingUp = true;
+  Timer? _navigationFollowTimer;
+  Timer? _navigationCameraTransition;
+  bool _navigationFrameScheduled = false;
+  AnimationController? _navigationMarkerAnimation;
+  Point? _navigationMarkerPoint;
+  AnimationController? _navigationHeadingAnimation;
+  double? _navigationHeadingTarget;
+  List<Point> _navigationMotionPath = const [];
+  YandexRoute? _lastRequestedRoute;
+  List<RouteTraffic> _previewTraffic = const [];
+  List<double> _previewManeuvers = const [];
+  List<NavigationRouteLine> _previewLines = const [];
+  YandexRoute? _previewMetadata;
+  ({List<Point> points, Future<YandexRoute?> response})? _previewTrafficRequest;
+
   Point? _lastCameraTarget;
   double _currentZoom = 14;
+  double _maneuverCameraZoom = 14;
+  bool _maneuversVisible = false;
+  int get _maneuverZoomStep =>
+      (_maneuverCameraZoom * _maneuverZoomStepsPerLevel).round();
+  int _nativeManeuverGeometryGeneration = 0;
+  Object? _initialNativeManeuverCamera;
+  bool _maneuverSpanSamplePending = false;
+  bool _maneuverSpanNeedsSample = false;
+  double _nativeManeuverScaleCorrection = 1;
   double _currentAzimuth = 0;
   double _currentTilt = 0;
   bool _showCompass = false;
@@ -280,23 +310,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
   int _parkingFocusGeneration = 0;
   int _routeFitGeneration = 0;
   final ValueNotifier<int> _dynamicMapRevision = ValueNotifier(0);
-  ({double west, double south, double east, double north})?
-  _nativeVisibleBounds;
+  final ValueNotifier<int> _webManeuversRevision = ValueNotifier(0);
   String? _lastZoneFetchBbox;
   String? _zoneFetchInFlightBbox;
-  List<Zone>? _cachedViewportZonesSource;
-  ({double west, double south, double east, double north})?
-  _cachedViewportBounds;
-  List<Zone> _cachedViewportZones = const [];
-  UserLocationMarkerBitmaps? _userLocationMarkerBitmaps;
   PlacemarkIcon? _destinationPinIcon;
-  PlacemarkIcon? _navArrowIcon;
+  PlacemarkIcon? _navigationModel;
   PlacemarkIcon? _managedUserLocationIcon;
   double? _userLocationMarkerDpr;
   bool _markerBitmapsLoading = false;
   Future<void>? _markerBitmapsFuture;
 
   bool _parkingDetailsLoading = false;
+  int _parkingDetailsGeneration = 0;
   Zone? _standaloneSelectedZone;
   final Map<int, Zone> _resultZonesById = {};
   String? _preparedResultSignature;
@@ -305,11 +330,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
   double _routePreviewPanelHeight = 260;
   double _destinationPanelHeight = 168;
   double _navigationPanelHeight = 86;
-  Brightness? _markerBrightness;
+  double _navigationHeaderHeight = 70;
+  Brightness? _requestedMarkerBrightness;
 
   Map<int, Uint8List> _zoneLabelCache = {};
   Map<int, Zone> _zonesById = {};
-  final Map<({int? count, int color, int textColor}), Uint8List>
+  final Map<({int? count, int color, int textColor}), Future<Uint8List>>
   _zoneBitmapCache = {};
   Map<int, ({int? count, int color, int textColor})> _zoneStylesById = {};
   int _bitmapGeneration = 0;
@@ -319,8 +345,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   int? _activeRouteZoneId;
   DrivingSession? _drivingSession;
   bool _routeBuilding = false;
+  bool _parkingLocationLoading = false;
   bool _navBuilding = false;
-  bool _nativeUserLayerVisible = false;
   String? _lastShownZonesErrorSignature;
   DateTime? _lastZoneTapAt;
 
@@ -344,11 +370,34 @@ class _MapScreenState extends ConsumerState<MapScreen>
   List<int> _cachedMergedResultOrder = const [];
   List<Zone> _cachedMergedZones = const [];
   List<Zone>? _canonicalMapZones;
+  ({
+    List<MapObject> zones,
+    List<MapObject> labels,
+    List<Point>? preview,
+    List<NavigationRouteLine>? previewLines,
+    List<NavigationRouteLine>? route,
+    int? highlight,
+    bool dark,
+  })?
+  _cachedStaticMapInput;
+  List<MapObject> _cachedStaticMapObjects = const [];
+  ({
+    PreparedRoute route,
+    int maneuverIndex,
+    int zoom,
+    Point near,
+    Size viewport,
+  })?
+  _cachedManeuverInput;
+  List<RouteManeuverArrow> _cachedManeuvers = const [];
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (!kIsWeb && defaultTargetPlatform != TargetPlatform.android) {
+      unawaited(_loadNavigationModel());
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.initialDestination != null) {
@@ -376,32 +425,38 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
   }
 
+  Future<void> _loadNavigationModel() async {
+    try {
+      final zoomLengths = await loadNavigationMarkerScale();
+      if (!mounted) return;
+      setState(() {
+        _navigationModel = PlacemarkIcon.model(
+          assetName: navigationMarkerAsset,
+          zoomLengths: zoomLengths,
+        );
+      });
+    } catch (error, stackTrace) {
+      debugPrint('Failed to prepare the navigation model: $error\n$stackTrace');
+    }
+  }
+
   Future<void> _loadMarkerBitmaps(double devicePixelRatio) async {
     _markerBitmapsLoading = true;
     try {
       final bitmaps = await Future.wait<Object>([
         buildDestinationPinBitmap(),
-        _buildNavArrowBitmap(),
         buildUserLocationMarkerBitmaps(devicePixelRatio: devicePixelRatio),
       ]);
       if (!mounted) return;
       final destinationPinBytes = bitmaps[0] as Uint8List;
-      final navArrowBytes = bitmaps[1] as Uint8List;
-      final userLocationMarkerBitmaps = bitmaps[2] as UserLocationMarkerBitmaps;
+      final userLocationMarkerBitmaps = bitmaps[1] as UserLocationMarkerBitmaps;
       setState(() {
-        _userLocationMarkerBitmaps = userLocationMarkerBitmaps;
         _destinationPinIcon = PlacemarkIcon.single(
           PlacemarkIconStyle(
             image: BitmapDescriptor.fromBytes(destinationPinBytes),
             anchor: destinationMarkerAnchor,
             zIndex: 10,
-            scale: 1,
-          ),
-        );
-        _navArrowIcon = PlacemarkIcon.single(
-          PlacemarkIconStyle(
-            image: BitmapDescriptor.fromBytes(navArrowBytes),
-            scale: 1,
+            scale: destinationMarkerScale * devicePixelRatio,
           ),
         );
         _managedUserLocationIcon = PlacemarkIcon.single(
@@ -469,9 +524,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _locationTrackingGeneration++;
     _userPositionSubscription?.cancel();
     _headingSubscription?.cancel();
+    _compassHeadingTimer?.cancel();
     _userLocationAnimation?.dispose();
+    _navigationFollowTimer?.cancel();
+    _navigationCameraTransition?.cancel();
+    _navigationMarkerAnimation?.dispose();
+    _navigationHeadingAnimation?.dispose();
     _compassAzimuth.dispose();
     _dynamicMapRevision.dispose();
+    _webManeuversRevision.dispose();
     _drivingSession?.close();
     super.dispose();
   }
@@ -480,11 +541,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
     List<Zone> zones, {
     Brightness brightness = Brightness.light,
   }) async {
+    if (kIsWeb) return;
+    _requestedMarkerBrightness = brightness;
     final styles = <int, ({int? count, int color, int textColor})>{};
     final textColor = brightness == Brightness.dark
         ? const Color(0xFF09090B)
         : Colors.white;
     for (final zone in zones) {
+      if (zone.geometry.length < 3) continue;
       final color = zoneColor(zone, brightness: brightness);
       styles[zone.zoneId] = (
         count: zone.selectedTimeFreeCount,
@@ -497,48 +561,41 @@ class _MapScreenState extends ConsumerState<MapScreen>
         styles.entries.every(
           (entry) => _zoneStylesById[entry.key] == entry.value,
         );
-    if (same) return;
     final generation = ++_bitmapGeneration;
-    final newById = <int, Zone>{};
-    final usedStyles = <({int? count, int color, int textColor})>{};
-    for (final zone in zones) {
-      if (zone.geometry.length < 3) continue;
-      final style = styles[zone.zoneId]!;
-      usedStyles.add(style);
-      newById[zone.zoneId] = zone;
-    }
+    if (same) return;
 
-    final missingStyles = usedStyles
-        .where((style) => !_zoneBitmapCache.containsKey(style))
-        .toList(growable: false);
-    final generated = await Future.wait(
-      missingStyles.map(
-        (style) async => MapEntry(
-          style,
-          await buildCountBitmap(
-            style.count,
-            Color(style.color),
-            textColor: Color(style.textColor),
-          ),
-        ),
-      ),
+    final usedStyles = styles.values.toSet();
+    final bitmaps = <({int? count, int color, int textColor}), Uint8List>{};
+    await Future.wait(
+      usedStyles.map((style) async {
+        final pending =
+            _zoneBitmapCache.remove(style) ??
+            buildCountBitmap(
+              style.count,
+              Color(style.color),
+              textColor: Color(style.textColor),
+            );
+        _zoneBitmapCache[style] = pending;
+        try {
+          bitmaps[style] = await pending;
+        } catch (_) {
+          if (identical(_zoneBitmapCache[style], pending)) {
+            _zoneBitmapCache.remove(style);
+          }
+          rethrow;
+        }
+      }),
     );
-    if (_bitmapGeneration != generation) return;
-    _zoneBitmapCache.addEntries(generated);
-
-    final newCache = <int, Uint8List>{
-      for (final entry in newById.entries)
-        entry.key: _zoneBitmapCache[styles[entry.key]!]!,
-    };
-    if (mounted) {
-      setState(() {
-        _markerBrightness = brightness;
-        _zoneLabelCache = newCache;
-        _zonesById = newById;
-        _zoneStylesById = styles;
-        _zoneBitmapCache.removeWhere((key, _) => !usedStyles.contains(key));
-      });
+    while (_zoneBitmapCache.length > 256) {
+      _zoneBitmapCache.remove(_zoneBitmapCache.keys.first);
     }
+    if (!mounted || _bitmapGeneration != generation) return;
+    setState(() {
+      _zoneLabelCache = {
+        for (final entry in styles.entries) entry.key: bitmaps[entry.value]!,
+      };
+      _zoneStylesById = styles;
+    });
   }
 
   bool get _usesManagedAndroidLocation =>
@@ -546,26 +603,31 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _usesManagedAndroidLocation) {
-      unawaited(_startAndroidLocationTracking(restart: true));
-      unawaited(_startAndroidHeadingTracking(restart: true));
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      ref.read(rawZonesProvider.notifier).setForeground(false);
     }
+    if (state != AppLifecycleState.resumed) return;
+    ref.read(rawZonesProvider.notifier).setForeground(true);
+    _startLocationTracking();
+    unawaited(_startAndroidHeadingTracking(restart: true));
   }
 
-  Future<void> _startAndroidLocationTracking({bool restart = false}) async {
-    if (!_usesManagedAndroidLocation ||
-        (_androidLocationTrackingStarted && !restart)) {
-      return;
-    }
-    _androidLocationTrackingStarted = true;
+  void _startLocationTracking() {
+    if (!mounted || _userPositionSubscription != null) return;
     final generation = ++_locationTrackingGeneration;
-    await _userPositionSubscription?.cancel();
-    _userPositionSubscription = null;
     _locationRetryTimer?.cancel();
     _locationRetryTimer = null;
-    _locationRetryAttempt = 0;
-
     final service = ref.read(preferredLocationServiceProvider);
+    _subscribeLocationStream(service, generation);
+    unawaited(_restoreCachedUserPosition(service, generation));
+  }
+
+  Future<void> _restoreCachedUserPosition(
+    PreferredLocationService service,
+    int generation,
+  ) async {
     try {
       final cached = await service.getLastKnownPosition();
       if (!mounted || generation != _locationTrackingGeneration) return;
@@ -575,15 +637,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     } catch (_) {
       // Cached lookup is best-effort; the displayed marker must stay as-is.
     }
-
-    final refreshResult = await _refreshAndroidLocation(generation);
-    if (!mounted || generation != _locationTrackingGeneration) return;
-    if (refreshResult == _AndroidLocationRefreshResult.permissionDenied) {
-      _androidLocationTrackingStarted = false;
-      return;
-    }
-
-    _subscribeAndroidLocationStream(service, generation);
   }
 
   bool _shouldApplyCachedUserPosition(Position position) {
@@ -593,67 +646,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     return position.timestamp.isAfter(current.timestamp);
   }
 
-  Future<_AndroidLocationRefreshResult> _refreshAndroidLocation(
-    int generation, {
-    bool showDeniedDialog = false,
-    bool showError = false,
-  }) async {
-    if (!_usesManagedAndroidLocation ||
-        !mounted ||
-        generation != _locationTrackingGeneration) {
-      return _AndroidLocationRefreshResult.unavailable;
-    }
-    if (_locationRefreshInFlight) {
-      return _AndroidLocationRefreshResult.unavailable;
-    }
-    _locationRefreshInFlight = true;
-    _locationRefreshInFlightGeneration = generation;
-    try {
-      final position = await ref
-          .read(preferredLocationServiceProvider)
-          .getCurrentPosition();
-      if (!mounted || generation != _locationTrackingGeneration) {
-        return _AndroidLocationRefreshResult.unavailable;
-      }
-      _locationRetryAttempt = 0;
-      _applyUserPosition(
-        position,
-        freshness: isUserPositionFresh(position, DateTime.now())
-            ? UserLocationFreshness.current
-            : UserLocationFreshness.stale,
-      );
-      return _AndroidLocationRefreshResult.updated;
-    } on PermissionDeniedException {
-      if (mounted && generation == _locationTrackingGeneration) {
-        _markUserPositionStale();
-        _pauseAndroidLocationTrackingForPermissionDenied(generation);
-        if (showDeniedDialog) _showLocationDeniedDialog();
-      }
-      return _AndroidLocationRefreshResult.permissionDenied;
-    } catch (error, stackTrace) {
-      if (mounted && generation == _locationTrackingGeneration) {
-        _markUserPositionStale();
-        if (showError) {
-          showErrorSnackBar(
-            context,
-            ref.read(l10nProvider).unknownError,
-            error: error,
-            stackTrace: stackTrace,
-            s: ref.read(l10nProvider),
-            onRetry: _goToMyLocation,
-          );
-        }
-      }
-      return _AndroidLocationRefreshResult.unavailable;
-    } finally {
-      if (_locationRefreshInFlightGeneration == generation) {
-        _locationRefreshInFlight = false;
-        _locationRefreshInFlightGeneration = null;
-      }
-    }
-  }
-
-  void _subscribeAndroidLocationStream(
+  void _subscribeLocationStream(
     PreferredLocationService service,
     int generation,
   ) {
@@ -662,59 +655,52 @@ class _MapScreenState extends ConsumerState<MapScreen>
       (position) {
         if (!mounted || generation != _locationTrackingGeneration) return;
         _locationRetryAttempt = 0;
-        _applyUserPosition(position, freshness: UserLocationFreshness.current);
+        _applyUserPosition(
+          position,
+          freshness: isUserPositionFresh(position, DateTime.now())
+              ? UserLocationFreshness.current
+              : UserLocationFreshness.stale,
+        );
       },
       onError: (Object error) {
         if (!mounted || generation != _locationTrackingGeneration) return;
         _markUserPositionStale();
         unawaited(_userPositionSubscription?.cancel());
         _userPositionSubscription = null;
-        if (error is PermissionDeniedException) {
-          _pauseAndroidLocationTrackingForPermissionDenied(generation);
-          return;
-        }
-        _scheduleAndroidLocationRetry(generation);
+        if (error is PermissionDeniedException) return;
+        _scheduleLocationRetry(generation);
       },
       onDone: () {
         if (!mounted || generation != _locationTrackingGeneration) return;
         _markUserPositionStale();
         _userPositionSubscription = null;
-        _scheduleAndroidLocationRetry(generation);
+        _scheduleLocationRetry(generation);
       },
       cancelOnError: true,
     );
   }
 
-  void _scheduleAndroidLocationRetry(int generation) {
+  void _scheduleLocationRetry(int generation) {
     if (!mounted ||
         generation != _locationTrackingGeneration ||
         (_locationRetryTimer?.isActive ?? false)) {
       return;
     }
-    final delay = _nextAndroidLocationRetryDelay();
+    final delay = _nextLocationRetryDelay();
     _locationRetryTimer = Timer(delay, () {
       if (!mounted || generation != _locationTrackingGeneration) return;
-      unawaited(_startAndroidLocationTracking(restart: true));
+      _startLocationTracking();
     });
   }
 
-  Duration _nextAndroidLocationRetryDelay() {
+  Duration _nextLocationRetryDelay() {
     final multiplier = 1 << math.min(_locationRetryAttempt, 4);
     final seconds = math.min(
-      _androidLocationRetryMaxDelay.inSeconds,
-      _androidLocationRetryInitialDelay.inSeconds * multiplier,
+      _locationRetryMaxDelay.inSeconds,
+      _locationRetryInitialDelay.inSeconds * multiplier,
     );
     _locationRetryAttempt++;
     return Duration(seconds: seconds);
-  }
-
-  void _pauseAndroidLocationTrackingForPermissionDenied(int generation) {
-    if (generation != _locationTrackingGeneration) return;
-    _androidLocationTrackingStarted = false;
-    _locationRetryTimer?.cancel();
-    _locationRetryTimer = null;
-    unawaited(_userPositionSubscription?.cancel());
-    _userPositionSubscription = null;
   }
 
   Future<void> _startAndroidHeadingTracking({bool restart = false}) async {
@@ -723,18 +709,44 @@ class _MapScreenState extends ConsumerState<MapScreen>
       return;
     }
     await _headingSubscription?.cancel();
-    _headingSubscription = ref.read(headingSourceProvider).headings.listen((
-      heading,
-    ) {
-      if (!mounted) return;
-      final nextHeading =
-          _myLocationCameraMode == MyLocationCameraMode.following
-          ? heading
-          : smoothCircularHeading(heading, _deviceHeading);
-      _deviceHeading = nextHeading;
+    _headingSubscription = ref
+        .read(headingSourceProvider)
+        .headings
+        .listen(_onDeviceHeading, onError: (_) {});
+  }
+
+  void _onDeviceHeading(double heading) {
+    if (!mounted || !_compassHeadingFilter.addSample(heading)) return;
+    if (_deviceHeading == null) {
+      _updateDeviceHeading(_compassHeadingFilter.advance()!);
+      return;
+    }
+    _compassHeadingTimer ??= Timer.periodic(_compassUpdateInterval, (timer) {
+      final heading = _compassHeadingFilter.advance();
+      if (heading == null || !mounted) {
+        timer.cancel();
+        _compassHeadingTimer = null;
+        return;
+      }
+      _updateDeviceHeading(heading);
+    });
+  }
+
+  void _updateDeviceHeading(double heading) {
+    _deviceHeading = heading;
+    final nav = ref.read(navigationProvider);
+    if (nav?.hasMoved == true) return;
+    if (kIsWeb) {
+      setState(() {});
+    } else {
+      if (nav != null) _animateNavigationHeading(_navigationHeading(nav));
       _dynamicMapRevision.value++;
-      _scheduleFollowingCamera();
-    }, onError: (_) {});
+    }
+    if (nav == null) {
+      _scheduleFollowingCamera(durationSeconds: _compassAnimationSeconds);
+    } else if (_navigationHeadingUp) {
+      _scheduleNavigationCamera(seconds: _compassAnimationSeconds);
+    }
   }
 
   void _applyUserPosition(
@@ -748,15 +760,27 @@ class _MapScreenState extends ConsumerState<MapScreen>
       latitude: position.latitude,
       longitude: position.longitude,
     );
-    setState(() {
-      _userPosition = position;
-      _userLocationFreshness = freshness;
-    });
-    if (_usesManagedAndroidLocation) {
-      _animateDisplayedUserPoint(point);
-    } else if (_displayedUserPoint != point) {
-      setState(() => _displayedUserPoint = point);
-      unawaited(_syncFollowingCamera(target: point, durationSeconds: 0));
+    final previous = _userPosition;
+    final appearanceChanged =
+        previous?.latitude != position.latitude ||
+        previous?.longitude != position.longitude ||
+        previous?.accuracy != position.accuracy ||
+        _validUserHeading(previous) != _validUserHeading(position) ||
+        _userLocationFreshness != freshness;
+    _userPosition = position;
+    _userLocationFreshness = freshness;
+    final isNavigating = ref.read(navigationProvider) != null;
+    if (isNavigating) {
+      _displayedUserPoint = point;
+    } else {
+      final moveWebMarker = kIsWeb && _displayedUserPoint != point;
+      if (moveWebMarker) _displayedUserPoint = point;
+      if (appearanceChanged || moveWebMarker) setState(() {});
+      if (!kIsWeb) {
+        _animateDisplayedUserPoint(point);
+      } else if (moveWebMarker) {
+        unawaited(_syncFollowingCamera(target: point, durationSeconds: 0));
+      }
     }
     if (freshness == UserLocationFreshness.current) {
       _lastLiveLocationAt = DateTime.now();
@@ -777,6 +801,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   void _animateDisplayedUserPoint(Point target) {
+    if (_userLocationAnimationEnd == target) return;
     final start = _displayedUserPoint;
     if (start == null) {
       _displayedUserPoint = target;
@@ -830,8 +855,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }) {
     final current = _userPosition;
     if (current == null) return true;
-    if (freshness == UserLocationFreshness.current) return true;
-    return position.timestamp.isAfter(current.timestamp);
+    return position.timestamp.isAfter(current.timestamp) ||
+        (freshness == UserLocationFreshness.current &&
+            _userLocationFreshness == UserLocationFreshness.stale &&
+            position.timestamp == current.timestamp);
   }
 
   void _markUserPositionStale() {
@@ -860,63 +887,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
     _userLocationFreshness = UserLocationFreshness.stale;
     _dynamicMapRevision.value++;
-  }
-
-  Future<void> _syncNativeUserLayer({required bool visible}) async {
-    if (kIsWeb) return;
-    final controller = _mapController;
-    if (_usesManagedAndroidLocation) {
-      if (controller != null) {
-        await controller.toggleUserLayer(
-          visible: false,
-          headingEnabled: false,
-          autoZoomEnabled: false,
-        );
-      }
-      _nativeUserLayerVisible = false;
-      return;
-    }
-    if (controller == null || _nativeUserLayerVisible == visible) return;
-    _nativeUserLayerVisible = visible;
-    await controller.toggleUserLayer(
-      visible: visible,
-      headingEnabled: true,
-      autoZoomEnabled: false,
-    );
-  }
-
-  Future<UserLocationView> _onUserLocationAdded(UserLocationView view) async {
-    final marker = _userLocationMarkerBitmaps;
-    if (marker == null) return view;
-    return view.copyWith(
-      arrow: view.arrow.copyWith(
-        opacity: 1,
-        icon: PlacemarkIcon.single(
-          PlacemarkIconStyle(
-            image: BitmapDescriptor.fromBytes(marker.arrow),
-            anchor: const Offset(0.5, 0.5),
-            scale: marker.scale,
-            rotationType: RotationType.rotate,
-          ),
-        ),
-      ),
-      pin: view.pin.copyWith(
-        opacity: 1,
-        icon: PlacemarkIcon.single(
-          PlacemarkIconStyle(
-            image: BitmapDescriptor.fromBytes(marker.pin),
-            anchor: const Offset(0.5, 0.5),
-            scale: marker.scale,
-          ),
-        ),
-      ),
-      accuracyCircle: view.accuracyCircle.copyWith(
-        isVisible: true,
-        fillColor: userLocationAccuracyFillColor,
-        strokeColor: userLocationAccuracyStrokeColor,
-        strokeWidth: userLocationAccuracyStrokeWidth,
-      ),
-    );
   }
 
   double? _validUserHeading(Position? position) {
@@ -983,7 +953,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   bool _followingCameraScheduled = false;
 
-  void _scheduleFollowingCamera() {
+  void _scheduleFollowingCamera({double durationSeconds = 0}) {
     if (_followingCameraScheduled ||
         _zoomMoveInFlight ||
         _userLocationAnimation != null ||
@@ -994,8 +964,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _followingCameraScheduled = false;
       if (!mounted) return;
-      unawaited(_syncFollowingCamera(durationSeconds: 0));
+      unawaited(_syncFollowingCamera(durationSeconds: durationSeconds));
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _resetMyLocationCameraMode() {
@@ -1004,47 +975,331 @@ class _MapScreenState extends ConsumerState<MapScreen>
     setState(() => _myLocationCameraMode = MyLocationCameraMode.free);
   }
 
-  Future<Uint8List> _buildNavArrowBitmap() async {
-    const size = 80.0;
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
+  double _navigationHeading(NavigationData nav) => nav.hasMoved
+      ? nav.heading
+      : _deviceHeading ?? _validUserHeading(_userPosition) ?? 0;
 
-    // Drop shadow
-    canvas.drawPath(
-      Path()
-        ..moveTo(size / 2, 4)
-        ..lineTo(size * 0.78, size * 0.72)
-        ..lineTo(size / 2, size * 0.56)
-        ..lineTo(size * 0.22, size * 0.72)
-        ..close(),
-      Paint()
-        ..color = const Color(0x44000000)
-        ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 4),
+  EdgeInsets _navigationMargins() {
+    final height = MediaQuery.sizeOf(context).height;
+    return EdgeInsets.fromLTRB(
+      22,
+      math.min(_navigationHeaderHeight + 104, height * 0.38),
+      22,
+      math.min(_navigationPanelHeight + 34, height * 0.28),
     );
+  }
 
-    // Arrow fill
-    final arrowPath = Path()
-      ..moveTo(size / 2, 4)
-      ..lineTo(size * 0.78, size * 0.72)
-      ..lineTo(size / 2, size * 0.56)
-      ..lineTo(size * 0.22, size * 0.72)
-      ..close();
-    canvas.drawPath(arrowPath, Paint()..color = AppColors.primary);
+  void _scheduleNavigationCamera({double seconds = 0.44}) {
+    if (_navigationFrameScheduled ||
+        !_navigationFollowing ||
+        (_navigationCameraTransition?.isActive ?? false)) {
+      return;
+    }
+    _navigationFrameScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _navigationFrameScheduled = false;
+      if (mounted) unawaited(_moveNavigationCamera(seconds: seconds));
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
-    // White outline for contrast
-    canvas.drawPath(
-      arrowPath,
-      Paint()
-        ..color = Colors.white
-        ..style = ui.PaintingStyle.stroke
-        ..strokeWidth = 2.5
-        ..strokeJoin = ui.StrokeJoin.round,
+  Future<bool>? _moveNavigationCamera({
+    double seconds = 0.44,
+    bool recenter = false,
+  }) {
+    final nav = ref.read(navigationProvider);
+    if (nav == null ||
+        !_navigationFollowing ||
+        (!recenter && (_navigationCameraTransition?.isActive ?? false))) {
+      return null;
+    }
+    final heading = _navigationHeadingUp ? _navigationHeading(nav) : 0.0;
+    final target = nav.currentPosition;
+    final margins = _navigationMargins();
+    Future<bool>? nativeMove;
+    if (kIsWeb) {
+      final departureDistance = nav.distanceToRouteStart;
+      _webMapController.follow(
+        target.latitude,
+        target.longitude,
+        departureDistance == null
+            ? _myLocationZoom
+            : navigationDepartureZoom(
+                normalZoom: _myLocationZoom,
+                latitude: target.latitude,
+                distanceMeters: departureDistance,
+                viewportShortSide: MediaQuery.sizeOf(context).shortestSide,
+              ),
+        heading,
+        top: margins.top,
+        right: margins.right,
+        bottom: margins.bottom,
+        left: margins.left,
+        durationSeconds: seconds,
+      );
+    } else {
+      nativeMove = _mapController?.moveCamera(
+        CameraUpdate.newCameraPosition(
+          CameraPosition(
+            target: target,
+            zoom: _myLocationZoom,
+            azimuth: heading,
+            tilt: 0,
+          ),
+        ),
+        animation: MapAnimation(duration: seconds),
+      );
+    }
+    if (recenter) {
+      _navigationCameraTransition?.cancel();
+      _navigationCameraTransition = Timer(
+        Duration(milliseconds: (seconds * 1000).round()),
+        _scheduleNavigationCamera,
+      );
+    }
+    return nativeMove;
+  }
+
+  void _pauseNavigationFollow({required bool finished}) {
+    if (ref.read(navigationProvider) == null) return;
+    _navigationFollowTimer?.cancel();
+    _navigationCameraTransition?.cancel();
+    if (_navigationFollowing) {
+      setState(() => _navigationFollowing = false);
+    }
+    if (finished) {
+      _navigationFollowTimer = Timer(const Duration(seconds: 7), () {
+        if (mounted && ref.read(navigationProvider) != null) {
+          _resumeNavigationFollow();
+        }
+      });
+    }
+  }
+
+  void _resumeNavigationFollow() {
+    _navigationFollowTimer?.cancel();
+    if (!_navigationFollowing) setState(() => _navigationFollowing = true);
+    unawaited(_moveNavigationCamera(seconds: 0.9, recenter: true));
+  }
+
+  void _animateNavigationMarker(
+    Point target,
+    List<Point> routePath,
+    CursorForecast? forecast,
+  ) {
+    final start = _navigationMarkerPoint ?? target;
+    _navigationMarkerAnimation?.dispose();
+    _navigationMarkerAnimation = null;
+    _navigationMarkerPoint ??= target;
+    final resumed = forecast == null
+        ? null
+        : resumeCursorForecast(forecast, start);
+    final approachMs = start == target || resumed?.path.first == start
+        ? 0
+        : 280;
+    final forecastMs = resumed?.duration.inMilliseconds ?? 0;
+    final totalMs = approachMs + forecastMs;
+    if (totalMs == 0) return;
+    final animation = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: totalMs),
     );
+    _navigationMarkerAnimation = animation;
+    final path = routePath.isEmpty
+        ? [start, target]
+        : [start, ...routePath.skip(1)];
+    animation.addListener(() {
+      final elapsedMs = totalMs * animation.value;
+      if (elapsedMs < approachMs) {
+        _navigationMarkerPoint = routeFromProgress(
+          path,
+          elapsedMs / approachMs,
+        ).first;
+      } else {
+        _navigationMarkerPoint = forecastMs == 0
+            ? target
+            : routeFromProgress(
+                resumed!.path,
+                (elapsedMs - approachMs) / forecastMs,
+              ).first;
+      }
+      _dynamicMapRevision.value++;
+    });
+    animation.forward();
+  }
 
-    final picture = recorder.endRecording();
-    final image = await picture.toImage(size.toInt(), size.toInt());
-    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-    return byteData!.buffer.asUint8List();
+  void _animateNavigationHeading(double target) {
+    if (_navigationHeadingTarget == target) return;
+    _navigationHeadingTarget = target;
+    final animation = _navigationHeadingAnimation ??=
+        AnimationController.unbounded(vsync: this, value: target)
+          ..addListener(() => _dynamicMapRevision.value++);
+    final delta = shortestLongitudeDelta(animation.value, target);
+    if (delta == 0) return;
+    animation.animateTo(
+      animation.value + delta,
+      duration: const Duration(milliseconds: 150),
+      curve: Curves.easeOut,
+    );
+  }
+
+  bool _updateManeuverZoom(double zoom) {
+    if (zoom == _maneuverCameraZoom) return false;
+    if (!kIsWeb && (zoom - _maneuverCameraZoom).abs() >= 0.25) {
+      _nativeManeuverGeometryGeneration++;
+    }
+    _maneuverCameraZoom = zoom;
+    return true;
+  }
+
+  Point _maneuverViewportCenter(Point point) => Point(
+    latitude: (point.latitude * 1000).roundToDouble() / 1000,
+    longitude: (point.longitude * 1000).roundToDouble() / 1000,
+  );
+
+  bool _showManeuvers(NavigationData? navigation, double viewportWidth) {
+    if (navigation == null || _initialNativeManeuverCamera != null) {
+      return false;
+    }
+    final latitude = (_lastCameraTarget ?? navigation.currentPosition).latitude;
+    final groundSpan =
+        viewportWidth *
+        NavigationMapStyle.metersPerLogicalPixel(latitude, _maneuverCameraZoom);
+    return _maneuversVisible = NavigationMapStyle.showManeuvers(
+      groundSpan * _nativeManeuverScaleCorrection,
+      wasVisible: _maneuversVisible,
+    );
+  }
+
+  Future<void> _sampleNativeManeuverSpan() async {
+    final controller = _mapController;
+    final target = _lastCameraTarget;
+    if (controller == null || target == null) {
+      return;
+    }
+    if (_maneuverSpanSamplePending) {
+      _maneuverSpanNeedsSample = true;
+      return;
+    }
+    final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    final width = size.width - padding.horizontal;
+    final height = size.height - padding.vertical;
+    final zoom = _maneuverCameraZoom;
+    final nominalSpan =
+        width * NavigationMapStyle.metersPerLogicalPixel(target.latitude, zoom);
+    // At very wide scales the two screen edges can wrap around the globe.
+    // Only measure when the projection could affect visibility.
+    if (nominalSpan < NavigationMapStyle.maneuverShowSpanMeters / 3 ||
+        nominalSpan > NavigationMapStyle.maneuverHideSpanMeters * 3) {
+      return;
+    }
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final midY = height * dpr / 2;
+    _maneuverSpanSamplePending = true;
+    try {
+      final edges = await Future.wait([
+        controller.getPoint(ScreenPoint(x: 0, y: midY)),
+        controller.getPoint(ScreenPoint(x: width * dpr - 1, y: midY)),
+      ]);
+      if (!mounted ||
+          controller != _mapController ||
+          zoom != _maneuverCameraZoom) {
+        return;
+      }
+      final navigation = ref.read(navigationProvider);
+      final [left, right] = edges;
+      if (navigation == null || left == null || right == null) return;
+      final correction = navDistanceM(left, right) / nominalSpan;
+      if (!correction.isFinite || correction <= 0) return;
+      _nativeManeuverScaleCorrection = correction;
+      final wasVisible = _maneuversVisible;
+      if (_showManeuvers(navigation, width) != wasVisible) {
+        _dynamicMapRevision.value++;
+      }
+    } on PlatformException {
+      // The map view can detach while its projection request is in flight.
+    } finally {
+      _maneuverSpanSamplePending = false;
+      if (_maneuverSpanNeedsSample && mounted) {
+        _maneuverSpanNeedsSample = false;
+        if (ref.read(navigationProvider) != null) {
+          unawaited(_sampleNativeManeuverSpan());
+        }
+      }
+    }
+  }
+
+  List<RouteManeuverArrow> _maneuverArrows(
+    NavigationData? navigation,
+    Size viewport,
+  ) {
+    final route = navigation?.preparedRoute;
+    final match = navigation?.routeMatch;
+    if (route == null || match == null || navigation!.isOffRoute) {
+      return const [];
+    }
+    final near = _maneuverViewportCenter(
+      _lastCameraTarget ?? navigation.currentPosition,
+    );
+    final input = (
+      route: route,
+      maneuverIndex: route.firstUpcomingManeuverIndex(match),
+      zoom: _maneuverZoomStep,
+      near: near,
+      viewport: viewport,
+    );
+    if (input != _cachedManeuverInput) {
+      final previous = _cachedManeuverInput;
+      _cachedManeuverInput = input;
+      final zoom = input.zoom / _maneuverZoomStepsPerLevel;
+      final metersPerPixel = NavigationMapStyle.metersPerLogicalPixel(
+        near.latitude,
+        zoom,
+      );
+      final candidates = route.maneuverCandidates(
+        match,
+        zoom,
+        near: near,
+        // Include margin for tilt, arrow extent and the rounded camera center.
+        radiusMeters: viewport.longestSide * metersPerPixel * 1.5 + 150,
+      );
+      if (kIsWeb) {
+        if (previous?.route != route ||
+            previous?.maneuverIndex != input.maneuverIndex) {
+          _cachedManeuvers = const [];
+        }
+        final pending = candidates.iterator;
+        final arrows = <RouteManeuverArrow>[];
+        void prepare(Duration _) {
+          if (!mounted ||
+              _cachedManeuverInput != input ||
+              ref.read(navigationProvider)?.preparedRoute != route) {
+            return;
+          }
+          final budget = Stopwatch()..start();
+          do {
+            if (!pending.moveNext()) {
+              if (!listEquals(_cachedManeuvers, arrows)) {
+                _cachedManeuvers = arrows;
+                _webManeuversRevision.value++;
+              }
+              return;
+            }
+            if (pending.current case final arrow?) arrows.add(arrow);
+          } while (budget.elapsedMicroseconds < 4000);
+          WidgetsBinding.instance.addPostFrameCallback(prepare);
+          WidgetsBinding.instance.ensureVisualUpdate();
+        }
+
+        WidgetsBinding.instance.addPostFrameCallback(prepare);
+      } else {
+        _cachedManeuvers = candidates.whereType<RouteManeuverArrow>().toList(
+          growable: false,
+        );
+      }
+    }
+    return _cachedManeuvers;
   }
 
   void _onCameraPositionChanged(
@@ -1055,11 +1310,29 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final previousZoomBucket = parkingClusterZoomBucket(_currentZoom);
     final nextZoomBucket = parkingClusterZoomBucket(position.zoom);
     final previousAzimuth = _currentAzimuth;
+    final previousTarget = _lastCameraTarget;
     _lastCameraTarget = position.target;
     _currentZoom = position.zoom;
+    final maneuverZoomChanged = _updateManeuverZoom(position.zoom);
     _currentTilt = position.tilt;
     _currentAzimuth = position.azimuth;
     _compassAzimuth.value = position.azimuth;
+    final navigation = ref.read(navigationProvider);
+    if (navigation != null) {
+      unawaited(_sampleNativeManeuverSpan());
+      if (reason == CameraUpdateReason.gestures) {
+        _pauseNavigationFollow(finished: cameraUpdateFinished);
+      }
+      if (maneuverZoomChanged ||
+          previousTarget == null ||
+          _maneuverViewportCenter(previousTarget) !=
+              _maneuverViewportCenter(position.target) ||
+          (_navigationFollowing &&
+              _navigationHeadingUp &&
+              (position.azimuth - previousAzimuth).abs() > 0.01)) {
+        _dynamicMapRevision.value++;
+      }
+    }
     final nextLocationMode = locationCameraModeAfterMapCameraUpdate(
       mode: _myLocationCameraMode,
       userGesture: reason == CameraUpdateReason.gestures,
@@ -1153,20 +1426,30 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   Future<void> _openAdjacentCandidate(int delta) async {
+    if (_parkingDetailsLoading) return;
     final zoneId = ref.read(parkingSearchProvider.notifier).showAdjacent(delta);
     if (zoneId != null) await _selectSearchCandidate(zoneId);
   }
 
   Future<Zone?> _selectSearchCandidate(int zoneId, {Zone? knownZone}) async {
-    if (_parkingDetailsLoading) return null;
+    final generation = ++_parkingDetailsGeneration;
     var zone = knownZone ?? _resultZonesById[zoneId] ?? _zonesById[zoneId];
     if (zone == null) {
+      final search = ref.read(parkingSearchProvider.notifier);
+      if (!search.showDetails(zoneId)) return null;
       setState(() => _parkingDetailsLoading = true);
       try {
         zone = await ref.read(zonesRepositoryProvider).getZoneDetails(zoneId);
+        if (!mounted ||
+            generation != _parkingDetailsGeneration ||
+            ref.read(parkingSearchProvider).selectedZoneId != zoneId) {
+          return null;
+        }
       } catch (error, stackTrace) {
-        if (mounted) {
-          ref.read(parkingSearchProvider.notifier).backToResults();
+        if (mounted &&
+            generation == _parkingDetailsGeneration &&
+            ref.read(parkingSearchProvider).selectedZoneId == zoneId) {
+          search.backToResults();
           showErrorSnackBar(
             context,
             ref.read(l10nProvider).errorLoadingZones,
@@ -1178,8 +1461,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
         }
         return null;
       } finally {
-        if (mounted) setState(() => _parkingDetailsLoading = false);
+        if (mounted && generation == _parkingDetailsGeneration) {
+          setState(() => _parkingDetailsLoading = false);
+        }
       }
+    } else if (_parkingDetailsLoading) {
+      setState(() => _parkingDetailsLoading = false);
     }
     if (!mounted) return null;
     _resultZonesById[zone.zoneId] = zone;
@@ -1480,15 +1767,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final visibleRegion = await _mapController!.getVisibleRegion();
       final bottomLeft = visibleRegion.bottomLeft;
       final topRight = visibleRegion.topRight;
-      final nextBounds = (
-        west: bottomLeft.longitude,
-        south: bottomLeft.latitude,
-        east: topRight.longitude,
-        north: topRight.latitude,
-      );
-      if (_nativeVisibleBounds != nextBounds && mounted) {
-        setState(() => _nativeVisibleBounds = nextBounds);
-      }
       final dLon = (topRight.longitude - bottomLeft.longitude) * 0.5;
       final dLat = (topRight.latitude - bottomLeft.latitude) * 0.5;
       final bbox = _expandedBboxString(
@@ -1524,19 +1802,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     return '${fixed(west)},${fixed(south)},${fixed(east)},${fixed(north)}';
   }
 
-  List<Zone> _zonesInsideNativeViewport(List<Zone> zones) {
-    final bounds = _nativeVisibleBounds;
-    if (bounds == null) return zones;
-    if (identical(_cachedViewportZonesSource, zones) &&
-        _cachedViewportBounds == bounds) {
-      return _cachedViewportZones;
-    }
-    _cachedViewportZonesSource = zones;
-    _cachedViewportBounds = bounds;
-    _cachedViewportZones = zones;
-    return _cachedViewportZones;
-  }
-
   Future<void> _fetchWebZones(WebMapCamera camera) async {
     if ((camera.east - camera.west).abs() < 0.000001 ||
         (camera.north - camera.south).abs() < 0.000001) {
@@ -1560,13 +1825,26 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void _onWebCameraChanged(WebMapCamera camera) {
     final previousZoomBucket = parkingClusterZoomBucket(_currentZoom);
     final nextZoomBucket = parkingClusterZoomBucket(camera.zoom);
-    _lastCameraTarget = Point(
+    final previousTarget = _lastCameraTarget;
+    final target = Point(
       latitude: camera.latitude,
       longitude: camera.longitude,
     );
+    _lastCameraTarget = target;
     _currentZoom = camera.zoom;
+    final maneuverZoomChanged = _updateManeuverZoom(camera.zoom);
+    final navigationActive = ref.read(navigationProvider) != null;
+    final maneuverViewportChanged =
+        navigationActive &&
+        (maneuverZoomChanged ||
+            previousTarget == null ||
+            _maneuverViewportCenter(previousTarget) !=
+                _maneuverViewportCenter(target));
     _currentAzimuth = camera.azimuth;
     _compassAzimuth.value = camera.azimuth;
+    if (camera.userGesture && ref.read(navigationProvider) != null) {
+      _pauseNavigationFollow(finished: camera.cameraUpdateFinished);
+    }
     final nextLocationMode = locationCameraModeAfterMapCameraUpdate(
       mode: _myLocationCameraMode,
       userGesture: camera.userGesture,
@@ -1581,7 +1859,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final showCompass =
         !isMapNorthUp(camera.azimuth) ||
         (!camera.cameraUpdateFinished && _showCompass);
-    if (previousZoomBucket != nextZoomBucket ||
+    if (maneuverViewportChanged ||
+        previousZoomBucket != nextZoomBucket ||
         showCompass != _showCompass ||
         nextLocationMode != _myLocationCameraMode) {
       setState(() {
@@ -1598,44 +1877,74 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  Future<Position?> _getCurrentPosition({bool showDeniedDialog = true}) async {
+  Future<Position?> _getCurrentPosition({
+    required double maximumAccuracy,
+    required VoidCallback onRetry,
+  }) async {
     try {
       final pos = await ref
           .read(preferredLocationServiceProvider)
-          .getCurrentPosition();
+          .acquirePosition(
+            maximumAccuracy: maximumAccuracy,
+            current: _userPosition,
+          );
+      if (!mounted) return null;
       _applyUserPosition(
         pos,
         freshness: isUserPositionFresh(pos, DateTime.now())
             ? UserLocationFreshness.current
             : UserLocationFreshness.stale,
       );
-      return pos;
-    } catch (error, stackTrace) {
-      _markUserPositionStale();
+      _startLocationTracking();
+      final latest = _userPosition;
+      return latest != null &&
+              latest.timestamp.isAfter(pos.timestamp) &&
+              latest.accuracy <= maximumAccuracy &&
+              LocationAccuracyPolicy.isRecent(latest, DateTime.now())
+          ? latest
+          : pos;
+    } catch (error) {
+      if (!mounted) return null;
+      final s = ref.read(l10nProvider);
       if (error is PermissionDeniedException) {
-        if (showDeniedDialog) _showLocationDeniedDialog();
-      } else if (showDeniedDialog && mounted) {
+        _markUserPositionStale();
+        _showLocationDeniedDialog();
+      } else if (error is LocationServiceDisabledException) {
+        _markUserPositionStale();
+        _showLocationDeniedDialog(servicesDisabled: true);
+      } else {
+        if (error is InsufficientLocationAccuracy) {
+          _applyUserPosition(
+            error.best,
+            freshness: UserLocationFreshness.current,
+          );
+        } else {
+          _markUserPositionStale();
+        }
         showErrorSnackBar(
           context,
-          ref.read(l10nProvider).unknownError,
-          error: error,
-          stackTrace: stackTrace,
-          s: ref.read(l10nProvider),
-          onRetry: _goToMyLocation,
+          error is InsufficientLocationAccuracy
+              ? s.insufficientLocationAccuracy
+              : s.currentLocationUnavailable,
+          s: s,
+          onRetry: onRetry,
         );
       }
       return null;
     }
   }
 
-  Future<Point?> _routingOrigin() async {
-    final position = await _getCurrentPosition(showDeniedDialog: !kIsWeb);
-    if (position != null) {
-      return Point(latitude: position.latitude, longitude: position.longitude);
-    }
-    if (!kIsWeb) return null;
-    return _lastCameraTarget ??
-        const Point(latitude: 61.789114, longitude: 34.359757);
+  Future<Point?> _routingOrigin({
+    double maximumAccuracy = LocationAccuracyPolicy.routePreview,
+    required VoidCallback onRetry,
+  }) async {
+    final position = await _getCurrentPosition(
+      maximumAccuracy: maximumAccuracy,
+      onRetry: onRetry,
+    );
+    return position == null
+        ? null
+        : Point(latitude: position.latitude, longitude: position.longitude);
   }
 
   EdgeInsets _getCurrentMapMargins() {
@@ -1693,45 +2002,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   Future<void> _goToMyLocation() async {
-    final navigation = kIsWeb ? ref.read(navigationProvider) : null;
-    if (navigation != null) {
-      final margins = _getCurrentMapMargins();
-      if (mounted) {
-        setState(() => _myLocationCameraMode = MyLocationCameraMode.centered);
+    if (ref.read(navigationProvider) != null) {
+      if (kIsWeb) _webMapController.requestHeading();
+      if (_navigationFollowing) {
+        setState(() => _navigationHeadingUp = !_navigationHeadingUp);
+        if (!kIsWeb) _dynamicMapRevision.value++;
       }
-      _webMapController.follow(
-        navigation.currentPosition.latitude,
-        navigation.currentPosition.longitude,
-        _currentZoom,
-        navigation.heading,
-        top: margins.top,
-        right: margins.right,
-        bottom: margins.bottom,
-        left: margins.left,
-        durationSeconds: 0.6,
-      );
+      _resumeNavigationFollow();
       return;
     }
 
-    Position? pos;
-    if (_usesManagedAndroidLocation) {
-      pos = _userPosition;
-      if (pos != null) {
-        final generation = _locationTrackingGeneration;
-        if (generation == 0 || !_androidLocationTrackingStarted) {
-          unawaited(_startAndroidLocationTracking(restart: true));
-        }
-      } else {
-        if (!_androidLocationTrackingStarted) {
-          await _startAndroidLocationTracking(restart: true);
-          pos = _userPosition;
-        }
-        pos ??= await _getCurrentPosition();
-      }
-    } else {
-      pos = await _getCurrentPosition();
-    }
-    if (pos == null) return;
+    final pos = await _getCurrentPosition(
+      maximumAccuracy: LocationAccuracyPolicy.mapCenter,
+      onRetry: _goToMyLocation,
+    );
+    if (!mounted || pos == null) return;
+    _startLocationTracking();
 
     final margins = _getCurrentMapMargins();
     final target =
@@ -1795,6 +2081,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   Future<void> _resetNorth() async {
+    if (ref.read(navigationProvider) != null) {
+      setState(() => _navigationHeadingUp = false);
+      _resumeNavigationFollow();
+      return;
+    }
     if (kIsWeb) {
       _webMapController.resetNorth();
       return;
@@ -1821,6 +2112,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       delta: delta,
     );
     if ((targetZoom - baseZoom).abs() < 0.001) return;
+    _pauseNavigationFollow(finished: false);
     _queuedZoomTarget = targetZoom;
     _queuedZoomDurationSeconds = durationSeconds;
     await _drainQueuedZoom();
@@ -1846,6 +2138,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       if (mounted && _queuedZoomTarget != null) {
         unawaited(_drainQueuedZoom());
       } else if (mounted) {
+        _pauseNavigationFollow(finished: true);
         _scheduleFollowingCamera();
       }
     }
@@ -1907,15 +2200,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  void _showLocationDeniedDialog() {
+  void _showLocationDeniedDialog({bool servicesDisabled = false}) {
     final s = ref.read(l10nProvider);
     showDialog(
       context: context,
       builder: (_) => PointerInterceptor(
         intercepting: kIsWeb,
         child: AlertDialog(
-          title: Text(s.locationPermissionDenied),
-          content: Text(s.locationPermissionReason),
+          title: Text(
+            servicesDisabled
+                ? s.locationServicesDisabled
+                : s.locationPermissionDenied,
+          ),
+          content: servicesDisabled ? null : Text(s.locationPermissionReason),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
@@ -1925,7 +2222,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
               FilledButton(
                 onPressed: () {
                   Navigator.pop(context);
-                  Geolocator.openAppSettings();
+                  if (servicesDisabled) {
+                    Geolocator.openLocationSettings();
+                  } else {
+                    Geolocator.openAppSettings();
+                  }
                 },
                 child: Text(s.settings),
               ),
@@ -1962,10 +2263,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   Future<void> _findParking() async {
-    final origin = await _routingOrigin();
-    if (origin == null) return;
+    if (_parkingLocationLoading) return;
+    setState(() => _parkingLocationLoading = true);
+    Point? origin;
+    try {
+      origin = await _routingOrigin(
+        maximumAccuracy: LocationAccuracyPolicy.parking,
+        onRetry: _findParking,
+      );
+    } finally {
+      if (mounted) setState(() => _parkingLocationLoading = false);
+    }
+    if (!mounted || origin == null) return;
     setState(() {
       _routePolyline = null;
+      _setPreviewTraffic(null, null);
       _routeDurationSeconds = 0;
       _routeDistanceMeters = 0;
       _activeRouteZoneId = null;
@@ -2008,6 +2320,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
       return previous;
     }
     _canonicalMapZones = zones;
+    _zonesById = {
+      for (final zone in zones)
+        if (zone.geometry.length >= 3) zone.zoneId: zone,
+    };
     return zones;
   }
 
@@ -2205,21 +2521,30 @@ class _MapScreenState extends ConsumerState<MapScreen>
     Point origin,
     Point target,
   ) async {
+    final route = await _requestYandexRoute(origin, target);
+    if (!mounted || route == null || route.points.length < 2) return null;
+    _lastRequestedRoute = route;
+    return (
+      points: route.points,
+      distanceMeters: route.distanceMeters.round(),
+      durationSeconds: route.durationSeconds.round(),
+    );
+  }
+
+  Future<YandexRoute?> _requestYandexRoute(
+    Point origin,
+    Point target, {
+    bool enrichment = false,
+  }) async {
     if (kIsWeb) {
-      final route = await requestYandexWebRoute(
+      return requestYandexWebRoute(
         fromLatitude: origin.latitude,
         fromLongitude: origin.longitude,
         toLatitude: target.latitude,
         toLongitude: target.longitude,
       );
-      if (route == null || route.points.length < 2) return null;
-      return (
-        points: route.points,
-        distanceMeters: route.distanceMeters.round(),
-        durationSeconds: route.durationSeconds.round(),
-      );
     }
-    await _drivingSession?.close();
+    if (!enrichment) await _drivingSession?.close();
     final request = YandexDriving.requestRoutes(
       points: [
         RequestPoint(
@@ -2233,21 +2558,90 @@ class _MapScreenState extends ConsumerState<MapScreen>
       ],
       drivingOptions: const DrivingOptions(routesCount: 1),
     );
-    _drivingSession = request.session;
+    if (!enrichment) _drivingSession = request.session;
     try {
-      final response = await request.result;
+      final response = await request.result.timeout(
+        const Duration(seconds: 10),
+      );
       final route = response.routes?.firstOrNull;
       if (route == null || route.geometry.length < 2) return null;
-      return (
-        points: route.geometry,
-        distanceMeters: (route.metadata.weight.distance.value ?? 0).round(),
-        durationSeconds: (route.metadata.weight.timeWithTraffic.value ?? 0)
-            .round(),
-      );
+      return YandexRoute.fromMapKit(route);
     } finally {
       await request.session.close();
       if (identical(_drivingSession, request.session)) {
         _drivingSession = null;
+      }
+    }
+  }
+
+  List<RouteTraffic> _trafficForGeometry(
+    YandexRoute source,
+    List<Point> points,
+  ) {
+    if (source.traffic.length != source.points.length - 1 ||
+        !source.traffic.any((level) => level != RouteTraffic.unknown)) {
+      return const [];
+    }
+    if (listEquals(source.points, points)) return source.traffic;
+    return PreparedRoute(
+      source.points,
+      traffic: source.traffic,
+    ).trafficAlong(points);
+  }
+
+  void _setPreviewTraffic(List<Point>? points, YandexRoute? source) {
+    _previewTraffic = points == null || source == null
+        ? const []
+        : _trafficForGeometry(source, points);
+    _previewManeuvers = points == null || source == null
+        ? const []
+        : _maneuversForGeometry(source, points);
+    _previewLines =
+        points == null ||
+            !_previewTraffic.any((level) => level != RouteTraffic.unknown)
+        ? const []
+        : PreparedRoute(points, traffic: _previewTraffic).fullLines;
+    _previewMetadata =
+        points != null && source != null && _isSameRouteGeometry(source, points)
+        ? source
+        : null;
+  }
+
+  bool _isSameRouteGeometry(YandexRoute source, List<Point> points) =>
+      listEquals(source.points, points) ||
+      listEquals(source.originalPoints, points);
+
+  List<double> _maneuversForGeometry(YandexRoute source, List<Point> points) =>
+      listEquals(source.points, points)
+      ? source.maneuverPositions
+      : PreparedRoute(
+          source.points,
+        ).maneuversAlong(source.maneuverPositions, points);
+
+  Future<void> _loadPreviewTraffic(List<Point> points) async {
+    final response = _requestYandexRoute(
+      points.first,
+      points.last,
+      enrichment: true,
+    );
+    _previewTrafficRequest = (points: points, response: response);
+    try {
+      final source = await response;
+      if (!mounted ||
+          source == null ||
+          !identical(_routePolyline, points) ||
+          ref.read(navigationProvider) != null ||
+          !ref
+              .read(routingProvider)
+              .maybeWhen(routePreview: (_) => true, orElse: () => false)) {
+        return;
+      }
+      setState(() => _setPreviewTraffic(points, source));
+    } catch (_) {
+      // Keep the selected geometry when traffic data cannot be loaded.
+    } finally {
+      if (identical(_previewTrafficRequest?.response, response)) {
+        _previewTrafficRequest = null;
       }
     }
   }
@@ -2259,7 +2653,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }) async {
     if (mounted) setState(() => _routeBuilding = true);
     try {
-      final origin = await _routingOrigin();
+      final origin = await _routingOrigin(
+        onRetry: () => _buildRouteForZone(
+          zoneId,
+          candidate: candidate,
+          knownZone: knownZone,
+        ),
+      );
+      if (!mounted) return;
       if (origin == null) {
         ref.read(parkingSearchProvider.notifier).backToResults();
         return;
@@ -2326,7 +2727,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (_routeBuilding) return;
     if (mounted) setState(() => _routeBuilding = true);
     try {
-      final origin = await _routingOrigin();
+      final origin = await _routingOrigin(
+        onRetry: () => _buildRouteForDestination(destination),
+      );
       if (origin == null) return;
       final target = Point(
         latitude: destination.latitude,
@@ -2358,97 +2761,89 @@ class _MapScreenState extends ConsumerState<MapScreen>
     required double toLat,
     required double toLon,
   }) async {
-    if (!mounted) return;
+    if (!mounted || _navBuilding) return;
+    if (kIsWeb) _webMapController.requestHeading();
+    final previewAtStart = ref.read(routingProvider);
     setState(() => _navBuilding = true);
     try {
-      final origin = await _routingOrigin();
-      if (origin == null) return;
-
-      if (kIsWeb) {
-        _webMapController.move(origin.latitude, origin.longitude, 17);
-      } else {
-        await _mapController?.moveCamera(
-          CameraUpdate.newCameraPosition(
-            CameraPosition(target: origin, zoom: 17, tilt: 40),
-          ),
-          animation: const MapAnimation(duration: 0.8),
-        );
+      final fix = await _getCurrentPosition(
+        maximumAccuracy: LocationAccuracyPolicy.navigationStart,
+        onRetry: () =>
+            _startInAppNavigation(zoneId: zoneId, toLat: toLat, toLon: toLon),
+      );
+      if (!mounted ||
+          fix == null ||
+          (kIsWeb && !identical(ref.read(routingProvider), previewAtStart))) {
+        return;
       }
+      final origin = Point(latitude: fix.latitude, longitude: fix.longitude);
+      final target = Point(latitude: toLat, longitude: toLon);
+      var route = _routePolyline;
+      var totalSeconds = _routeDurationSeconds;
+      var totalMeters = _routeDistanceMeters;
+      var traffic = _previewTraffic;
+      var maneuverPositions = _previewManeuvers;
+      var metadata = _previewMetadata;
+      final pending = _previewTrafficRequest;
+      final previewResponse = identical(pending?.points, route)
+          ? pending?.response
+          : null;
 
-      List<Point> route;
-      double totalSeconds = _routeDurationSeconds;
-      double totalMeters = _routeDistanceMeters;
-
-      if (_routePolyline != null && _routePolyline!.length >= 2) {
-        route = _routePolyline!;
-      } else {
-        if (kIsWeb) {
-          final webRoute = await requestYandexWebRoute(
-            fromLatitude: origin.latitude,
-            fromLongitude: origin.longitude,
-            toLatitude: toLat,
-            toLongitude: toLon,
-          );
-          if (webRoute == null || webRoute.points.length < 2) {
-            if (mounted) {
-              showErrorSnackBar(
-                context,
-                ref.read(l10nProvider).errorCreatingRoute,
-                s: ref.read(l10nProvider),
-              );
-            }
-            return;
-          }
-          if (!mounted) return;
-          route = webRoute.points;
-          totalSeconds = webRoute.durationSeconds;
-          totalMeters = webRoute.distanceMeters;
-        } else {
-          await _drivingSession?.close();
-          final rws = YandexDriving.requestRoutes(
-            points: [
-              RequestPoint(
-                point: origin,
-                requestPointType: RequestPointType.wayPoint,
-              ),
-              RequestPoint(
-                point: Point(latitude: toLat, longitude: toLon),
-                requestPointType: RequestPointType.wayPoint,
-              ),
-            ],
-            drivingOptions: const DrivingOptions(routesCount: 1),
-          );
-          _drivingSession = rws.session;
-          final result = await rws.result;
-          await rws.session.close();
-          _drivingSession = null;
-          final dr = result.routes?.firstOrNull;
-          if (dr == null) {
-            throw StateError('Yandex MapKit did not return a route');
-          }
-          if (!mounted) return;
-          route = dr.geometry;
-          totalSeconds = dr.metadata.weight.timeWithTraffic.value ?? 0;
-          totalMeters = dr.metadata.weight.distance.value ?? 0;
+      if (route == null || route.length < 2) {
+        final geometry = await _requestRouteGeometry(origin, target);
+        if (!mounted ||
+            (kIsWeb && !identical(ref.read(routingProvider), previewAtStart))) {
+          return;
         }
-        setState(() => _routePolyline = route);
+        if (geometry == null) {
+          throw StateError('The routing service returned no driving route');
+        }
+        route = geometry.points;
+        totalSeconds = geometry.durationSeconds.toDouble();
+        totalMeters = geometry.distanceMeters.toDouble();
+        metadata = _lastRequestedRoute;
+      }
+      if (metadata != null && _isSameRouteGeometry(metadata, route)) {
+        route = metadata.points;
+        traffic = _trafficForGeometry(metadata, route);
+        maneuverPositions = metadata.maneuverPositions;
+      } else {
+        metadata = null;
       }
 
-      await ref
-          .read(navigationProvider.notifier)
-          .startNavigation(
-            zoneId: zoneId,
-            route: route,
-            initialPosition: origin,
-            totalSeconds: totalSeconds,
-            totalMeters: totalMeters,
-            destLat: toLat,
-            destLon: toLon,
-            s: ref.read(l10nProvider),
+      _routeFitGeneration++;
+      _startLocationTracking();
+      final notifier = ref.read(navigationProvider.notifier);
+      await notifier.startNavigation(
+        zoneId: zoneId,
+        route: route,
+        traffic: traffic,
+        maneuverPositions: maneuverPositions,
+        firstUTurnIndex: metadata?.firstUTurnIndex,
+        firstUTurnRight: metadata?.firstUTurnRight,
+        initialPosition: origin,
+        initialFixAt: fix.timestamp,
+        requestedOrigin: metadata?.requestedOrigin,
+        totalSeconds: totalSeconds,
+        totalMeters: totalMeters,
+        destLat: toLat,
+        destLon: toLon,
+      );
+      if (!mounted) return;
+      if (!kIsWeb && !traffic.any((level) => level != RouteTraffic.unknown)) {
+        final active = ref.read(navigationProvider)?.route;
+        if (active != null) {
+          unawaited(
+            _loadNavigationTraffic(
+              notifier,
+              active,
+              origin,
+              target,
+              previewResponse: previewResponse,
+            ),
           );
-
-      await _syncNativeUserLayer(visible: false);
-      await _mapController?.toggleTrafficLayer(visible: true);
+        }
+      }
     } catch (e, st) {
       if (mounted) {
         showErrorSnackBar(
@@ -2462,8 +2857,58 @@ class _MapScreenState extends ConsumerState<MapScreen>
         );
       }
     } finally {
-      if (mounted) setState(() => _navBuilding = false);
+      if (mounted) {
+        setState(() => _navBuilding = false);
+      }
     }
+  }
+
+  Future<void> _loadNavigationTraffic(
+    NavigationNotifier notifier,
+    List<Point> active,
+    Point origin,
+    Point target, {
+    Future<YandexRoute?>? previewResponse,
+  }) async {
+    try {
+      final source =
+          await (previewResponse ??
+              _requestYandexRoute(origin, target, enrichment: true));
+      if (!mounted ||
+          source == null ||
+          !identical(ref.read(navigationProvider)?.route, active)) {
+        return;
+      }
+      final sameGeometry = _isSameRouteGeometry(source, active);
+      final splitGeometry = sameGeometry && !listEquals(source.points, active)
+          ? source.points
+          : null;
+      notifier.setRouteMetadata(
+        active,
+        _trafficForGeometry(source, splitGeometry ?? active),
+        firstUTurnIndex: sameGeometry ? source.firstUTurnIndex : null,
+        firstUTurnRight: sameGeometry ? source.firstUTurnRight : null,
+        equivalentGeometry: splitGeometry,
+        maneuverPositions: _maneuversForGeometry(
+          source,
+          splitGeometry ?? active,
+        ),
+      );
+    } catch (_) {
+      // The chosen route remains usable when traffic data is unavailable.
+    }
+  }
+
+  void _toggleMapTheme(bool isDark) {
+    final controller = _mapController;
+    if (controller != null) {
+      unawaited(controller.setNightModeEnabled(!isDark));
+    }
+    unawaited(
+      ref
+          .read(settingsProvider.notifier)
+          .setThemeMode(isDark ? ThemeMode.light : ThemeMode.dark),
+    );
   }
 
   void _showFilters(BuildContext context) {
@@ -2483,15 +2928,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final s = ref.watch(l10nProvider);
     final visibleZones = ref.watch(filteredZonesProvider);
     final zones = _mergeResultZones(visibleZones);
-    final zonesAsync = ref.watch(rawZonesProvider);
+    final isInitialZonesLoading = ref.watch(
+      rawZonesProvider.select((zones) => zones.isLoading && !zones.hasValue),
+    );
     final routingState = ref.watch(routingProvider);
     final destination = ref.watch(destinationProvider);
     final navState = ref.watch(navigationProvider);
     final isNavigating = navState != null;
-    final isRoutingLoading = routingState.maybeWhen(
-      searching: () => true,
-      orElse: () => false,
-    );
+    final isRoutingLoading =
+        _parkingLocationLoading ||
+        routingState.maybeWhen(searching: () => true, orElse: () => false);
     final routePreview = routingState.maybeWhen(
       routePreview: (route) => route,
       orElse: () => null,
@@ -2504,6 +2950,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
         destination: destination,
       );
     }
+    final mapDestinationPoint =
+        navState?.route.lastOrNull ??
+        (destination == null
+            ? routePreviewTarget
+            : Point(
+                latitude: destination.latitude,
+                longitude: destination.longitude,
+              ));
 
     ref.listen(timeSelectorProvider, (_, _) {
       ref.read(rawZonesProvider.notifier).markAvailabilityPending();
@@ -2556,40 +3010,90 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     ref.listen(navigationProvider, (prev, nav) {
       if (nav == null) {
-        if (prev != null && mounted) {
-          setState(() {
-            _routePolyline = null;
-            _routeDurationSeconds = 0;
-            _routeDistanceMeters = 0;
-            _activeRouteZoneId = null;
-          });
+        if (prev == null) return;
+        _navigationFollowTimer?.cancel();
+        _navigationCameraTransition?.cancel();
+        final lastNavigationPoint = _navigationMarkerPoint;
+        _navigationMarkerAnimation?.dispose();
+        _navigationMarkerAnimation = null;
+        _navigationHeadingAnimation?.dispose();
+        _navigationHeadingAnimation = null;
+        _navigationHeadingTarget = null;
+        _navigationMarkerPoint = null;
+        _navigationMotionPath = const [];
+        _cachedManeuverInput = null;
+        _cachedManeuvers = const [];
+        _maneuversVisible = false;
+        _initialNativeManeuverCamera = null;
+        setState(() {
+          _routePolyline = null;
+          _lastRequestedRoute = null;
+          _setPreviewTraffic(null, null);
+          _routeDurationSeconds = 0;
+          _routeDistanceMeters = 0;
+          _activeRouteZoneId = null;
+        });
+        final position = _userPosition;
+        if (!kIsWeb && lastNavigationPoint != null && position != null) {
+          _displayedUserPoint = lastNavigationPoint;
+          _animateDisplayedUserPoint(
+            Point(latitude: position.latitude, longitude: position.longitude),
+          );
         }
-        unawaited(_syncNativeUserLayer(visible: true));
+        unawaited(_mapController?.toggleTrafficLayer(visible: false));
         return;
       }
-      unawaited(_syncNativeUserLayer(visible: false));
-      if (prev?.route != nav.route) {
-        setState(() => _routePolyline = nav.route);
+      if (!kIsWeb) _animateNavigationHeading(_navigationHeading(nav));
+      if (prev?.fixId != nav.fixId ||
+          prev?.currentPosition != nav.currentPosition ||
+          !identical(prev?.route, nav.route)) {
+        _navigationMotionPath = nav.advancedAlongRouteFrom(prev);
+        if (!kIsWeb) {
+          if (prev == null) _navigationMarkerPoint = _displayedUserPoint;
+          _animateNavigationMarker(
+            nav.currentPosition,
+            _navigationMotionPath,
+            nav.cursorForecast,
+          );
+        }
       }
-      _resetMyLocationCameraMode();
-      if (kIsWeb) {
-        _webMapController.move(
-          nav.currentPosition.latitude,
-          nav.currentPosition.longitude,
-          17,
-        );
-        return;
+      if (prev == null) {
+        _navigationFollowing = true;
+        _navigationHeadingUp = true;
+        _resetMyLocationCameraMode();
+        _userLocationAnimation?.dispose();
+        _userLocationAnimation = null;
+        _userLocationAnimationStart = null;
+        _userLocationAnimationEnd = null;
+        if (_userPosition case final position?) {
+          _displayedUserPoint = Point(
+            latitude: position.latitude,
+            longitude: position.longitude,
+          );
+        }
+        unawaited(_mapController?.toggleTrafficLayer(visible: true));
+        // The native renderer can display the preview-scale polygons briefly
+        // after the initial follow camera has zoomed in.
+        final initialCamera = !kIsWeb ? Object() : null;
+        _initialNativeManeuverCamera = initialCamera;
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (!mounted || _initialNativeManeuverCamera != initialCamera) return;
+          try {
+            await _moveNavigationCamera(seconds: 0.8, recenter: true);
+          } finally {
+            if (mounted &&
+                initialCamera != null &&
+                _initialNativeManeuverCamera == initialCamera) {
+              _initialNativeManeuverCamera = null;
+              _dynamicMapRevision.value++;
+            }
+          }
+        });
+      } else if (prev.currentPosition != nav.currentPosition ||
+          prev.heading != nav.heading ||
+          prev.hasMoved != nav.hasMoved) {
+        _scheduleNavigationCamera();
       }
-      _mapController?.moveCamera(
-        CameraUpdate.newCameraPosition(
-          CameraPosition(
-            target: nav.currentPosition,
-            zoom: 17,
-            azimuth: nav.heading,
-            tilt: 40,
-          ),
-        ),
-      );
     });
 
     ref.listen(rawZonesProvider, (_, next) {
@@ -2640,10 +3144,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
       await next.when(
         idle: () async {
           ref.read(navigationProvider.notifier).stop();
-          await _syncNativeUserLayer(visible: true);
           await _mapController?.toggleTrafficLayer(visible: false);
+          if (!mounted || ref.read(routingProvider) != next) return;
           setState(() {
             _routePolyline = null;
+            _setPreviewTraffic(null, null);
             _routeDurationSeconds = 0;
             _routeDistanceMeters = 0;
             _activeRouteZoneId = null;
@@ -2679,8 +3184,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
           }
 
           final polyline = route.routePolyline ?? candidate?.routePolyline;
+          final source = _lastRequestedRoute;
+          final exactSource = listEquals(source?.points, polyline)
+              ? source
+              : null;
           setState(() {
             _routePolyline = polyline;
+            _setPreviewTraffic(polyline, exactSource);
             _routeDurationSeconds =
                 route.routeDurationSeconds?.toDouble() ??
                 candidate?.durationFromOriginSeconds?.toDouble() ??
@@ -2689,6 +3199,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
             _activeRouteZoneId = route.selectedZoneId;
             _standaloneSelectedZone = null;
           });
+          if (!kIsWeb &&
+              exactSource == null &&
+              polyline != null &&
+              polyline.length >= 2) {
+            unawaited(_loadPreviewTraffic(polyline));
+          }
 
           if (calculateRouteBounds(polyline) != null) {
             _scheduleRoutePreviewFit(polyline);
@@ -2722,138 +3238,204 @@ class _MapScreenState extends ConsumerState<MapScreen>
         selectedMapZoneId ?? (routePreview != null ? _activeRouteZoneId : null);
 
     final mapZones = _canonicalizeMapZones(zones);
-    final renderedZones = kIsWeb
-        ? mapZones
-        : _zonesInsideNativeViewport(mapZones);
-    final clustering = kIsWeb
-        ? ParkingClusteringResult(
-            zoom: parkingClusterZoomBucket(_currentZoom),
-            clusters: const [],
-            singletonIds: Set.unmodifiable(
-              renderedZones.map((zone) => zone.zoneId).toSet(),
-            ),
-          )
-        : _clusteringFor(renderedZones);
-    final zoneObjects = _zoneObjectsFor(
-      renderedZones,
-      clustering.singletonIds,
-      candidateIds,
-      selectedMarkerZoneId,
-      Theme.of(context).brightness,
-    );
-    final zoneLabels = _zoneLabelsFor(
-      renderedZones,
-      clustering,
-      candidateIds,
-      selectedMarkerZoneId,
-      Theme.of(context).brightness,
-    );
     final markerBrightness = Theme.of(context).brightness;
-    final missingClusterBitmap = clustering.clusters.any(
-      (cluster) => !_clusterLabelCache.containsKey(
-        parkingClusterBitmapKey(cluster, brightness: markerBrightness),
-      ),
-    );
-    if (missingClusterBitmap) {
+    final isDark = markerBrightness == Brightness.dark;
+    final viewport = MediaQuery.sizeOf(context);
+
+    List<PolylineMapObject> routeLine(
+      String id,
+      List<NavigationRouteLine> lines,
+    ) {
+      final joined = joinRouteLines(lines);
+      if (joined.points.length < 2) return const [];
+      final geometry = Polyline(points: joined.points);
+      return [
+        for (final outline in [true, false])
+          PolylineMapObject(
+            mapId: MapObjectId(outline ? '${id}_outline' : id),
+            polyline: geometry,
+            strokeColors: [
+              for (final traffic in joined.traffic)
+                Color(
+                  outline
+                      ? traffic.outlineFor(dark: isDark)
+                      : traffic.colorFor(dark: isDark),
+                ),
+            ],
+            strokeWidth:
+                NavigationMapStyle.routeWidth -
+                (outline ? 0 : 2 * NavigationMapStyle.routeOutlineWidth),
+            gradientLength: NavigationMapStyle.gradientLength,
+            turnRadius: NavigationMapStyle.turnRadius,
+            zIndex: outline ? 30 : 31,
+          ),
+      ];
+    }
+
+    if (!kIsWeb &&
+        _requestedMarkerBrightness != markerBrightness &&
+        zones.isNotEmpty) {
+      _requestedMarkerBrightness = markerBrightness;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
+        if (mounted && Theme.of(context).brightness == markerBrightness) {
           unawaited(
-            _updateClusterBitmaps(clustering, brightness: markerBrightness),
+            _updateZoneBitmaps(
+              _mergeResultZones(ref.read(filteredZonesProvider)),
+              brightness: markerBrightness,
+            ),
           );
         }
       });
     }
 
-    final staticMapObjects = <MapObject>[
-      ...zoneObjects,
-      if (_routePolyline != null && _routePolyline!.length >= 2)
-        PolylineMapObject(
-          mapId: const MapObjectId('route_polyline'),
-          polyline: Polyline(points: _routePolyline!),
-          strokeColor: Colors.blue,
-          strokeWidth: 5,
-        ),
-      if (_activeRouteZoneId != null &&
-          _activeRouteZoneId != selectedMarkerZoneId)
-        ...buildHighlightZone(
-          zones,
-          _activeRouteZoneId!,
-          brightness: Theme.of(context).brightness,
-        ),
-      ...zoneLabels,
-    ];
+    List<MapObject> staticMapObjects() {
+      final clustering = _clusteringFor(mapZones);
+      final zoneObjects = _zoneObjectsFor(
+        mapZones,
+        clustering.singletonIds,
+        candidateIds,
+        selectedMarkerZoneId,
+        markerBrightness,
+      );
+      final zoneLabels = _zoneLabelsFor(
+        mapZones,
+        clustering,
+        candidateIds,
+        selectedMarkerZoneId,
+        markerBrightness,
+      );
+      final missingClusterBitmap = clustering.clusters.any((cluster) {
+        final key = parkingClusterBitmapKey(
+          cluster,
+          brightness: markerBrightness,
+        );
+        return !_clusterLabelCache.containsKey(key) &&
+            !_clusterBitmapRequests.contains(key);
+      });
+      if (missingClusterBitmap) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && Theme.of(context).brightness == markerBrightness) {
+            unawaited(
+              _updateClusterBitmaps(clustering, brightness: markerBrightness),
+            );
+          }
+        });
+      }
+
+      final input = (
+        zones: zoneObjects,
+        labels: zoneLabels,
+        preview: isNavigating ? null : _routePolyline,
+        previewLines: isNavigating ? null : _previewLines,
+        route: navState?.lines,
+        highlight: _activeRouteZoneId == selectedMarkerZoneId
+            ? null
+            : _activeRouteZoneId,
+        dark: isDark,
+      );
+      if (input == _cachedStaticMapInput) return _cachedStaticMapObjects;
+      _cachedStaticMapInput = input;
+      return _cachedStaticMapObjects = <MapObject>[
+        ...zoneObjects,
+        if (input.preview case final points?
+            when points.length >= 2 && input.previewLines?.isNotEmpty != true)
+          ...routeLine('route_polyline', [
+            NavigationRouteLine(0, points, RouteTraffic.unknown),
+          ]),
+        if (input.previewLines case final lines? when lines.isNotEmpty)
+          ...routeLine('route_polyline', lines),
+        if (input.route case final lines? when lines.isNotEmpty)
+          ...routeLine('navigation_route', lines),
+        if (input.highlight case final zoneId?)
+          ...buildHighlightZone(mapZones, zoneId, brightness: markerBrightness),
+        ...zoneLabels,
+      ];
+    }
 
     List<MapObject> dynamicMapObjects() {
-      final managedAndroidPosition =
-          _usesManagedAndroidLocation && !isNavigating ? _userPosition : null;
-      final managedAndroidPoint = managedAndroidPosition == null
+      final showManeuvers = _showManeuvers(
+        navState,
+        viewport.width - MediaQuery.paddingOf(context).horizontal,
+      );
+      final managedPosition = !isNavigating ? _userPosition : null;
+      final managedPoint = managedPosition == null
           ? null
           : _displayedUserPoint ??
                 Point(
-                  latitude: managedAndroidPosition.latitude,
-                  longitude: managedAndroidPosition.longitude,
+                  latitude: managedPosition.latitude,
+                  longitude: managedPosition.longitude,
                 );
-      final managedAndroidAccuracy = managedAndroidPosition?.accuracy;
-      final managedAndroidHeading =
+      final managedAccuracy = managedPosition?.accuracy;
+      final managedHeading =
           _myLocationCameraMode == MyLocationCameraMode.following
           ? _currentAzimuth
-          : _deviceHeading ?? _validUserHeading(managedAndroidPosition) ?? 0;
+          : _deviceHeading ?? _validUserHeading(managedPosition) ?? 0;
       return <MapObject>[
-        if (managedAndroidPoint != null &&
-            managedAndroidAccuracy != null &&
+        for (final maneuver
+            in showManeuvers
+                ? _maneuverArrows(navState, viewport)
+                : const <RouteManeuverArrow>[])
+          PolygonMapObject(
+            // Replace polygons after a zoom jump because updating in place
+            // can briefly reuse the old, differently scaled tessellation.
+            mapId: MapObjectId(
+              'navigation_maneuver_${maneuver.id}_$_nativeManeuverGeometryGeneration',
+            ),
+            polygon: Polygon(
+              outerRing: LinearRing(points: maneuver.arrow.outline),
+              innerRings: const [],
+            ),
+            fillColor: const Color(NavigationMapStyle.arrowFill),
+            strokeColor: Color(maneuver.arrow.traffic.outlineFor(dark: isDark)),
+            strokeWidth: NavigationMapStyle.arrowOutlineWidth,
+            zIndex: maneuver.primary ? 35 : 33,
+          ),
+        if (managedPoint != null &&
+            managedAccuracy != null &&
             shouldShowUserLocationAccuracyCircle(
-              accuracy: managedAndroidAccuracy,
+              accuracy: managedAccuracy,
               freshness: _userLocationFreshness,
             ))
           CircleMapObject(
-            mapId: const MapObjectId('android_user_location_accuracy'),
-            circle: Circle(
-              center: managedAndroidPoint,
-              radius: managedAndroidAccuracy,
-            ),
+            mapId: const MapObjectId('user_location_accuracy'),
+            circle: Circle(center: managedPoint, radius: managedAccuracy),
             zIndex: 40,
             strokeColor: userLocationAccuracyStrokeColor,
             strokeWidth: userLocationAccuracyStrokeWidth,
             fillColor: userLocationAccuracyFillColor,
           ),
-        if (managedAndroidPoint != null && _managedUserLocationIcon != null)
+        if (managedPoint != null && _managedUserLocationIcon != null)
           PlacemarkMapObject(
-            mapId: const MapObjectId('android_user_location_marker'),
-            point: managedAndroidPoint,
+            mapId: const MapObjectId('user_location_marker'),
+            point: managedPoint,
             zIndex: 50,
             opacity: userLocationMarkerOpacity(_userLocationFreshness),
-            direction: managedAndroidHeading,
+            direction: managedHeading,
             icon: _managedUserLocationIcon,
           ),
-        if (isNavigating && _navArrowIcon != null)
+        if (isNavigating && _navigationModel != null)
           PlacemarkMapObject(
             mapId: const MapObjectId('nav_arrow'),
-            point: navState.currentPosition,
+            point: _navigationMarkerPoint ?? navState.currentPosition,
+            direction:
+                (_navigationHeadingAnimation?.value ??
+                    _navigationHeading(navState)) %
+                360,
+            zIndex: 51,
             opacity: 1.0,
-            icon: _navArrowIcon,
+            icon: _navigationModel,
           ),
-        if (destination != null && _destinationPinIcon != null)
+        if (_destinationPinIcon != null && mapDestinationPoint != null)
           PlacemarkMapObject(
             mapId: const MapObjectId('destination_pin'),
-            point: Point(
-              latitude: destination.latitude,
-              longitude: destination.longitude,
-            ),
+            point: mapDestinationPoint,
+            zIndex: 45,
             opacity: 1.0,
             icon: _destinationPinIcon,
           ),
       ];
     }
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bitmapBrightness = isDark ? Brightness.dark : Brightness.light;
-    if (_markerBrightness != bitmapBrightness && zones.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          unawaited(_updateZoneBitmaps(zones, brightness: bitmapBrightness));
-        }
-      });
-    }
     final searchResultsVisible =
         {
           ParkingSearchView.loading,
@@ -2876,8 +3458,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final selectedDetailZone = selectedSearchZoneId == null
         ? null
         : zones
-              .where((zone) => zone.zoneId == selectedSearchZoneId)
-              .firstOrNull;
+                  .where((zone) => zone.zoneId == selectedSearchZoneId)
+                  .firstOrNull ??
+              _resultZonesById[selectedSearchZoneId] ??
+              _zonesById[selectedSearchZoneId];
     final standaloneDetailsVisible =
         _standaloneSelectedZone != null &&
         parkingSearchState.view == ParkingSearchView.hidden &&
@@ -2892,6 +3476,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final mediaQuery = MediaQuery.of(context);
     final viewportHeight = mediaQuery.size.height - mediaQuery.padding.vertical;
     final viewportWidth = mediaQuery.size.width - mediaQuery.padding.horizontal;
+    final showWebManeuvers = kIsWeb && _showManeuvers(navState, viewportWidth);
     final maxDetailsPanelHeight = math.min(viewportHeight * 0.62, 470.0);
     final routePreviewVisible = routePreview != null && !isNavigating;
     final maxRoutePreviewPanelHeight = math.min(viewportHeight * 0.56, 390.0);
@@ -2927,25 +3512,27 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     final showZoomControls = shouldShowZoomControls(
       viewportHeight: viewportHeight,
-      mapControlsBottom: mapControlsBottom,
+      mapControlsBottom: mapControlsBottom + (isNavigating ? 60 : 0),
     );
     final zoomControlsBottom = resolveZoomControlsBottom(
       viewportHeight: viewportHeight,
-      mapControlsBottom: mapControlsBottom,
+      mapControlsBottom: mapControlsBottom + (isNavigating ? 60 : 0),
     );
     final showLowerMapControls = shouldShowLowerMapControls(
       viewportHeight: viewportHeight,
       mapControlsBottom: mapControlsBottom,
       forceVisible: destinationCardVisible || isNavigating,
     );
-    final mapFocusMargins = EdgeInsets.only(
-      top: routePreviewVisible ? 112 : 88,
-      right: 24,
-      bottom: mapPanelHeight > 0
-          ? mapPanelHeight + (routePreviewVisible ? 32 : 20)
-          : 0,
-      left: 24,
-    );
+    final mapFocusMargins = isNavigating
+        ? _navigationMargins()
+        : EdgeInsets.only(
+            top: routePreviewVisible ? 112 : 88,
+            right: 24,
+            bottom: mapPanelHeight > 0
+                ? mapPanelHeight + (routePreviewVisible ? 32 : 20)
+                : 0,
+            left: 24,
+          );
     final nativeFocusRect = visibleMapFocusRect(
       viewport: Size(viewportWidth, viewportHeight),
       margins: mapFocusMargins,
@@ -2953,8 +3540,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     final bottomPanelKey = routePreviewVisible
         ? 'route_${routePreview.routeId}'
-        : searchDetailsVisible && selectedDetailZone != null
-        ? 'search_detail_${selectedDetailZone.zoneId}'
+        : searchDetailsVisible
+        ? 'search_detail'
         : standaloneDetailsVisible
         ? 'parking_detail_${_standaloneSelectedZone!.zoneId}'
         : searchResultsVisible
@@ -2966,63 +3553,93 @@ class _MapScreenState extends ConsumerState<MapScreen>
         child: Stack(
           children: [
             if (kIsWeb)
-              WebMapView(
-                controller: _webMapController,
-                zones: zones,
-                candidateIds: candidateIds,
-                selectedZoneId: selectedMarkerZoneId,
-                onZoneTap: _onZoneTap,
-                onMapTap: _onMapBackgroundTap,
-                route: _routePolyline,
-                activeRouteZoneId: _activeRouteZoneId,
-                userLatitude: isNavigating ? null : _userPosition?.latitude,
-                userLongitude: isNavigating ? null : _userPosition?.longitude,
-                userHeading: isNavigating
-                    ? null
-                    : _validUserHeading(_userPosition),
-                userAccuracy: isNavigating ? null : _userPosition?.accuracy,
-                navigationLatitude: isNavigating
-                    ? navState.currentPosition.latitude
-                    : null,
-                navigationLongitude: isNavigating
-                    ? navState.currentPosition.longitude
-                    : null,
-                navigationHeading: isNavigating ? navState.heading : null,
-                destinationLatitude: destination?.latitude,
-                destinationLongitude: destination?.longitude,
-                onCameraChanged: _onWebCameraChanged,
-                onError: (error) {
-                  showErrorSnackBar(
-                    context,
-                    ref.read(l10nProvider).mapLoadError,
-                    error: error,
-                    s: ref.read(l10nProvider),
-                    onRetry: _webMapController.retry,
-                  );
-                },
-                onMapReady: () {
-                  _webMapReady = true;
-                  final readyDestination = ref.read(destinationProvider);
-                  if (readyDestination != null) {
-                    unawaited(
-                      _focusDestination(readyDestination, animate: false),
+              ListenableBuilder(
+                listenable: _webManeuversRevision,
+                builder: (context, _) => WebMapView(
+                  controller: _webMapController,
+                  zones: mapZones,
+                  candidateIds: candidateIds,
+                  selectedZoneId: selectedMarkerZoneId,
+                  onZoneTap: _onZoneTap,
+                  onMapTap: _onMapBackgroundTap,
+                  route: isNavigating ? null : _routePolyline,
+                  previewLines: isNavigating ? const [] : _previewLines,
+                  navigationLines: navState?.lines ?? const [],
+                  navigationMotionPath: _navigationMotionPath,
+                  navigationManeuvers: showWebManeuvers
+                      ? _maneuverArrows(navState, viewport)
+                      : const [],
+                  navigationForecastPath:
+                      navState?.cursorForecast?.path ?? const [],
+                  navigationForecastMs:
+                      navState?.cursorForecast?.duration.inMilliseconds ?? 0,
+                  navigationFixId: navState?.fixId,
+                  activeRouteZoneId: _activeRouteZoneId,
+                  userLatitude: isNavigating ? null : _userPosition?.latitude,
+                  userLongitude: isNavigating ? null : _userPosition?.longitude,
+                  userHeading: isNavigating ? null : _currentUserHeading(),
+                  userAccuracy: isNavigating ? null : _userPosition?.accuracy,
+                  navigationLatitude: isNavigating
+                      ? navState.currentPosition.latitude
+                      : null,
+                  navigationLongitude: isNavigating
+                      ? navState.currentPosition.longitude
+                      : null,
+                  navigationHeading: navState?.hasMoved == true
+                      ? navState!.heading
+                      : _deviceHeading,
+                  navigationHeadingUp:
+                      _navigationFollowing && _navigationHeadingUp,
+                  destinationLatitude: mapDestinationPoint?.latitude,
+                  destinationLongitude: mapDestinationPoint?.longitude,
+                  onDeviceHeading: _onDeviceHeading,
+                  onCameraChanged: _onWebCameraChanged,
+                  onError: (error) {
+                    showErrorSnackBar(
+                      context,
+                      ref.read(l10nProvider).mapLoadError,
+                      error: error,
+                      s: ref.read(l10nProvider),
+                      onRetry: _webMapController.retry,
                     );
-                  }
-                  final camera = _webMapController.camera;
-                  if (camera != null) {
-                    _lastCameraTarget = Point(
-                      latitude: camera.latitude,
-                      longitude: camera.longitude,
-                    );
-                    _fetchWebZones(camera);
-                  }
-                },
+                  },
+                  onMapReady: () {
+                    _webMapReady = true;
+                    _startLocationTracking();
+                    final readyDestination = ref.read(destinationProvider);
+                    if (ref.read(navigationProvider) != null) {
+                      _scheduleNavigationCamera();
+                    } else if (readyDestination != null) {
+                      unawaited(
+                        _focusDestination(readyDestination, animate: false),
+                      );
+                    }
+                    final camera = _webMapController.camera;
+                    if (camera != null) {
+                      _lastCameraTarget = Point(
+                        latitude: camera.latitude,
+                        longitude: camera.longitude,
+                      );
+                      _fetchWebZones(camera);
+                    }
+                  },
+                ),
               )
             else
               YandexMap(
-                mapObjects: staticMapObjects,
+                mapObjects: staticMapObjects(),
                 liveMapObjectsListenable: _dynamicMapRevision,
                 liveMapObjectsBuilder: dynamicMapObjects,
+                androidNavigationMarker: () {
+                  if (navState == null) return null;
+                  return AndroidNavigationMarker(
+                    point: _navigationMarkerPoint ?? navState.currentPosition,
+                    heading:
+                        (_navigationHeadingAnimation?.value ??
+                            _navigationHeading(navState)) %
+                        360,
+                  );
+                },
                 nightModeEnabled: isDark,
                 focusRect: nativeFocusRect,
                 onMapCreated: (controller) async {
@@ -3035,13 +3652,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       _loadMarkerBitmaps(
                         MediaQuery.devicePixelRatioOf(context),
                       ));
-                  if (_usesManagedAndroidLocation) {
-                    await _syncNativeUserLayer(visible: false);
-                    unawaited(_startAndroidHeadingTracking());
-                    unawaited(_startAndroidLocationTracking());
-                  } else {
-                    await _syncNativeUserLayer(visible: true);
-                  }
+                  if (!mounted) return;
+                  await controller.toggleUserLayer(
+                    visible: false,
+                    headingEnabled: false,
+                    autoZoomEnabled: false,
+                  );
+                  if (!mounted) return;
+                  unawaited(_startAndroidHeadingTracking());
+                  _startLocationTracking();
                   final readyDestination = ref.read(destinationProvider);
                   final initialTarget = readyDestination == null
                       ? fallback
@@ -3059,9 +3678,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     ),
                   );
                   _fetchZones();
+                  if (ref.read(navigationProvider) != null) {
+                    _scheduleNavigationCamera();
+                  }
                 },
                 onCameraPositionChanged: _onCameraPositionChanged,
-                onUserLocationAdded: _onUserLocationAdded,
                 onMapTap: (_) => _onMapBackgroundTap(),
               ),
             Positioned.fill(
@@ -3093,6 +3714,23 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               .read(parkingSearchProvider.notifier)
                               .saveScrollOffset,
                           onClose: ref.read(routingProvider.notifier).reset,
+                        ),
+                      )
+                    : searchDetailsVisible &&
+                          (selectedDetailZone == null || _parkingDetailsLoading)
+                    ? PointerInterceptor(
+                        intercepting: kIsWeb,
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: math.min(
+                            _detailsPanelHeight,
+                            maxDetailsPanelHeight,
+                          ),
+                          child: ParkingCardSkeleton(
+                            onBack: ref
+                                .read(parkingSearchProvider.notifier)
+                                .backToResults,
+                          ),
                         ),
                       )
                     : searchDetailsVisible && selectedDetailZone != null
@@ -3366,6 +4004,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                         ? Row(
                             key: const ValueKey('lower_map_controls'),
                             mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 180),
@@ -3389,27 +4028,56 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                         key: ValueKey('compass_hidden'),
                                       ),
                               ),
-                              _RoundMapControl(
-                                onTap: _goToMyLocation,
-                                tooltip: s.myLocation,
-                                child:
-                                    _myLocationCameraMode ==
-                                        MyLocationCameraMode.following
-                                    ? const LocationFollowIcon()
-                                    : Transform.rotate(
-                                        angle: math.pi / 4,
-                                        child: Icon(
-                                          Icons.navigation_rounded,
-                                          size: 26,
-                                          color:
-                                              _myLocationCameraMode ==
-                                                  MyLocationCameraMode.centered
-                                              ? const Color(0xFF1967D2)
-                                              : Theme.of(
-                                                  context,
-                                                ).colorScheme.onSurfaceVariant,
-                                        ),
+                              Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (isNavigating) ...[
+                                    _RoundMapControl(
+                                      tooltip: isDark
+                                          ? s.themeLight
+                                          : s.themeDark,
+                                      onTap: () => _toggleMapTheme(isDark),
+                                      child: Icon(
+                                        isDark
+                                            ? Icons.light_mode_outlined
+                                            : Icons.dark_mode_outlined,
                                       ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
+                                  _RoundMapControl(
+                                    onTap: _goToMyLocation,
+                                    tooltip:
+                                        isNavigating && _navigationFollowing
+                                        ? (_navigationHeadingUp
+                                              ? s.navigationHeadingUp
+                                              : s.navigationNorthUp)
+                                        : s.myLocation,
+                                    child:
+                                        (isNavigating
+                                            ? _navigationFollowing &&
+                                                  _navigationHeadingUp
+                                            : _myLocationCameraMode ==
+                                                  MyLocationCameraMode
+                                                      .following)
+                                        ? const LocationFollowIcon()
+                                        : Transform.rotate(
+                                            angle: math.pi / 4,
+                                            child: Icon(
+                                              Icons.navigation_rounded,
+                                              size: 26,
+                                              color:
+                                                  _myLocationCameraMode ==
+                                                      MyLocationCameraMode
+                                                          .centered
+                                                  ? const Color(0xFF1967D2)
+                                                  : Theme.of(context)
+                                                        .colorScheme
+                                                        .onSurfaceVariant,
+                                            ),
+                                          ),
+                                  ),
+                                ],
                               ),
                             ],
                           )
@@ -3498,7 +4166,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               ),
             ),
             // ─── Loading indicators ─────────────────────────────────────
-            if (zonesAsync.isLoading && !zonesAsync.hasValue)
+            if (isInitialZonesLoading)
               const Positioned(
                 top: 100,
                 left: 0,
@@ -3513,13 +4181,43 @@ class _MapScreenState extends ConsumerState<MapScreen>
               ),
             if (isNavigating)
               Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: PointerInterceptor(
-                  intercepting: kIsWeb,
-                  child: const NavigationTurnCard(),
+                top: 8,
+                left: 12,
+                right: 12,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: _PanelSizeReporter(
+                      onSizeChanged: (height) {
+                        if ((_navigationHeaderHeight - height).abs() < 1 ||
+                            !mounted) {
+                          return;
+                        }
+                        setState(() => _navigationHeaderHeight = height);
+                        _scheduleNavigationCamera();
+                      },
+                      child: PointerInterceptor(
+                        intercepting: kIsWeb,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            const Expanded(child: NavigationTurnCard()),
+                            const SizedBox(width: 8),
+                            const NavigationSpeed(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
+              ),
+            if (_usesManagedAndroidLocation && viewportHeight >= 290)
+              Positioned(
+                key: const ValueKey('wifi_location_hint'),
+                top: isNavigating ? _navigationHeaderHeight + 17 : 76,
+                right: isNavigating ? 12 : 72,
+                child: WifiLocationHint(visible: !_navBuilding),
               ),
             if (isNavigating)
               Positioned(
@@ -3572,36 +4270,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               Text(s.startingNavigation),
                             ],
                           ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            if (_parkingDetailsLoading)
-              Positioned(
-                top: 148,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: PointerInterceptor(
-                    intercepting: kIsWeb,
-                    child: Card(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(s.loadingData),
-                          ],
                         ),
                       ),
                     ),

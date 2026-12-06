@@ -16,7 +16,7 @@ void main() {
   });
 
   test('keeps rendering and service contracts implemented', () {
-    expect(bridge, isNot(contains('window.ymaps.route')));
+    expect(bridge, contains('meta[name="yandex-v21-traffic-routing"]'));
     expect(bridge, isNot(contains('/services/route/2.0/')));
     expect(bridge, contains('const responses = await withTimeout('));
     expect(bridge, contains('api.route({'));
@@ -30,15 +30,11 @@ void main() {
     );
     expect(
       bridge.indexOf('.setApikeys({ router: routerKey })'),
-      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon)')),
+      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon, signal)')),
     );
     expect(bridge, contains('points: [[fLon, fLat], [tLon, tLat]]'));
-    expect(
-      bridge,
-      contains(
-        '.map(coordinate => [Number(coordinate[1]), Number(coordinate[0])])',
-      ),
-    );
+    expect(bridge, contains('const [longitude, latitude] = coordinate;'));
+    expect(bridge, contains('? [latitude, longitude] : null'));
     expect(bridge, contains('duration: Number(properties.duration) || 0'));
     expect(bridge, contains('distance: Number(properties.length) || 0'));
     expect(bridge, contains('async function routeViaOsrm('));
@@ -47,16 +43,16 @@ void main() {
       contains('https://router.project-osrm.org/route/v1/driving/'),
     );
     expect(bridge, contains('const osrmRouteTimeoutMs = 30000'));
-    expect(bridge, contains("payload.code === 'Ok'"));
+    expect(bridge, contains("payload?.code !== 'Ok'"));
     expect(
       bridge,
-      contains("'?overview=simplified&geometries=geojson&steps=false'"),
+      contains("'?overview=full&geometries=geojson&steps=true'"),
     );
     expect(
       bridge.indexOf('const responses = await withTimeout('),
       lessThan(bridge.indexOf('return JSON.stringify(await routeViaOsrm(')),
     );
-    expect(bridge, contains('window.ymaps.geocode'));
+    expect(bridge, contains('api.geocode(query, options)'));
     expect(bridge, contains('searchViaServices'));
     expect(bridge, contains('api-maps.yandex.ru/services/search/'));
     expect(bridge, isNot(contains('return JSON.stringify([])')));
@@ -153,15 +149,16 @@ void main() {
     expect(bridge, contains('requestHeading(id)'));
     expect(bridge, contains("'deviceorientationabsolute'"));
     expect(bridge, contains('azimuth: 0, tilt: 0'));
-    expect(bridge, contains('const azimuth = Number(entry.map.azimuth || 0)'));
+    expect(bridge, contains('const azimuth = mapAzimuthDegrees(entry.map)'));
     expect(bridge, contains('entry.cameraFrame = requestAnimationFrame(() =>'));
     expect(bridge, contains('cancelAnimationFrame(entry.cameraFrame)'));
     expect(bridge, contains('onUpdate: ({ mapInAction }) =>'));
     expect(bridge, contains('cameraUpdateFinished: !mapInAction'));
+    expect(bridge, contains('camera: { azimuth: cameraAzimuth(azimuth)'));
     expect(bridge, isNot(contains('cameraEmitIntervalMs')));
     expect(bridge, isNot(contains('cameraTimer')));
-    expect(bridge, contains("left:-16px;top:-40px"));
-    expect(bridge, contains('M16 39C13 32'));
+    expect(bridge, contains('left:-16px;top:-35px'));
+    expect(bridge, contains("pin.src = 'assets/assets/destination_marker.svg'"));
     expect(bridge, contains('left: -32px'));
     expect(bridge, contains('top: -32px'));
     expect(bridge, contains('width: 64px'));
@@ -174,11 +171,13 @@ void main() {
     expect(bridge, contains('height: 36px'));
     expect(bridge, contains('border: 3px solid'));
     expect(bridge, contains('inset: 4.5px'));
+    expect(bridge, contains('--marker-color: #ff3b30'));
+    expect(bridge, contains('--arrow-color: #d83329'));
     expect(bridge, contains('entry.userMarkerElement.style.setProperty'));
     expect(bridge, contains('`\${heading - azimuth - 90}deg`'));
   });
 
-  test('renders accuracy as a translucent red geodesic circle', () {
+  test('renders accuracy as the original translucent red geodesic circle', () {
     expect(bridge, contains('function accuracyCircleCoordinates('));
     expect(bridge, contains('const segments = 48'));
     expect(bridge, contains('state.user[3]'));
@@ -187,7 +186,9 @@ void main() {
     expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.12'));
+    expect(indexHtml, contains('yandex_maps.js?v=3.29'));
+    expect(indexHtml, contains('id="yandex-legacy-api" data-src='));
+    expect(bridge, contains('function loadLegacyApi()'));
   });
 
   test('updates moving markers without rebuilding parking zones', () {

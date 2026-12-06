@@ -627,10 +627,12 @@ Future<Uint8List> buildCountBitmap(
       ),
     );
   }
-  final picture = recorder.endRecording();
-  final image = await picture.toImage(width.ceil(), height.toInt());
-  final data = await image.toByteData(format: ui.ImageByteFormat.png);
-  return data!.buffer.asUint8List();
+  textPainter.dispose();
+  return _encodeMarkerBitmap(
+    recorder.endRecording(),
+    width.ceil(),
+    height.toInt(),
+  );
 }
 
 Future<Uint8List> buildClusterBitmap(
@@ -672,10 +674,30 @@ Future<Uint8List> buildClusterBitmap(
     canvas,
     Offset((size - textPainter.width) / 2, (size - textPainter.height) / 2),
   );
-  final picture = recorder.endRecording();
-  final image = await picture.toImage(size.toInt(), size.toInt());
-  final data = await image.toByteData(format: ui.ImageByteFormat.png);
-  return data!.buffer.asUint8List();
+  textPainter.dispose();
+  return _encodeMarkerBitmap(
+    recorder.endRecording(),
+    size.toInt(),
+    size.toInt(),
+  );
+}
+
+Future<Uint8List> _encodeMarkerBitmap(
+  ui.Picture picture,
+  int width,
+  int height,
+) async {
+  try {
+    final image = await picture.toImage(width, height);
+    try {
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      return data!.buffer.asUint8List();
+    } finally {
+      image.dispose();
+    }
+  } finally {
+    picture.dispose();
+  }
 }
 
 bool _isDegenerate(List<Point> points) {

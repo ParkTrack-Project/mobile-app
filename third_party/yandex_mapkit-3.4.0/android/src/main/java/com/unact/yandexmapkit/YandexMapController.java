@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.view.View;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -40,6 +41,7 @@ import com.yandex.mapkit.user_location.UserLocationLayer;
 import com.yandex.mapkit.user_location.UserLocationObjectListener;
 import com.yandex.mapkit.user_location.UserLocationView;
 
+import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -66,6 +68,8 @@ public class YandexMapController implements
   View.OnLayoutChangeListener
 {
   private final MapView mapView;
+  private final FrameLayout mapContainer;
+  private NavigationMarkerOverlay navigationMarker;
   public final Context context;
   public final MethodChannel methodChannel;
   private final YandexMapkitPlugin.LifecycleProvider lifecycleProvider;
@@ -101,6 +105,9 @@ public class YandexMapController implements
     }
 
     mapView.onStart();
+    mapContainer = new FrameLayout(context);
+    mapContainer.addView(mapView, new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
     userLocationLayer = MapKitFactory.getInstance().createUserLocationLayer(mapView.getMapWindow());
     trafficLayer = MapKitFactory.getInstance().createTrafficLayer(mapView.getMapWindow());
@@ -129,7 +136,7 @@ public class YandexMapController implements
 
   @Override
   public View getView() {
-    return mapView;
+    return mapContainer;
   }
 
   @Override
@@ -185,6 +192,29 @@ public class YandexMapController implements
         break;
       case "getScreenPoint":
         result.success(getScreenPoint(call));
+        break;
+      case "setNavigationMarker":
+      case "setNavigationMarkerVisualState":
+        try {
+          if (call.arguments != null && navigationMarker == null) {
+            navigationMarker = new NavigationMarkerOverlay(context, mapView);
+            mapContainer.addView(navigationMarker, new FrameLayout.LayoutParams(
+                navigationMarker.cropSize, navigationMarker.cropSize));
+          }
+          if (navigationMarker != null) {
+            if (call.method.equals("setNavigationMarkerVisualState")) {
+              navigationMarker.setVisualState((Map<?, ?>) call.arguments);
+            } else if (call.arguments == null) {
+              navigationMarker.setPosition(null, 0);
+            } else {
+              Map<String, Object> position = call.arguments();
+              navigationMarker.setPosition(Utils.pointFromJson(position), call.<Double>argument("heading").floatValue());
+            }
+          }
+          result.success(null);
+        } catch (IOException error) {
+          result.error("navigation_marker", error.getMessage(), null);
+        }
         break;
       case "getCameraPosition":
         result.success(getCameraPosition());
@@ -747,6 +777,7 @@ public class YandexMapController implements
     @NonNull CameraUpdateReason cameraUpdateReason,
     boolean finished
   ) {
+    if (navigationMarker != null) navigationMarker.onCameraPositionChanged(cameraPosition, finished);
     Map<String, Object> arguments = new HashMap<>();
     arguments.put("cameraPosition", Utils.cameraPositionToJson(cameraPosition));
     arguments.put("reason", cameraUpdateReason.ordinal());
@@ -841,6 +872,11 @@ public class YandexMapController implements
     }
 
     disposed = true;
+    if (navigationMarker != null) {
+      navigationMarker.dispose();
+      mapContainer.removeView(navigationMarker);
+      navigationMarker = null;
+    }
     methodChannel.setMethodCallHandler(null);
 
     Lifecycle lifecycle = lifecycleProvider.getLifecycle();
@@ -859,6 +895,7 @@ public class YandexMapController implements
     }
 
     mapView.onStart();
+    if (navigationMarker != null) navigationMarker.setPaused(false);
   }
 
   @Override
@@ -874,6 +911,7 @@ public class YandexMapController implements
     }
 
     mapView.onStop();
+    if (navigationMarker != null) navigationMarker.setPaused(true);
   }
 
   @Override
@@ -883,6 +921,7 @@ public class YandexMapController implements
 
   @Override
   public void onLayoutChange(View view, int i, int i1, int i2, int i3, int i4, int i5, int i6, int i7) {
+    if (navigationMarker != null) navigationMarker.refresh();
     if (initResult != null) {
       initResult.success(null);
       initResult = null;

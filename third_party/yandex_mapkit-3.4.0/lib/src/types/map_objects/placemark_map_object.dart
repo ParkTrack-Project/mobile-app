@@ -248,6 +248,19 @@ class PlacemarkIcon extends Equatable {
     });
   }
 
+  /// A local GLB rendered in world space. Lengths are logical pixels when
+  /// viewed from above, assuming a one-unit model length.
+  factory PlacemarkIcon.model({
+    required String assetName,
+    required List<List<double>> zoomLengths,
+  }) {
+    return PlacemarkIcon._({
+      'type': 'model',
+      'assetName': assetName,
+      'zoomLengths': zoomLengths,
+    });
+  }
+
   Map<String, dynamic> toJson() => _json;
 
   @override

@@ -3,6 +3,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
+  String get insufficientLocationAccuracy => identical(this, ru)
+      ? 'Недостаточная точность геолокации. Попробуйте ещё раз.'
+      : 'Location accuracy is too low. Please try again.';
+  String get currentLocationUnavailable => identical(this, ru)
+      ? 'Не удалось определить местоположение.'
+      : 'Unable to determine your current location.';
+  String get navigationSignalLost => identical(this, ru)
+      ? 'Сигнал геолокации потерян. Показано последнее точное положение.'
+      : 'Location signal lost. Showing the last reliable position.';
+  String get approachRouteStart => identical(this, ru)
+      ? 'Доберитесь до начала маршрута'
+      : 'Go to the start of the route';
+  String get navigationHeadingUp =>
+      identical(this, ru) ? 'Следование по курсу' : 'Heading-up follow';
+  String get navigationNorthUp =>
+      identical(this, ru) ? 'Следование, север сверху' : 'North-up follow';
+  String get enableWifi =>
+      identical(this, ru) ? 'Включить Wi-Fi' : 'Enable Wi-Fi';
+  String get wifiLocationHint => identical(this, ru)
+      ? 'Wi-Fi улучшает точность геолокации'
+      : 'Wi-Fi improves location accuracy';
+
   final String appTitle;
   final String findParking;
   final String noInternet;

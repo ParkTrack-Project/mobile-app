@@ -28,7 +28,15 @@ class PolylineMapObjectController: NSObject, MapObjectController, YMKMapObjectTa
     polyline.geometry = Utils.polylineFromJson(params["polyline"] as! [String: Any])
     polyline.zIndex = (params["zIndex"] as! NSNumber).floatValue
     polyline.isVisible = (params["isVisible"] as! NSNumber).boolValue
-    polyline.setStrokeColorWith(Utils.uiColor(fromInt: (params["strokeColor"] as! NSNumber).int64Value))
+    if let palette = params["strokePalette"] as? [NSNumber],
+       let colorIndices = params["strokeColorIndices"] as? [NSNumber] {
+      for (index, color) in palette.enumerated() {
+        polyline.setPaletteColorWithColorIndex(UInt(index), color: Utils.uiColor(fromInt: color.int64Value))
+      }
+      polyline.setStrokeColorsWithColors(colorIndices)
+    } else {
+      polyline.setStrokeColorWith(Utils.uiColor(fromInt: (params["strokeColor"] as! NSNumber).int64Value))
+    }
     polyline.outlineColor = Utils.uiColor(fromInt: (params["outlineColor"] as! NSNumber).int64Value)
     polyline.outlineWidth = (params["outlineWidth"] as! NSNumber).floatValue
     polyline.strokeWidth = (params["strokeWidth"] as! NSNumber).floatValue
