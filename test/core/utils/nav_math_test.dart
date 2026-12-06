@@ -241,6 +241,18 @@ void main() {
         expect(lines.first.startSegment, 0);
         expect(lines.first.points, [match.projectedPoint, route.points[2]]);
         expect(lines.last.points.last, route.points.last);
+        final sameFix = route.match(
+          const Point(latitude: 0.0003, longitude: 0.0015),
+        );
+        expect(route.remainingLines(sameFix), same(lines));
+        final advanced = route.match(
+          const Point(latitude: 0, longitude: 0.0017),
+        );
+        expect(route.remainingLines(advanced), isNot(same(lines)));
+        expect(
+          route.remainingLines(advanced).first.points.first,
+          advanced.projectedPoint,
+        );
       },
     );
 
