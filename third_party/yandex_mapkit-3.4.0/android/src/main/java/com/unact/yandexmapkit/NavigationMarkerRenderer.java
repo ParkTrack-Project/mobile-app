@@ -59,7 +59,7 @@ final class NavigationMarkerRenderer {
   private int program;
   private int position, normal, uv;
   private int projection, heading, viewDirection, pitch, roll, hover, kind, radius, strength,
-      softness, internalIntensity, rearIntensity, turnIntensity, attached;
+      softness, internalIntensity, rearIntensity, turnIntensity, brakeIntensity, attached;
 
   NavigationMarkerRenderer(SurfaceTexture texture, int size, NavigationMarkerModel model) {
     this.texture = texture;
@@ -169,6 +169,7 @@ final class NavigationMarkerRenderer {
     internalIntensity = uniform("uInternalIntensity");
     rearIntensity = uniform("uRearIntensity");
     turnIntensity = uniform("uTurnSignalIntensity");
+    brakeIntensity = uniform("uBrakeIntensity");
     attached = uniform("uAttached");
 
     glGenBuffers(buffers.length, buffers, 0);
@@ -247,6 +248,7 @@ final class NavigationMarkerRenderer {
     glUniform1f(internalIntensity, state.internal);
     glUniform2f(rearIntensity, state.rearLeft, state.rearRight);
     glUniform2f(turnIntensity, state.turnLeft, state.turnRight);
+    glUniform1f(brakeIntensity, state.brake);
     boolean rearLighting = state.rearLeft > 0 || state.rearRight > 0 ||
         state.turnLeft > 0 || state.turnRight > 0;
 

@@ -2945,6 +2945,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
     });
 
     ref.listen(navigationProvider, (prev, nav) {
+      final brake = nav?.brakeLightIntensity ?? 0;
+      if (brake != (prev?.brakeLightIntensity ?? 0)) {
+        unawaited(
+          _mapController?.setAndroidNavigationMarkerVisualState(
+            brakeIntensity: brake,
+          ),
+        );
+      }
       if (nav == null) {
         if (prev == null) return;
         _navigationFollowTimer?.cancel();
@@ -3327,7 +3335,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
           PlacemarkMapObject(
             mapId: const MapObjectId('nav_arrow'),
             point: _navigationMarkerPoint ?? navState.currentPosition,
-            direction: (_navigationHeadingAnimation?.value ??
+            direction:
+                (_navigationHeadingAnimation?.value ??
                     _navigationHeading(navState)) %
                 360,
             zIndex: 51,
@@ -3478,6 +3487,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 navigationForecastMs:
                     navState?.cursorForecast?.duration.inMilliseconds ?? 0,
                 navigationFixId: navState?.fixId,
+                navigationBrakeIntensity: navState?.brakeLightIntensity ?? 0,
                 activeRouteZoneId: _activeRouteZoneId,
                 userLatitude: isNavigating ? null : _userPosition?.latitude,
                 userLongitude: isNavigating ? null : _userPosition?.longitude,

@@ -14,6 +14,7 @@
   const zoomScale = [[10, 22.4], [12, 26.6], [13, 30.8], [14, 35],
     [15, 39.2], [16, 43.4], [17, 47.6], [18, 51.8]];
   const defaultVisualState = Object.freeze({
+    brakeIntensity: 0,
     frontLightIntensity: 1,
     internalLightIntensity: 1,
     rearLightLeftIntensity: 1,
@@ -81,6 +82,7 @@
         ...visual,
         frontLightIntensity: 0,
         internalLightIntensity: 0,
+        brakeIntensity: 0,
         rearLightLeftIntensity: rear,
         rearLightRightIntensity: rear,
         turnSignalLeftIntensity: amber,

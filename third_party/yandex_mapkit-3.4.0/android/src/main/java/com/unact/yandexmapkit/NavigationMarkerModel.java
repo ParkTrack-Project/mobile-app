@@ -41,7 +41,7 @@ final class NavigationMarkerModel {
   static final class VisualState {
     final float[] values;
     final float hover, radius, softness, pitch, roll, internal, rearLeft, rearRight,
-        turnLeft, turnRight;
+        turnLeft, turnRight, brake;
 
     VisualState(NavigationMarkerModel model, VisualState previous, Map<?, ?> update) {
       values = new float[model.controls.length];
@@ -63,6 +63,7 @@ final class NavigationMarkerModel {
       rearRight = value(model, "rearLightRightIntensity");
       turnLeft = value(model, "turnSignalLeftIntensity");
       turnRight = value(model, "turnSignalRightIntensity");
+      brake = value(model, "brakeIntensity");
     }
 
     private float value(NavigationMarkerModel model, String name) {
