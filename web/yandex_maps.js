@@ -87,6 +87,46 @@
     return points;
   }
 
+  async function routeViaYandexV21(from, to, signal) {
+    const api = window.ymaps;
+    if (!api?.ready) throw new Error('ymaps21_unavailable');
+    const route = await withTimeout(
+      new Promise((resolve, reject) => {
+        api.ready(() => {
+          if (signal?.aborted) { reject(signal.reason); return; }
+          try {
+            api.route([from, to], { avoidTrafficJams: true }).then(resolve, reject);
+          } catch (error) {
+            reject(error);
+          }
+        }, reject);
+      }),
+      yandexRouteTimeoutMs, 'ymaps21_route_timeout', signal
+    );
+    const coordinates = [];
+    const maneuverPositions = [];
+    route.getPaths().each(path => {
+      for (const segment of path.getSegments()) {
+        const segmentPoints = segment.getCoordinates();
+        if (!Array.isArray(segmentPoints) || segmentPoints.length < 2) continue;
+        if (coordinates.length) maneuverPositions.push(coordinates.length - 1);
+        for (const [lat, lon] of segmentPoints) {
+          const previous = coordinates.at(-1);
+          if (previous?.[0] !== lon || previous?.[1] !== lat) coordinates.push([lon, lat]);
+        }
+      }
+    });
+    const points = drivingLine({ type: 'LineString', coordinates }, 'ymaps21');
+    const trafficDuration = route.getJamsTime();
+    return {
+      points,
+      roadStart: points[0],
+      duration: Number(trafficDuration) > 0 ? Number(trafficDuration) : Number(route.getTime()) || 0,
+      distance: Number(route.getLength()) || 0,
+      maneuverPositions,
+    };
+  }
+
   async function routeViaOsrm(fLat, fLon, tLat, tLon, signal) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), osrmRouteTimeoutMs);
@@ -364,6 +404,7 @@
       try { entry.navigationMarkerObject?.destroy(); } catch (e) {}
       try { entry.map.destroy(); } catch (e) {}
     }
+    window.parkTrackNavigationMarker?.dispose?.(entry.element);
     entry.map = null;
     entry.schemeLayer = null;
     entry.trafficLayer = null;
@@ -1499,8 +1540,9 @@
         style: {
           zIndex: maneuver.primary ? 35 : 33,
           simplificationRate: 0,
-          fill: maneuver.fillColor ?? mapStyle.arrowFill,
-          stroke: [{ color: maneuver.outlineColor, width: mapStyle.arrowOutlineWidth }]
+          fill: mapStyle.arrowFill.slice(0, 7),
+          fillOpacity: 1,
+          stroke: [{ color: maneuver.outlineColor.slice(0, 7), width: mapStyle.arrowOutlineWidth, opacity: 1 }]
         }
       }), geometryKey);
     }
@@ -1515,6 +1557,9 @@
   function renderRoutes(entry, state) {
     const mapStyle = state.navigationMapStyle;
     if (!mapStyle) return;
+    if (state.route?.length >= 2 || state.previewLines?.length) {
+      window.parkTrackNavigationMarker?.prepare?.(entry.element);
+    }
     const lines = state.previewLines || [];
     const routeZoom = routeZoomBucket(entry.map.zoom);
     entry.renderedRouteZoom = routeZoom;
@@ -2066,6 +2111,14 @@
     async route(fLat, fLon, tLat, tLon, signal) {
       if (!lngLatPoint([fLon, fLat]) || !lngLatPoint([tLon, tLat])) {
         return JSON.stringify({ error: 'invalid_route_coordinates' });
+      }
+      if (document.querySelector('meta[name="yandex-v21-traffic-routing"]')?.content === 'enabled') {
+        try {
+          return JSON.stringify(await routeViaYandexV21([fLat, fLon], [tLat, tLon], signal));
+        } catch (error) {
+          if (signal?.aborted) return '{}';
+          console.warn('Yandex Maps v2.1 traffic routing failed, using configured fallback:', error);
+        }
       }
       if (routerApiKey()) {
         try {
