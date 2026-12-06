@@ -5,6 +5,33 @@
   const { config, defaultVisualState, visualState, model, markerLength, NavigationMarkerStartup } =
     globalThis.parkTrackMarkerGeometry;
 
+  class NavigationMarkerRoll {
+    static angleLimit = Math.PI / 30;
+    static duration = 240;
+    #from = 0;
+    #target = 0;
+    #started = 0;
+
+    retarget(requested, now) {
+      const limit = NavigationMarkerRoll.angleLimit;
+      const target = Math.max(-limit, Math.min(limit, requested));
+      if (target === this.#target) return;
+      this.#from = this.angle(now);
+      this.#target = target;
+      this.#started = now;
+    }
+
+    running(now) {
+      return this.#from !== this.#target && now - this.#started < NavigationMarkerRoll.duration;
+    }
+
+    angle(now) {
+      if (!this.running(now)) return this.#target;
+      const t = Math.max(0, (now - this.#started) / NavigationMarkerRoll.duration);
+      return this.#from + (this.#target - this.#from) * t * t * (3 - 2 * t);
+    }
+  }
+
   function createProgram(gl, vertex, fragment) {
     const program = gl.createProgram();
     for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
@@ -182,7 +209,8 @@
     }
 
     get bounds() {
-      const { bodyPitch, bodyRoll, shadowRadius, hoverHeight } = this.state;
+      const { bodyPitch, shadowRadius, hoverHeight } = this.state;
+      const bodyRoll = this.displayedBodyRoll ?? this.state.bodyRoll;
       const tilted = bodyPitch !== 0 || bodyRoll !== 0;
       const side = Math.max(tilted ? .67 : .58, shadowRadius, config.frontLightHalfWidth);
       return {
@@ -218,7 +246,8 @@
         (c*east-s*north)/length, up/length, (-s*east-c*north)/length);
       else gl.uniform3f(u.uViewDirection, 0, 1, 0);
       gl.uniform2f(u.uPitch, Math.cos(state.bodyPitch), Math.sin(state.bodyPitch));
-      gl.uniform2f(u.uRoll, Math.cos(state.bodyRoll), Math.sin(state.bodyRoll));
+      const bodyRoll = this.displayedBodyRoll ?? state.bodyRoll;
+      gl.uniform2f(u.uRoll, Math.cos(bodyRoll), Math.sin(bodyRoll));
       gl.uniform1f(u.uHover, state.hoverHeight);
       gl.uniform1f(u.uRadius, state.shadowRadius);
       gl.uniform1f(u.uSoftness, state.shadowSoftness);
@@ -448,6 +477,7 @@
 
   function createLayer(api, map, startup) {
     startup ??= new NavigationMarkerStartup();
+    const bodyRoll = new NavigationMarkerRoll();
     const { projection } = map;
     const period = 2 * (projection.toWorldCoordinates([90, 0]).x -
       projection.toWorldCoordinates([-90, 0]).x);
@@ -544,6 +574,7 @@
             const scale = markerLength(zoom) * period / (256 * 2**zoom);
             const now = performance.now();
             const angle = displayedHeading(now) * Math.PI / 180;
+            this.mesh.displayedBodyRoll = bodyRoll.angle(now);
             const firstOnScreen = startup.waitingForVisibility && worlds.some(({ lookAt, viewProjMatrix }) =>
               bodyIsVisible(viewProjMatrix, point.x - lookAt.x, point.y - lookAt.y,
                 scale, angle, northSign, width, height));
@@ -555,7 +586,7 @@
             }
             if (firstOnScreen) startup.firstVisibleFrame(performance.now());
             const nextLightingFrame = startup.nextVisualChange(now);
-            if (now < started + turnMs || nextLightingFrame === now) this.requestRender();
+            if (now < started + turnMs || nextLightingFrame === now || bodyRoll.running(now)) this.requestRender();
             else watchStartup(nextLightingFrame);
           }
         } finally {
@@ -606,6 +637,7 @@
       },
       setVisualState(update) {
         visual = visualState(visual, update);
+        if (Number.isFinite(update.bodyRoll)) bodyRoll.retarget(visual.bodyRoll, performance.now());
         instance?.requestRender();
       },
       destroy() {
@@ -621,6 +653,6 @@
   if (typeof window !== 'undefined') {
     window.parkTrackNavigationMarker = { createLayer, MarkerMesh, markerLength };
   } else {
-    module.exports = { markerShaderSources, bodyIsVisible };
+    module.exports = { markerShaderSources, bodyIsVisible, NavigationMarkerRoll };
   }
 })();

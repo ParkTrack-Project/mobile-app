@@ -309,6 +309,7 @@
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
+    entry.navigationBodyRoll = null;
     entry.navigationTrail = null;
     entry.navigationFeatures = new Map();
     entry.destinationMarkerObject = null;
@@ -1240,6 +1241,7 @@
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
+    entry.navigationBodyRoll = null;
     updateNavigationTrail(entry, [], null);
   }
 
@@ -1322,6 +1324,7 @@
     const positionSignature = JSON.stringify([
       state.navigation || null,
       state.navigationFixId ?? null,
+      state.navigationBodyRoll ?? null,
       navigationHeading,
       state.user
         ? [
@@ -1348,6 +1351,11 @@
         entry.navigationTarget = coordinates;
       }
       entry.navigationMarkerObject.setHeading(navigationHeading);
+      const bodyRoll = state.navigationBodyRoll ?? 0;
+      if (entry.navigationBodyRoll !== bodyRoll) {
+        entry.navigationMarkerObject.setVisualState?.({ bodyRoll });
+        entry.navigationBodyRoll = bodyRoll;
+      }
       animateNavigationMarker(entry, coordinates, state);
     } else if (entry.navigationMarkerObject || entry.navigationMarkerStartup) {
       clearNavigationMarker(entry);

@@ -23,12 +23,14 @@ final class NavigationMarkerRenderer {
     final float heading;
     final NavigationMarkerModel.VisualState visual;
     final long session;
+    final float bodyRoll;
 
-    Frame(float[] matrix, float heading, NavigationMarkerModel.VisualState visual, long session) {
+    Frame(float[] matrix, float heading, NavigationMarkerModel.VisualState visual, long session, float bodyRoll) {
       this.matrix = matrix;
       this.heading = heading;
       this.visual = visual;
       this.session = session;
+      this.bodyRoll = bodyRoll;
     }
   }
 
@@ -240,7 +242,7 @@ final class NavigationMarkerRenderer {
       glUniform3f(viewDirection, 0, 1, 0);
     }
     rotation(pitch, state.pitch);
-    rotation(roll, state.roll);
+    rotation(roll, frame.bodyRoll);
     glUniform1f(hover, state.hover);
     glUniform1f(radius, state.radius);
     glUniform1f(softness, state.softness);
