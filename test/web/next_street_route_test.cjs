@@ -22,7 +22,7 @@ test('OSRM forwards names on the outgoing step and omits unnamed turns', async (
       fetch: async () => ({ ok: true, json: async () => ({
         code: 'Ok',
         routes: [{
-          geometry: { coordinates },
+          geometry: { type: 'LineString', coordinates },
           legs: [{ steps: [
             step(0, 'depart', 'Incoming Street'),
             step(1, 'off ramp', 'Exit Road'),

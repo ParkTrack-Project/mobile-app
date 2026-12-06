@@ -7,16 +7,22 @@ class YandexRoute {
     required this.durationSeconds,
     required this.distanceMeters,
     this.traffic = const [],
+    this.maneuverPositions = const [],
     this.firstUTurnIndex,
     this.firstUTurnRight,
     this.originalPoints,
     this.outgoingStreetNames = const {},
+    this.requestedOrigin,
   });
 
   final List<Point> points;
   final double durationSeconds;
   final double distanceMeters;
   final List<RouteTraffic> traffic;
+  final List<double> maneuverPositions;
+
+  /// Input to a Web router whose snapped departure agrees with the geometry.
+  final Point? requestedOrigin;
 
   /// Route start or interior vertex of the first maneuver when it is a U-turn.
   final int? firstUTurnIndex;
@@ -31,13 +37,7 @@ class YandexRoute {
   factory YandexRoute.fromMapKit(DrivingRoute route) {
     var points = route.geometry;
     final traffic = [
-      for (final type in route.jamTypes)
-        switch (type) {
-          'FREE' => RouteTraffic.free,
-          'LIGHT' => RouteTraffic.slow,
-          'HARD' || 'VERY_HARD' || 'BLOCKED' => RouteTraffic.heavy,
-          _ => RouteTraffic.unknown,
-        },
+      for (final type in route.jamTypes) RouteTraffic.fromYandexJamType(type),
     ];
     final edge = route.firstUTurnIndex;
     final offset = route.firstUTurnSegmentOffset;
@@ -75,17 +75,23 @@ class YandexRoute {
       firstUTurnRight: firstUTurnIndex == null ? null : route.firstUTurnRight,
       originalPoints: originalPoints,
       traffic: traffic,
+      maneuverPositions: originalPoints == null
+          ? route.maneuverPositions
+          : [
+              for (final position in route.maneuverPositions)
+                _remapSplitPosition(position, edge!, offset),
+            ],
       outgoingStreetNames: originalPoints == null
           ? route.outgoingStreetNames
           : Map.unmodifiable({
               for (final name in route.outgoingStreetNames.entries)
-                _remapStreetPosition(name.key, edge!, offset): name.value,
+                _remapSplitPosition(name.key, edge!, offset): name.value,
             }),
     );
   }
 }
 
-double _remapStreetPosition(double position, int edge, double offset) {
+double _remapSplitPosition(double position, int edge, double offset) {
   if (position <= edge) return position;
   if (position >= edge + 1) return position + 1;
   final fraction = position - edge;

@@ -47,6 +47,7 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
       }
       resultRoute.put("jamTypes", jamTypes);
       resultRoute.put("outgoingStreetNames", outgoingStreetNames(route));
+      resultRoute.put("maneuverPositions", maneuverPositions(route));
       addFirstUTurn(route, resultRoute);
 
       resultRoutes.add(resultRoute);
@@ -56,6 +57,36 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
     resultMap.put("routes", resultRoutes);
 
     result.success(resultMap);
+  }
+
+  private List<Double> maneuverPositions(DrivingRoute route) {
+    List<Double> positions = new ArrayList<>();
+    for (DrivingSection section : route.getSections()) {
+      Action action = section.getMetadata().getAnnotation().getAction();
+      if (action == null) continue;
+      switch (action) {
+        case SLIGHT_LEFT:
+        case SLIGHT_RIGHT:
+        case LEFT:
+        case RIGHT:
+        case HARD_LEFT:
+        case HARD_RIGHT:
+        case FORK_LEFT:
+        case FORK_RIGHT:
+        case UTURN_LEFT:
+        case UTURN_RIGHT:
+        case ENTER_ROUNDABOUT:
+        case LEAVE_ROUNDABOUT:
+        case EXIT_LEFT:
+        case EXIT_RIGHT:
+          PolylinePosition begin = section.getGeometry().getBegin();
+          positions.add(begin.getSegmentIndex() + begin.getSegmentPosition());
+          break;
+        default:
+          break;
+      }
+    }
+    return positions;
   }
 
   private Map<Double, String> outgoingStreetNames(DrivingRoute route) {
