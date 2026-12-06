@@ -1,5 +1,4 @@
-- Improved stability: app now preserves cached parking data when offline or network errors occur.
-- Enhanced Web Map: fixed theme synchronization and disabled unintended interactions with background objects.
-- iOS PWA Support: added installation guide for iPhone/iPad users.
-- Language Switcher: easily switch between Russian and English on the login and registration screens.
-- App Links support: links to m.parktrack.live now open directly in the app.
+• Added App Links for opening m.parktrack.app URLs in the app.
+• Added language selection to sign-in, registration, and password reset screens.
+• Kept parking data visible during temporary network failures and improved error messages.
+• Improved map and navigation stability and optimized release builds.

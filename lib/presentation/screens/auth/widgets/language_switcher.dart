@@ -11,18 +11,61 @@ class LanguageSwitcher extends ConsumerWidget {
     final locale = settings.locale ?? const Locale('ru');
     final isEn = locale.languageCode == 'en';
 
-    return SegmentedButton<String>(
-      segments: const [
-        ButtonSegment(value: 'ru', label: Text('RU')),
-        ButtonSegment(value: 'en', label: Text('EN')),
-      ],
-      selected: {isEn ? 'en' : 'ru'},
-      onSelectionChanged: (values) {
-        ref.read(settingsProvider.notifier).setLanguage(values.first);
-      },
-      style: const ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _LangButton(
+            label: 'RU',
+            isSelected: !isEn,
+            onTap: () => ref.read(settingsProvider.notifier).setLocale(const Locale('ru')),
+          ),
+          _LangButton(
+            label: 'EN',
+            isSelected: isEn,
+            onTap: () => ref.read(settingsProvider.notifier).setLocale(const Locale('en')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LangButton extends StatelessWidget {
+  const _LangButton({
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? Theme.of(context).colorScheme.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: isSelected
+                ? Theme.of(context).colorScheme.onPrimary
+                : Theme.of(context).colorScheme.onSurfaceVariant,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            fontSize: 12,
+          ),
+        ),
       ),
     );
   }

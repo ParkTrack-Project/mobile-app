@@ -1,21 +1,132 @@
-# Deep Links Configuration
+# ParkTrack deep links
 
-## Android App Links
+ParkTrack supports verified Android App Links on `m.parktrack.app`, Web URLs,
+and the `parktrack://` custom scheme. All forms resolve to the same application
+sections on Android and Web. HTTPS is the preferred public format; the custom
+scheme is a fallback for clients that cannot use Android App Links.
 
-Domain: `m.parktrack.live`
+| Section | HTTPS App Link | Custom scheme |
+| --- | --- | --- |
+| Map | `https://m.parktrack.app/map` | `parktrack://map` |
+| Parking card | `https://m.parktrack.app/parking/42` | `parktrack://parking/42` |
+| Saved route | `https://m.parktrack.app/route/7` | `parktrack://route/7` |
+| Destination | `https://m.parktrack.app/destination?lat=59.926567&lon=30.339086&name=Itmo%20University` | `parktrack://destination?lat=59.926567&lon=30.339086&name=Itmo%20University` |
+| Search | `https://m.parktrack.app/search?q=station` | `parktrack://search?q=station` |
+| Profile | `https://m.parktrack.app/profile` | `parktrack://profile` |
+| Edit profile | `https://m.parktrack.app/profile/edit` | `parktrack://profile/edit` |
+| Sign in | `https://m.parktrack.app/login` | `parktrack://login` |
+| Registration | `https://m.parktrack.app/register` | `parktrack://register` |
+| Password reset | `https://m.parktrack.app/password-reset` | `parktrack://password-reset` |
 
-### Missing Production Fingerprint
-The current `web/.well-known/assetlinks.json` contains a placeholder SHA-256 fingerprint. 
+## Parameters
 
-**Action required:**
-Replace `00:00:00:00...` with the actual production SHA-256 fingerprint from the Google Play Console (Release > Setup > App Integrity > App signing certificate).
+| Link | Parameters | Rules |
+| --- | --- | --- |
+| `/map` | `id` or `zoneId`, `q`, `lat`, `lon`, `name` | IDs must be positive integers. Coordinates must be a valid pair. |
+| `/parking/:id` | `id` path segment | Opens the parking card for a positive parking-zone ID. |
+| `/route/:id` | `id` path segment | Opens a saved route with a positive route ID. |
+| `/destination` | `lat`, `lon`, optional `name` | Latitude: -90…90; longitude: -180…180. |
+| `/search` | optional `q` | Opens search and pre-fills a non-empty query. |
 
-### Testing
-To test the integration locally:
-1. Ensure the app is installed.
-2. Run:
-   ```bash
-   adb shell am start -a android.intent.action.VIEW \
-       -c android.intent.category.BROWSABLE \
-       -d "https://m.parktrack.live/map" com.parktrack.mobile
-   ```
+URL-encode parameter values when constructing links. For example,
+`https://m.parktrack.app/search?q=Lenina%20Street`.
+
+Opening `/destination` places a destination marker at the supplied coordinates
+and centers the map on it after the map engine is ready on Android and Web.
+
+## Backward compatibility
+
+The following map links are also accepted:
+
+- `https://m.parktrack.app/map?id=42`;
+- `https://m.parktrack.app/map?zoneId=42`;
+- `https://m.parktrack.app/map?q=station`;
+- `https://m.parktrack.app/map/parking/42`;
+- the corresponding `parktrack://map?...` links.
+
+Both authority-style (`parktrack://parking/42`) and path-style
+(`parktrack:/parking/42`) custom-scheme URIs are accepted.
+
+## Authentication and fallback behavior
+
+Only exact `https://m.parktrack.app` links, `parktrack://` links, and internal
+relative paths are accepted as application destinations. Unknown or malformed
+links safely fall back to `/map`. Protected sections preserve their destination
+while the stored session is checked and through sign-in. The public `/login`,
+`/register`, and `/password-reset` sections can open before the session check
+finishes. External values passed through the internal `from` parameter are
+sanitized and cannot be used as open redirects.
+
+## Android App Links association
+
+The Digital Asset Links document is stored at
+`web/.well-known/assetlinks.json` and must be available as
+`https://m.parktrack.app/.well-known/assetlinks.json` with an HTTP 200 response.
+The Android manifest accepts HTTPS links only for the exact
+`m.parktrack.app` host and also registers the `parktrack` custom scheme.
+The document includes both the Google Play app-signing certificate and the
+ParkTrack release certificate used for the APK attached to GitHub releases, so
+verified links work for either supported distribution channel.
+
+GitHub Pages deployment builds `artifact.tar` with
+`tool/prepare_pages_artifact.sh` and verifies the `.well-known` entry inside
+that final archive before uploading it. Do not replace this with an
+`include-hidden-files` input on `actions/upload-pages-artifact`: that action
+does not support the input and excludes dot-prefixed paths while creating its
+archive.
+
+GitHub Pages has no server-side rewrite rules. Direct application paths use a
+copy of `index.html` as `404.html`, so Flutter still starts and opens the
+requested section in a browser, although the initial document response for a
+dynamic path can have HTTP status 404. This limitation does not apply to
+`/.well-known/assetlinks.json`: Android verification requires that real file
+to return HTTP 200 without a redirect.
+
+## Local Web verification
+
+Start the Web application from the repository root:
+
+```shell
+flutter run -d web-server --web-hostname 127.0.0.1 --web-port 8080
+```
+
+While it is running, both the association file and a direct application route
+must be available:
+
+```shell
+curl -i http://127.0.0.1:8080/.well-known/assetlinks.json
+curl -i http://127.0.0.1:8080/parking/42
+```
+
+Both requests should return HTTP 200. A release build also copies the document
+to `build/web/.well-known/assetlinks.json`.
+
+## Production verification
+
+After GitHub Pages deployment, verify that the association file is a real JSON
+response rather than the SPA fallback:
+
+```shell
+curl --fail --location --show-error \
+  https://m.parktrack.app/.well-known/assetlinks.json
+```
+
+On Android 12 or newer, request a new domain verification and inspect its
+result:
+
+```shell
+adb shell pm verify-app-links --re-verify com.parktrack.mobile
+adb shell pm get-app-links com.parktrack.mobile
+```
+
+The `m.parktrack.app` domain should be reported as verified. Opening any HTTPS
+link from the table then launches the installed Android app; without the app,
+the same URL remains in the Web application. The equivalent custom-scheme URL
+can be checked with, for example:
+
+```shell
+adb shell am start -W -a android.intent.action.VIEW \
+  -d 'https://m.parktrack.app/parking/42'
+adb shell am start -W -a android.intent.action.VIEW \
+  -d 'parktrack://parking/42'
+```

@@ -1,0 +1,432 @@
+package com.unact.yandexmapkit;
+
+import android.content.Context;
+import android.graphics.SurfaceTexture;
+import android.view.Display;
+import android.view.MotionEvent;
+import android.view.TextureView;
+import android.view.View;
+import android.view.ViewTreeObserver;
+
+import com.yandex.mapkit.ScreenPoint;
+import com.yandex.mapkit.geometry.Point;
+import com.yandex.mapkit.map.CameraPosition;
+import com.yandex.mapkit.map.MapWindow;
+import com.yandex.mapkit.mapview.MapView;
+
+import java.io.IOException;
+import java.nio.FloatBuffer;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+
+/** Touch-through overlay colocated with the MapKit view, in physical screen pixels. */
+final class NavigationMarkerOverlay extends TextureView implements TextureView.SurfaceTextureListener {
+  private static final int CROP_DP = 256;
+  private static final int ANCHOR_HISTORY_SIZE = 32;
+  private static final long MAX_FRAME_AGE_NANOS = 500_000_000L;
+  final int cropSize;
+  private final float density;
+  private final MapWindow window;
+  private final TextureView mapTexture;
+  private final NavigationMarkerModel model;
+  private final NavigationMarkerStartup startup;
+  private final Runnable startupFrame = this::advanceStartup;
+  private final ScreenPoint[] anchorHistory = new ScreenPoint[ANCHOR_HISTORY_SIZE];
+  private final long[] anchorTimes = new long[ANCHOR_HISTORY_SIZE];
+  private int nextAnchor;
+  private long displayIntervalNanos = 16_666_667L;
+  private long lastMapFrameTime;
+  private long mapFrameIntervalNanos;
+  private long cameraSettledTime;
+  private boolean cameraMoving;
+  private final ViewTreeObserver.OnPreDrawListener beforeDraw = this::beforeDraw;
+  private SurfaceTextureListener mapListener;
+  private SurfaceTextureListener previousMapListener;
+  private NavigationMarkerModel.VisualState visual;
+  private NavigationMarkerModel.VisualState frameVisual;
+  private Point point;
+  private float heading;
+  private NavigationMarkerRenderer renderer;
+  private NavigationMarkerRenderer.Frame lastSubmitted;
+  private boolean projected, paused;
+  private ScreenPoint displayAnchor;
+  private boolean positionDirty;
+  private boolean disposed;
+
+  NavigationMarkerOverlay(Context context, MapView mapView) throws IOException {
+    super(context);
+    window = mapView.getMapWindow();
+    View mapContent = mapView.getChildAt(0);
+    mapTexture = mapContent instanceof TextureView ? (TextureView) mapContent : null;
+    model = NavigationMarkerModel.load(context);
+    visual = new NavigationMarkerModel.VisualState(model, null, Collections.emptyMap());
+    frameVisual = visual;
+    startup = new NavigationMarkerStartup(model.startupTiming);
+    density = getResources().getDisplayMetrics().density;
+    cropSize = Math.round(CROP_DP * density);
+    setOpaque(false);
+    setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    setSurfaceTextureListener(this);
+  }
+
+  @Override
+  public boolean dispatchTouchEvent(MotionEvent event) {
+    return false;
+  }
+
+  @Override
+  protected void onAttachedToWindow() {
+    super.onAttachedToWindow();
+    Display display = getDisplay();
+    if (display != null && display.getRefreshRate() > 0) {
+      displayIntervalNanos = Math.round(1_000_000_000.0 / display.getRefreshRate());
+    }
+    getViewTreeObserver().addOnPreDrawListener(beforeDraw);
+    if (startup.running()) postOnAnimation(startupFrame);
+    if (mapTexture != null) {
+      SurfaceTextureListener previous = mapTexture.getSurfaceTextureListener();
+      if (previous != null) {
+        previousMapListener = previous;
+        mapListener = new SurfaceTextureListener() {
+          @Override
+          public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
+            previous.onSurfaceTextureAvailable(texture, width, height);
+          }
+
+          @Override
+          public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {
+            previous.onSurfaceTextureSizeChanged(texture, width, height);
+          }
+
+          @Override
+          public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+            return previous.onSurfaceTextureDestroyed(texture);
+          }
+
+          @Override
+          public void onSurfaceTextureUpdated(SurfaceTexture texture) {
+            previous.onSurfaceTextureUpdated(texture);
+            onMapFrame(texture.getTimestamp());
+          }
+        };
+        mapTexture.setSurfaceTextureListener(mapListener);
+      }
+    }
+  }
+
+  @Override
+  protected void onDetachedFromWindow() {
+    removeCallbacks(startupFrame);
+    getViewTreeObserver().removeOnPreDrawListener(beforeDraw);
+    if (mapListener != null && mapTexture.getSurfaceTextureListener() == mapListener) {
+      mapTexture.setSurfaceTextureListener(previousMapListener);
+    }
+    mapListener = null;
+    previousMapListener = null;
+    Arrays.fill(anchorTimes, 0);
+    lastMapFrameTime = 0;
+    mapFrameIntervalNanos = 0;
+    super.onDetachedFromWindow();
+  }
+
+  void setPosition(Point point, float heading) {
+    if (point == null && this.point != null) {
+      startup.cancel();
+      removeCallbacks(startupFrame);
+      lastSubmitted = null;
+    } else if (point != null && this.point == null) {
+      startup.begin();
+      updateStartupVisual();
+    }
+    this.point = point;
+    this.heading = heading;
+    refresh();
+  }
+
+  void setVisualState(Map<?, ?> update) {
+    visual = new NavigationMarkerModel.VisualState(model, visual, update);
+    if (point != null) updateStartupVisual();
+    if (point != null && !paused && !disposed) {
+      updateProjection(window.getMap().getCameraPosition());
+    }
+  }
+
+  void setPaused(boolean paused) {
+    this.paused = paused;
+    removeCallbacks(startupFrame);
+    if (!paused && startup.running()) advanceStartup();
+    refresh();
+  }
+
+  private void updateStartupVisual() {
+    if (startup.complete()) {
+      frameVisual = visual;
+      return;
+    }
+    Map<String, Number> lights = new HashMap<>();
+    lights.put("frontLightIntensity", 0);
+    lights.put("internalLightIntensity", 0);
+    lights.put("rearLightLeftIntensity", startup.rear);
+    lights.put("rearLightRightIntensity", startup.rear);
+    lights.put("turnSignalLeftIntensity", startup.amber);
+    lights.put("turnSignalRightIntensity", startup.amber);
+    frameVisual = new NavigationMarkerModel.VisualState(model, visual, lights);
+  }
+
+  private void advanceStartup() {
+    if (paused || disposed || point == null) return;
+    if (startup.advance(System.nanoTime())) {
+      updateStartupVisual();
+      if (renderer != null && lastSubmitted != null) submit(lastSubmitted.matrix);
+    }
+    if (startup.running()) postOnAnimation(startupFrame);
+  }
+
+  void refresh() {
+    if (point == null || paused || disposed) {
+      Arrays.fill(anchorTimes, 0);
+      cameraMoving = false;
+      cameraSettledTime = 0;
+      hideMarker();
+      return;
+    }
+    schedulePosition();
+    updateProjection(window.getMap().getCameraPosition());
+  }
+
+  void onCameraPositionChanged(CameraPosition camera, boolean finished) {
+    if (point == null || paused || disposed) return;
+    cameraMoving = !finished;
+    if (finished) cameraSettledTime = System.nanoTime();
+    updateProjection(camera);
+  }
+
+  private void updateProjection(CameraPosition camera) {
+    if (point == null || paused || disposed) return;
+    if (mapListener == null || !projected) schedulePosition();
+    ScreenPoint anchor = visibleAnchor();
+    long time = System.nanoTime();
+    anchorHistory[nextAnchor] = anchor;
+    anchorTimes[nextAnchor] = time;
+    nextAnchor = (nextAnchor + 1) % ANCHOR_HISTORY_SIZE;
+    if (renderer == null || anchor == null) return;
+    float[] matrix = NavigationMarkerProjection.matrix(
+        window, camera, point, anchor, density, model.length(camera.getZoom()), cropSize);
+    if (matrix == null) return;
+
+    if (lastSubmitted != null && lastSubmitted.heading == heading &&
+        lastSubmitted.visual == frameVisual && projectionUnchanged(matrix)) return;
+    submit(matrix);
+  }
+
+  private void submit(float[] matrix) {
+    lastSubmitted = new NavigationMarkerRenderer.Frame(
+        matrix, heading, frameVisual, startup.generation());
+    renderer.submit(lastSubmitted);
+  }
+
+  private boolean projectionUnchanged(float[] matrix) {
+    float[] previous = lastSubmitted.matrix;
+    if (!cameraMoving) return Arrays.equals(previous, matrix);
+    // Panning can move the anchor hundreds of pixels without appreciably changing
+    // the local shape. Reserve GPU work for changes beyond subpixel coverage.
+    float tolerance = 1f / cropSize;
+    for (int i = 0; i < matrix.length; i++) {
+      if (Math.abs(matrix[i] - previous[i]) > tolerance) return false;
+    }
+    return true;
+  }
+
+  private ScreenPoint visibleAnchor() {
+    ScreenPoint anchor = window.worldToScreen(point);
+    if (anchor == null) return null;
+    float half = cropSize / 2f;
+    if (anchor.getX() < -half || anchor.getX() > window.width() + half ||
+        anchor.getY() < -half || anchor.getY() > window.height() + half) {
+      return null;
+    }
+    return anchor;
+  }
+
+  private void schedulePosition() {
+    positionDirty = true;
+    invalidate();
+  }
+
+  private void onMapFrame(long frameTime) {
+    if (frameTime > lastMapFrameTime) {
+      long interval = frameTime - lastMapFrameTime;
+      if (interval <= MAX_FRAME_AGE_NANOS) {
+        mapFrameIntervalNanos = (Math.max(displayIntervalNanos, mapFrameIntervalNanos) + interval) / 2;
+      } else {
+        mapFrameIntervalNanos = 0;
+      }
+      lastMapFrameTime = frameTime;
+    }
+    positionForDisplay(frameTime);
+  }
+
+  private boolean beforeDraw() {
+    if (positionDirty) {
+      SurfaceTexture texture = mapTexture == null ? null : mapTexture.getSurfaceTexture();
+      positionForDisplay(texture == null || !cameraMoving ? 0 : texture.getTimestamp());
+    }
+    return true;
+  }
+
+  private void positionForDisplay(long frameTime) {
+    positionDirty = false;
+    if (point == null || paused || disposed) return;
+    ScreenPoint anchor = anchorForFrame(frameTime);
+    if (anchor == null) {
+      hideMarker();
+      return;
+    }
+    projected = true;
+    displayAnchor = anchor;
+    float half = cropSize / 2f;
+    setTranslationX(anchor.getX() - half);
+    setTranslationY(anchor.getY() - half);
+    showPresentedMarker(getSurfaceTexture());
+  }
+
+  private void showPresentedMarker(SurfaceTexture texture) {
+    if (!projected || paused || disposed || texture == null || renderer == null) return;
+    long session = startup.generation();
+    long timestamp = texture.getTimestamp();
+    if (!renderer.hasPresented(session, timestamp)) {
+      // A fresh surface is already transparent. Keep it drawable so Android
+      // can latch its first buffer while the map itself is stationary.
+      setAlpha(timestamp == 0 ? 1f : 1f / 255);
+      positionDirty = true;
+      postInvalidateOnAnimation();
+      return;
+    }
+    setAlpha(1);
+    if (startup.waitingForVisibility() && isShown() && getWindowVisibility() == VISIBLE &&
+        bodyIntersectsMap() &&
+        startup.firstVisibleFrame(session, System.nanoTime())) {
+      postOnAnimation(startupFrame);
+    }
+  }
+
+  private boolean bodyIntersectsMap() {
+    if (lastSubmitted == null || displayAnchor == null) return false;
+    float[] m = lastSubmitted.matrix;
+    double heading = Math.toRadians(lastSubmitted.heading);
+    double c = Math.cos(heading), s = Math.sin(heading);
+    double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY;
+    double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
+    for (float[] xBound : model.bodyBounds) {
+      for (float[] yBound : model.bodyBounds) {
+        for (float[] zBound : model.bodyBounds) {
+          double x = c * xBound[0] - s * zBound[2];
+          double y = -s * xBound[0] - c * zBound[2];
+          double z = yBound[1];
+          double w = m[3] * x + m[7] * y + m[11] * z + 1;
+          if (w <= 0) continue;
+          double screenX = displayAnchor.getX() + (m[0] * x + m[4] * y + m[8] * z) * cropSize / (2 * w);
+          double screenY = displayAnchor.getY() - (m[1] * x + m[5] * y + m[9] * z) * cropSize / (2 * w);
+          minX = Math.min(minX, screenX);
+          minY = Math.min(minY, screenY);
+          maxX = Math.max(maxX, screenX);
+          maxY = Math.max(maxY, screenY);
+        }
+      }
+    }
+    int width = window.width(), height = window.height();
+    if (maxX <= 0 || minX >= width || maxY <= 0 || minY >= height) return false;
+    if (minX > 0 && maxX < width && minY > 0 && maxY < height) return true;
+    // At the viewport edge, confirm the body's silhouette is actually visible.
+    FloatBuffer vertices = model.body.vertices;
+    double half = cropSize / 2.0;
+    for (int i = 0; i < vertices.capacity(); i += NavigationMarkerModel.Part.STRIDE / Float.BYTES) {
+      double lateral = vertices.get(i), rear = vertices.get(i + 2);
+      double x = c * lateral - s * rear;
+      double y = -s * lateral - c * rear;
+      double z = vertices.get(i + 1);
+      double w = m[3] * x + m[7] * y + m[11] * z + 1;
+      if (w <= 0) continue;
+      double screenX = displayAnchor.getX() + (m[0] * x + m[4] * y + m[8] * z) * half / w;
+      double screenY = displayAnchor.getY() - (m[1] * x + m[5] * y + m[9] * z) * half / w;
+      if (screenX > 0 && screenX < width && screenY > 0 && screenY < height) return true;
+    }
+    return false;
+  }
+
+  private ScreenPoint anchorForFrame(long frameTime) {
+    ScreenPoint latest = visibleAnchor();
+    long now = System.nanoTime();
+    long age = now - frameTime;
+    if (latest == null || frameTime <= 0 || age <= 0 || age > MAX_FRAME_AGE_NANOS) return latest;
+    if (!cameraMoving && frameTime >= cameraSettledTime) return latest;
+
+    // TextureView can still report the previously latched map buffer. Sample between
+    // that buffer and the live camera using the map's measured frame cadence.
+    long frameInterval = Math.max(displayIntervalNanos, mapFrameIntervalNanos);
+    long targetTime = now - Math.min(age / 2, frameInterval);
+    ScreenPoint newer = latest;
+    long newerTime = now;
+    for (int i = 1; i <= ANCHOR_HISTORY_SIZE; i++) {
+      int index = (nextAnchor + ANCHOR_HISTORY_SIZE - i) % ANCHOR_HISTORY_SIZE;
+      long time = anchorTimes[index];
+      ScreenPoint anchor = anchorHistory[index];
+      if (time == 0 || anchor == null) break;
+      if (time == targetTime) return anchor;
+      if (time < targetTime) {
+        if (newerTime - time > 3 * frameInterval) {
+          return targetTime - time < newerTime - targetTime ? anchor : newer;
+        }
+        float fraction = (float) (targetTime - time) / (newerTime - time);
+        return new ScreenPoint(
+            anchor.getX() + (newer.getX() - anchor.getX()) * fraction,
+            anchor.getY() + (newer.getY() - anchor.getY()) * fraction);
+      }
+      newer = anchor;
+      newerTime = time;
+    }
+    return latest;
+  }
+
+  private void hideMarker() {
+    projected = false;
+    displayAnchor = null;
+    setAlpha(0);
+  }
+
+  @Override
+  public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
+    if (disposed) return;
+    renderer = new NavigationMarkerRenderer(texture, cropSize, model);
+    refresh();
+  }
+
+  @Override
+  public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {
+    refresh();
+  }
+
+  @Override
+  public void onSurfaceTextureUpdated(SurfaceTexture texture) {
+    if (texture == getSurfaceTexture()) showPresentedMarker(texture);
+  }
+
+  @Override
+  public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+    if (renderer == null) return true;
+    renderer.close();
+    renderer = null;
+    lastSubmitted = null;
+    // EGL still owns the surface until the render thread has finished.
+    return false;
+  }
+
+  void dispose() {
+    disposed = true;
+    startup.cancel();
+    removeCallbacks(startupFrame);
+    hideMarker();
+  }
+}
