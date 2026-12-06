@@ -36,6 +36,7 @@ class ManeuverSilhouette {
     required double headLength,
     required double outlineWidth,
     required double turnRadius,
+    required double maximumLength,
   }) {
     final base = -direction * headLength;
     final normal = Offset(-direction.dy, direction.dx);
@@ -79,7 +80,13 @@ class ManeuverSilhouette {
     }
     if (centerline.length < 2) return null;
 
-    final shaft = _sweep(_smooth(centerline, turnRadius), shaftWidth / 2);
+    final rounded = _smooth(centerline, turnRadius);
+    var length = shaftWidth / 2 + headLength;
+    for (var i = 1; i < rounded.length; i++) {
+      length += (rounded[i] - rounded[i - 1]).distance;
+    }
+    if (length > maximumLength) return null;
+    final shaft = _sweep(rounded, shaftWidth / 2);
     if (shaft.contains(Offset.zero)) return null;
     final head = Path()
       ..addPolygon([

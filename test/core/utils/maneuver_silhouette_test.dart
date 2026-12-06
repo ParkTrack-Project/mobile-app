@@ -1,16 +1,40 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/core/utils/maneuver_silhouette.dart';
 import 'package:mobile/core/utils/nav_math.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 void main() {
-  test('fades smoothly by horizontal ground span', () {
-    expect(NavigationMapStyle.maneuverOpacity(2999), 1);
-    expect(NavigationMapStyle.maneuverOpacity(3000), 1);
-    expect(NavigationMapStyle.maneuverOpacity(3500), 0.84375);
-    expect(NavigationMapStyle.maneuverOpacity(4000), 0.5);
-    expect(NavigationMapStyle.maneuverOpacity(4500), 0.15625);
-    expect(NavigationMapStyle.maneuverOpacity(5000), 0);
-    expect(NavigationMapStyle.maneuverOpacity(5001), 0);
+  test('switches visibility once in each direction across the zoom band', () {
+    var visible = false;
+    final states = [
+      for (final span in [
+        2400.0,
+        2200.0,
+        2100.0,
+        2150.0,
+        2300.0,
+        2301.0,
+        2200.0,
+        2099.0,
+      ])
+        visible = NavigationMapStyle.showManeuvers(span, wasVisible: visible),
+    ];
+    expect(states, [false, false, true, true, true, false, false, true]);
+  });
+
+  test('counts the rounded tail in the projected centerline length limit', () {
+    ManeuverSilhouette? build(double length) => ManeuverSilhouette.build(
+      route: [Offset(7 - length, 0), const Offset(-25, 0)],
+      direction: const Offset(1, 0),
+      shaftWidth: NavigationMapStyle.arrowShaftWidth,
+      headWidth: NavigationMapStyle.arrowHeadWidth,
+      headLength: NavigationMapStyle.arrowHeadLength,
+      outlineWidth: NavigationMapStyle.arrowOutlineWidth,
+      turnRadius: NavigationMapStyle.arrowTurnRadius,
+      maximumLength: NavigationMapStyle.maximumArrowLength,
+    );
+    expect(build(55.99), isNotNull);
+    expect(build(56.01), isNull);
   });
 
   test('keeps the first arrow when the route returns to the same turn', () {
@@ -74,12 +98,12 @@ void main() {
     const points = [
       Point(latitude: 0, longitude: -0.001),
       Point(latitude: 0, longitude: 0),
-      Point(latitude: 0.00051, longitude: 0),
-      Point(latitude: 0.00051, longitude: 0.001),
+      Point(latitude: 0.00025, longitude: 0),
+      Point(latitude: 0.00025, longitude: 0.001),
     ];
     final route = PreparedRoute(points, maneuverPositions: const [1, 2]);
     final first = route.match(points.first);
-    final between = route.match(const Point(latitude: 0.0002, longitude: 0));
+    final between = route.match(const Point(latitude: 0.0001, longitude: 0));
     expect(route.maneuverArrows(first, 17.5).single.id, 1);
     expect(route.maneuverArrows(between, 17.5).single.id, 2);
   });
@@ -119,7 +143,7 @@ void main() {
     }
   });
 
-  test('reserves an outgoing shaft before the head at fractional zooms', () {
+  test('keeps a right turn compact and aligned at fractional zooms', () {
     const points = [
       Point(latitude: 61.78, longitude: 34.35),
       Point(latitude: 61.784, longitude: 34.35),
@@ -136,15 +160,51 @@ void main() {
           navDistanceM(points[1], tip) /
           NavigationMapStyle.metersPerLogicalPixel(points[1].latitude, zoom);
       expect(tip.latitude, closeTo(points[1].latitude, 1e-8));
-      expect(
-        projected,
-        greaterThanOrEqualTo(
-          NavigationMapStyle.turnRadius +
-              NavigationMapStyle.routeWidth +
-              NavigationMapStyle.arrowHeadLength -
-              0.05,
-        ),
+      final width = NavigationMapStyle.routeWidth;
+      expect(projected / width, inInclusiveRange(1.4, 1.8));
+      final tail = arrow.outline.reduce(
+        (a, b) => a.latitude < b.latitude ? a : b,
       );
+      final incoming =
+          navDistanceM(points[1], tail) /
+          NavigationMapStyle.metersPerLogicalPixel(points[1].latitude, zoom);
+      expect(incoming / width, inInclusiveRange(0.9, 1.2));
+    }
+  });
+
+  test('hides when a second bend blocks a head within the length budget', () {
+    const points = [
+      Point(latitude: -0.001, longitude: 0),
+      Point(latitude: 0, longitude: 0),
+      Point(latitude: 0, longitude: 0.00012),
+      Point(latitude: 0.00012, longitude: 0.00012),
+      Point(latitude: 0.00012, longitude: 0.0009),
+    ];
+    final route = PreparedRoute(points, maneuverPositions: const [1]);
+    final match = route.match(points.first);
+    expect(route.maneuverArrows(match, 17), isEmpty);
+    expect(route.maneuverArrows(match, 19), isNotEmpty);
+  });
+
+  test('keeps the tip on the exit tangent through an acute turn', () {
+    const points = [
+      Point(latitude: -0.001, longitude: 0),
+      Point(latitude: 0, longitude: 0),
+      Point(latitude: -0.0007, longitude: 0.00072),
+    ];
+    final route = PreparedRoute(points, maneuverPositions: const [1]);
+    final match = route.match(points.first);
+    for (final zoom in [16.4, 17.6, 19.25]) {
+      final ring = route.maneuverArrows(match, zoom).single.arrow.outline;
+      final tip = ring.reduce(
+        (a, b) =>
+            a.longitude * 0.00072 - a.latitude * 0.0007 >
+                b.longitude * 0.00072 - b.latitude * 0.0007
+            ? a
+            : b,
+      );
+      expect(tip.longitude, greaterThan(0));
+      expect(tip.latitude / tip.longitude, closeTo(-0.0007 / 0.00072, 1e-6));
     }
   });
 }

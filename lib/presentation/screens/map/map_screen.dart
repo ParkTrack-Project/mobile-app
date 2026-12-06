@@ -306,6 +306,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Point? _lastCameraTarget;
   double _currentZoom = 14;
   int _maneuverZoomStep = 112;
+  bool _maneuversVisible = false;
+  bool _maneuverSpanSamplePending = false;
+  bool _maneuverSpanNeedsSample = false;
+  double _nativeManeuverScaleCorrection = 1;
   double _currentAzimuth = 0;
   double _currentTilt = 0;
   bool _navigationTiltEnabled = false;
@@ -1448,6 +1452,75 @@ class _MapScreenState extends ConsumerState<MapScreen>
     longitude: (point.longitude * 1000).roundToDouble() / 1000,
   );
 
+  bool _showManeuvers(NavigationData? navigation, double viewportWidth) {
+    if (navigation == null) return false;
+    final latitude = (_lastCameraTarget ?? navigation.currentPosition).latitude;
+    final groundSpan =
+        viewportWidth *
+        NavigationMapStyle.metersPerLogicalPixel(latitude, _currentZoom);
+    return _maneuversVisible = NavigationMapStyle.showManeuvers(
+      groundSpan * _nativeManeuverScaleCorrection,
+      wasVisible: _maneuversVisible,
+    );
+  }
+
+  Future<void> _sampleNativeManeuverSpan() async {
+    final controller = _mapController;
+    final target = _lastCameraTarget;
+    if (controller == null || target == null) {
+      return;
+    }
+    if (_maneuverSpanSamplePending) {
+      _maneuverSpanNeedsSample = true;
+      return;
+    }
+    final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    final width = size.width - padding.horizontal;
+    final height = size.height - padding.vertical;
+    final zoom = _currentZoom;
+    final nominalSpan =
+        width * NavigationMapStyle.metersPerLogicalPixel(target.latitude, zoom);
+    // At very wide scales the two screen edges can wrap around the globe.
+    // Only measure when the projection could affect visibility.
+    if (nominalSpan < NavigationMapStyle.maneuverShowSpanMeters / 3 ||
+        nominalSpan > NavigationMapStyle.maneuverHideSpanMeters * 3) {
+      return;
+    }
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final midY = height * dpr / 2;
+    _maneuverSpanSamplePending = true;
+    try {
+      final edges = await Future.wait([
+        controller.getPoint(ScreenPoint(x: 0, y: midY)),
+        controller.getPoint(ScreenPoint(x: width * dpr - 1, y: midY)),
+      ]);
+      if (!mounted || controller != _mapController || zoom != _currentZoom) {
+        return;
+      }
+      final navigation = ref.read(navigationProvider);
+      final [left, right] = edges;
+      if (navigation == null || left == null || right == null) return;
+      final correction = navDistanceM(left, right) / nominalSpan;
+      if (!correction.isFinite || correction <= 0) return;
+      _nativeManeuverScaleCorrection = correction;
+      final wasVisible = _maneuversVisible;
+      if (_showManeuvers(navigation, width) != wasVisible) {
+        _dynamicMapRevision.value++;
+      }
+    } on PlatformException {
+      // The map view can detach while its projection request is in flight.
+    } finally {
+      _maneuverSpanSamplePending = false;
+      if (_maneuverSpanNeedsSample && mounted) {
+        _maneuverSpanNeedsSample = false;
+        if (ref.read(navigationProvider) != null) {
+          unawaited(_sampleNativeManeuverSpan());
+        }
+      }
+    }
+  }
+
   List<RouteManeuverArrow> _maneuverArrows(
     NavigationData? navigation,
     Size viewport,
@@ -1537,6 +1610,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _compassAzimuth.value = position.azimuth;
     final navigation = ref.read(navigationProvider);
     if (navigation != null) {
+      unawaited(_sampleNativeManeuverSpan());
       if (reason == CameraUpdateReason.gestures) {
         _pauseNavigationFollow(finished: cameraUpdateFinished);
       }
@@ -3257,6 +3331,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _navigationTrail = const [];
         _cachedManeuverInput = null;
         _cachedManeuvers = const [];
+        _maneuversVisible = false;
         setState(() {
           _routePolyline = null;
           _lastRequestedRoute = null;
@@ -3483,13 +3558,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
       zIndex: 30,
     );
 
-    final groundSpan =
-        viewport.width *
-        NavigationMapStyle.metersPerLogicalPixel(
-          (_lastCameraTarget ?? navState?.currentPosition)?.latitude ?? 0,
-          _currentZoom,
-        );
-    final maneuverOpacity = NavigationMapStyle.maneuverOpacity(groundSpan);
     if (!kIsWeb &&
         _requestedMarkerBrightness != markerBrightness &&
         zones.isNotEmpty) {
@@ -3577,6 +3645,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
 
     List<MapObject> dynamicMapObjects() {
+      final showManeuvers = _showManeuvers(
+        navState,
+        viewport.width - MediaQuery.paddingOf(context).horizontal,
+      );
       final managedAndroidPosition =
           _usesManagedAndroidLocation && !isNavigating ? _userPosition : null;
       final managedAndroidPoint = managedAndroidPosition == null
@@ -3593,7 +3665,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           : _deviceHeading ?? _validUserHeading(managedAndroidPosition) ?? 0;
       return <MapObject>[
         for (final maneuver
-            in maneuverOpacity > 0
+            in showManeuvers
                 ? _maneuverArrows(navState, viewport)
                 : const <RouteManeuverArrow>[])
           PolygonMapObject(
@@ -3606,12 +3678,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
               outerRing: LinearRing(points: maneuver.arrow.outline),
               innerRings: const [],
             ),
-            fillColor: const Color(
-              NavigationMapStyle.arrowFill,
-            ).withValues(alpha: maneuverOpacity),
-            strokeColor: Color(
-              maneuver.arrow.traffic.outlineFor(dark: isDark),
-            ).withValues(alpha: maneuverOpacity),
+            fillColor: const Color(NavigationMapStyle.arrowFill),
+            strokeColor: Color(maneuver.arrow.traffic.outlineFor(dark: isDark)),
             strokeWidth: NavigationMapStyle.arrowOutlineWidth,
             zIndex: maneuver.primary ? 35 : 33,
           ),
@@ -3710,6 +3778,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final mediaQuery = MediaQuery.of(context);
     final viewportHeight = mediaQuery.size.height - mediaQuery.padding.vertical;
     final viewportWidth = mediaQuery.size.width - mediaQuery.padding.horizontal;
+    final showWebManeuvers = kIsWeb && _showManeuvers(navState, viewportWidth);
     final maxDetailsPanelHeight = math.min(viewportHeight * 0.62, 470.0);
     final routePreviewVisible = routePreview != null && !isNavigating;
     final maxRoutePreviewPanelHeight = math.min(viewportHeight * 0.56, 390.0);
@@ -3799,7 +3868,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   previewLines: isNavigating ? const [] : _previewLines,
                   navigationLines: navState?.lines ?? const [],
                   navigationMotionPath: _navigationMotionPath,
-                  navigationManeuvers: maneuverOpacity > 0
+                  navigationManeuvers: showWebManeuvers
                       ? _maneuverArrows(navState, viewport)
                       : const [],
                   navigationForecastPath: _navigationMotionPolicy.allowForecast
