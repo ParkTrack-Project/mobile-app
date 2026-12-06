@@ -5,6 +5,30 @@ import 'package:mobile/core/utils/nav_math.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 void main() {
+  test(
+    'normalizes MapKit jam classes without treating missing traffic as free',
+    () {
+      expect(
+        [
+          'FREE',
+          'LIGHT',
+          'HARD',
+          'VERY_HARD',
+          'BLOCKED',
+          'unknown',
+        ].map(RouteTraffic.fromYandexJamType),
+        [
+          RouteTraffic.free,
+          RouteTraffic.slow,
+          RouteTraffic.heavy,
+          RouteTraffic.jam,
+          RouteTraffic.standstill,
+          RouteTraffic.unknown,
+        ],
+      );
+      expect(RouteTraffic.standstill.argb, RouteTraffic.jam.argb);
+    },
+  );
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('yandex_mapkit/yandex_driving');
   final messenger =

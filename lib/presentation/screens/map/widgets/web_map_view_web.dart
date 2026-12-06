@@ -136,7 +136,6 @@ class WebMapView extends StatefulWidget {
     this.navigationLongitude,
     this.navigationHeading,
     this.navigationHeadingUp = false,
-    this.navigationManeuverOpacity = 1,
     this.navigationLines = const [],
     this.navigationManeuvers = const [],
     this.navigationMotionPath = const [],
@@ -168,7 +167,6 @@ class WebMapView extends StatefulWidget {
   final double? navigationLongitude;
   final double? navigationHeading;
   final bool navigationHeadingUp;
-  final double navigationManeuverOpacity;
   final List<NavigationRouteLine> navigationLines;
   final List<RouteManeuverArrow> navigationManeuvers;
   final List<Point> navigationMotionPath;
@@ -197,6 +195,9 @@ class _WebMapViewState extends State<WebMapView> {
   List<Map<String, Object?>> _serializedZones = const [];
   List<Point>? _serializedRouteSource;
   List<List<double>>? _serializedRoute;
+  List<RouteManeuverArrow>? _serializedManeuverSource;
+  List<Map<String, Object>> _serializedManeuvers = const [];
+  bool? _serializedManeuversDark;
   Map<int, Zone> _zonesById = const {};
   String? _lastStateJson;
   String? _lastPositionJson;
@@ -269,8 +270,6 @@ class _WebMapViewState extends State<WebMapView> {
         oldWidget.navigationLongitude != widget.navigationLongitude ||
         oldWidget.navigationHeading != widget.navigationHeading ||
         oldWidget.navigationHeadingUp != widget.navigationHeadingUp ||
-        oldWidget.navigationManeuverOpacity !=
-            widget.navigationManeuverOpacity ||
         !identical(oldWidget.navigationLines, widget.navigationLines) ||
         !identical(oldWidget.navigationManeuvers, widget.navigationManeuvers) ||
         !identical(
@@ -495,33 +494,36 @@ class _WebMapViewState extends State<WebMapView> {
     'navigationForecastPath': _mapCoordinates(widget.navigationForecastPath),
     'navigationForecastMs': widget.navigationForecastMs,
     'navigationFixId': widget.navigationFixId,
-    'navigationManeuvers': [
-      for (final maneuver in widget.navigationManeuvers)
-        {
-          'id': maneuver.id,
-          'primary': maneuver.primary,
-          'fillColor': _cssColor(
-            const Color(
-              NavigationMapStyle.arrowFill,
-            ).withValues(alpha: widget.navigationManeuverOpacity),
-          ),
-          'outlineColor': _cssColor(
-            Color(
-              maneuver.arrow.traffic.outlineFor(dark: dark),
-            ).withValues(alpha: widget.navigationManeuverOpacity),
-          ),
-          'outline': _mapCoordinates([
-            ...maneuver.arrow.outline,
-            maneuver.arrow.outline.first,
-          ]),
-        },
-    ],
+    'navigationManeuvers': _maneuverState(dark),
     'destination':
         widget.destinationLatitude != null &&
             widget.destinationLongitude != null
         ? [widget.destinationLatitude, widget.destinationLongitude]
         : null,
   };
+
+  List<Map<String, Object>> _maneuverState(bool dark) {
+    if (identical(_serializedManeuverSource, widget.navigationManeuvers) &&
+        _serializedManeuversDark == dark) {
+      return _serializedManeuvers;
+    }
+    _serializedManeuverSource = widget.navigationManeuvers;
+    _serializedManeuversDark = dark;
+    return _serializedManeuvers = [
+      for (final maneuver in widget.navigationManeuvers)
+        {
+          'id': maneuver.id,
+          'primary': maneuver.primary,
+          'outlineColor': _cssColor(
+            Color(maneuver.arrow.traffic.outlineFor(dark: dark)),
+          ),
+          'outline': _mapCoordinates([
+            ...maneuver.arrow.outline,
+            maneuver.arrow.outline.first,
+          ]),
+        },
+    ];
+  }
 
   List<Map<String, Object?>> _zoneState() {
     final brightness = Theme.of(context).brightness;
