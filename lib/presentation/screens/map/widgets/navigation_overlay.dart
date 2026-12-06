@@ -17,7 +17,8 @@ class NavigationTurnCard extends ConsumerWidget {
     if (nav == null) return const SizedBox.shrink();
     final card = _TurnCard(
       turn: nav.nextTurn,
-      isRecalculating: nav.isOffRoute || nav.isRecalculating,
+      isRecalculating: nav.isRecalculating,
+      isOffRoute: nav.isOffRoute,
       hasArrived: nav.hasArrived,
     );
     if (nav.laneGuidance.isEmpty ||
@@ -111,23 +112,31 @@ class _TurnCard extends ConsumerWidget {
   const _TurnCard({
     required this.turn,
     required this.isRecalculating,
+    required this.isOffRoute,
     required this.hasArrived,
   });
 
   final NavTurn? turn;
   final bool isRecalculating;
+  final bool isOffRoute;
   final bool hasArrived;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(l10nProvider);
     final recalculating = !hasArrived && isRecalculating;
+    final routeUnavailable = !hasArrived && isOffRoute;
+    final warning = recalculating || routeUnavailable;
     final direction = hasArrived
         ? TurnDirection.arrive
         : turn?.direction ?? TurnDirection.straight;
-    final label = recalculating ? s.recalculating : _turnLabel(direction, s);
+    final label = recalculating
+        ? s.recalculating
+        : routeUnavailable
+        ? s.errorCreatingRoute
+        : _turnLabel(direction, s);
     final currentTurn = turn;
-    final distance = hasArrived || recalculating || currentTurn == null
+    final distance = hasArrived || warning || currentTurn == null
         ? null
         : formatNavDistance(currentTurn.distanceMeters, s);
     final streetName = distance == null ? null : currentTurn?.streetName;
@@ -137,7 +146,7 @@ class _TurnCard extends ConsumerWidget {
       value: distance,
       excludeSemantics: true,
       child: Material(
-        color: recalculating ? Colors.orange.shade800 : AppColors.primary,
+        color: warning ? Colors.orange.shade800 : AppColors.primary,
         borderRadius: BorderRadius.circular(18),
         elevation: 3,
         child: Padding(
@@ -148,7 +157,7 @@ class _TurnCard extends ConsumerWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Icon(
-                recalculating
+                warning
                     ? Icons.warning_rounded
                     : _turnIcon(
                         direction,
@@ -189,7 +198,7 @@ class _TurnCard extends ConsumerWidget {
                       ),
                   ],
                 ),
-              if (recalculating || direction == TurnDirection.arrive)
+              if (warning || direction == TurnDirection.arrive)
                 Text(
                   label,
                   style: const TextStyle(

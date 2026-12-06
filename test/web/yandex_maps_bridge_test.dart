@@ -30,7 +30,7 @@ void main() {
     );
     expect(
       bridge.indexOf('.setApikeys({ router: routerKey })'),
-      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon)')),
+      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon, signal)')),
     );
     expect(bridge, contains('points: [[fLon, fLat], [tLon, tLat]]'));
     expect(
@@ -190,7 +190,7 @@ void main() {
     expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.23'));
+    expect(indexHtml, contains('yandex_maps.js?v=3.24'));
   });
 
   test('updates moving markers without rebuilding parking zones', () {

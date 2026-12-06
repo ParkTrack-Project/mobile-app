@@ -2059,12 +2059,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
   }
 
-  Future<Point?> _routingOrigin() async {
-    final position = await _getCurrentPosition(showDeniedDialog: !kIsWeb);
+  Future<Point?> _routingOrigin({bool requireLocation = false}) async {
+    final position = await _getCurrentPosition(
+      showDeniedDialog: requireLocation || !kIsWeb,
+    );
     if (position != null) {
       return Point(latitude: position.latitude, longitude: position.longitude);
     }
-    if (!kIsWeb) return null;
+    if (!kIsWeb || requireLocation) return null;
     return _lastCameraTarget ??
         const Point(latitude: 61.789114, longitude: 34.359757);
   }
@@ -2863,7 +2865,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (kIsWeb) _webMapController.requestHeading();
     setState(() => _navBuilding = true);
     try {
-      final origin = await _routingOrigin();
+      final origin = await _routingOrigin(requireLocation: true);
       if (!mounted || origin == null) return;
       final target = Point(latitude: toLat, longitude: toLon);
       var route = _routePolyline;

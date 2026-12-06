@@ -25,9 +25,17 @@ void main() {
   testWidgets('turn card shows the arrival and recalculation messages', (
     tester,
   ) async {
-    await _pumpOverlay(tester, _navigationData(isOffRoute: true));
+    await _pumpOverlay(
+      tester,
+      _navigationData(isOffRoute: true, isRecalculating: true),
+    );
 
     expect(find.text(AppStrings.ru.recalculating), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pumpOverlay(tester, _navigationData(isOffRoute: true));
+    expect(find.text(AppStrings.ru.recalculating), findsNothing);
+    expect(find.text(AppStrings.ru.errorCreatingRoute), findsOneWidget);
 
     // Reset the scope before providing a different navigation state.
     await tester.pumpWidget(const SizedBox.shrink());
@@ -154,6 +162,7 @@ NavigationData _navigationData({
   double speedKmh = 40,
   NavTurn? nextTurn,
   bool isOffRoute = false,
+  bool isRecalculating = false,
 }) => NavigationData(
   zoneId: 1,
   route: const [],
@@ -164,6 +173,7 @@ NavigationData _navigationData({
   heading: 0,
   nextTurn: nextTurn,
   isOffRoute: isOffRoute,
+  isRecalculating: isRecalculating,
 );
 
 Future<void> _pumpOverlay(
