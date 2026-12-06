@@ -156,11 +156,15 @@ test('carries the displayed marker position across both navigation handoffs', ()
     for (const frame of pending) frame(timestamp);
   };
   bridge.renderPositions(entry, { user: [0, 0] });
+  const browsingMarker = entry.userMarkerObject;
   bridge.renderPositions(entry, { navigation: [0, 0.001] });
+  assert.equal(entry.userMarkerElement.style.display, 'none');
   assert.equal(entry.navigationCoordinates[0], 0);
   tick(280);
   assert.equal(entry.navigationCoordinates[0], 0.001);
   bridge.renderPositions(entry, { user: [0, 0] });
+  assert.equal(entry.userMarkerObject, browsingMarker);
+  assert.equal(entry.userMarkerElement.style.display, '');
   assert.equal(entry.userMarkerCoordinates[0], 0.001);
   tick(1230);
   assert.equal(entry.userMarkerCoordinates[0], 0);
