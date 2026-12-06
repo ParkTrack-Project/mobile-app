@@ -42,9 +42,9 @@ void main() {
     const points = [
       Point(latitude: 0, longitude: 0),
       Point(latitude: 0.001, longitude: 0),
-      Point(latitude: 0.00104, longitude: 0.00002),
-      Point(latitude: 0.001, longitude: 0.00004),
-      Point(latitude: 0, longitude: 0.00004),
+      Point(latitude: 0.00127, longitude: 0.00018),
+      Point(latitude: 0.001, longitude: 0.00036),
+      Point(latitude: -0.001, longitude: 0.00036),
     ];
     final route = PreparedRoute(points, maneuverPositions: const [2]);
     final match = route.match(points.first);
@@ -74,14 +74,14 @@ void main() {
     const points = [
       Point(latitude: 0, longitude: -0.001),
       Point(latitude: 0, longitude: 0),
-      Point(latitude: 0.00022, longitude: 0),
-      Point(latitude: 0.00022, longitude: 0.001),
+      Point(latitude: 0.00051, longitude: 0),
+      Point(latitude: 0.00051, longitude: 0.001),
     ];
     final route = PreparedRoute(points, maneuverPositions: const [1, 2]);
     final first = route.match(points.first);
-    final between = route.match(const Point(latitude: 0.0001, longitude: 0));
-    expect(route.maneuverArrows(first, 17).single.id, 1);
-    expect(route.maneuverArrows(between, 17).single.id, 2);
+    final between = route.match(const Point(latitude: 0.0002, longitude: 0));
+    expect(route.maneuverArrows(first, 17.5).single.id, 1);
+    expect(route.maneuverArrows(between, 17.5).single.id, 2);
   });
 
   test('points back along a retraced route after a U-turn', () {
@@ -106,7 +106,7 @@ void main() {
       Point(latitude: -0.0002, longitude: 0),
       Point(latitude: -0.00014, longitude: 0.00014),
       Point(latitude: 0, longitude: 0.0002),
-      Point(latitude: 0, longitude: 0.001),
+      Point(latitude: 0, longitude: 0.002),
     ];
     final route = PreparedRoute(points, maneuverPositions: const [5]);
     final match = route.match(points.first);
@@ -116,6 +116,35 @@ void main() {
       expect(tip.longitude, greaterThan(points[5].longitude));
       expect(tip.latitude, closeTo(0, 1e-10));
       expect(ring.any((vertex) => vertex.latitude < 0), isTrue);
+    }
+  });
+
+  test('reserves an outgoing shaft before the head at fractional zooms', () {
+    const points = [
+      Point(latitude: 61.78, longitude: 34.35),
+      Point(latitude: 61.784, longitude: 34.35),
+      Point(latitude: 61.784, longitude: 34.358),
+    ];
+    final route = PreparedRoute(points, maneuverPositions: const [1]);
+    final match = route.match(points.first);
+    for (final zoom in [14.75, 15.625, 16.25, 17.375, 18.875, 20.25]) {
+      final arrow = route.maneuverArrows(match, zoom).single.arrow;
+      final tip = arrow.outline.reduce(
+        (a, b) => a.longitude > b.longitude ? a : b,
+      );
+      final projected =
+          navDistanceM(points[1], tip) /
+          NavigationMapStyle.metersPerLogicalPixel(points[1].latitude, zoom);
+      expect(tip.latitude, closeTo(points[1].latitude, 1e-8));
+      expect(
+        projected,
+        greaterThanOrEqualTo(
+          NavigationMapStyle.turnRadius +
+              NavigationMapStyle.routeWidth +
+              NavigationMapStyle.arrowHeadLength -
+              0.05,
+        ),
+      );
     }
   });
 }
