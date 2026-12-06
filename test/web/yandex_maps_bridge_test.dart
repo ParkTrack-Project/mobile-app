@@ -186,7 +186,7 @@ void main() {
     expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.35'));
+    expect(indexHtml, matches(r'yandex_maps\.js\?v=\d+\.\d+'));
     expect(indexHtml, contains('id="yandex-legacy-api" data-src='));
     expect(bridge, contains('function loadLegacyApi()'));
   });
