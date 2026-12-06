@@ -1,0 +1,49 @@
+name: Android release checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  android-release:
+    name: Android release checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout proposed merge
+        uses: actions/checkout@v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Validate release metadata
+        run: python3 .github/scripts/check_google_play_release.py
+
+      - name: Generate a temporary Android signing key
+        run: |
+          set -euo pipefail
+
+          keytool -genkeypair -keyalg RSA -keysize 2048 -validity 7 \
+            -dname 'CN=ParkTrack PR CI' -alias ci-release \
+            -keystore android/app/ci-release.jks -storetype PKCS12 \
+            -storepass ci-build -keypass ci-build
+
+          cat > android/key.properties <<'PROPERTIES'
+          storePassword=ci-build
+          keyPassword=ci-build
+          keyAlias=ci-release
+          storeFile=ci-release.jks
+          PROPERTIES
+
+      - name: Check and build Android release
+        uses: ./.github/actions/android-release-build
+
+      - name: Verify GitHub APK signature generation
+        env:
+          KEYSTORE_PATH: android/app/ci-release.jks
+          STORE_PASSWORD: ci-build
+          KEY_PASSWORD: ci-build
+          KEY_ALIAS: ci-release
+          RELEASE_TAG: pr-${{ github.event.number }}
+        run: bash .github/scripts/sign_release_apk.sh
