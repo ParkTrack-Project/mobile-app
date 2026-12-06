@@ -20,7 +20,7 @@ void main() {
     expect(marker.scale, 0.5);
   });
 
-  test('pin bitmap matches the doubled white and red circles', () async {
+  test('pin bitmap matches the original white and red circles', () async {
     final marker = await buildUserLocationMarkerBitmaps(devicePixelRatio: 1);
     final image = await _decode(marker.pin);
     final pixels = await _pixels(image);
@@ -52,13 +52,13 @@ void main() {
     );
   });
 
-  test('Android renders a managed rotating marker and accuracy circle', () {
+  test('native maps render a managed rotating marker and accuracy circle', () {
     final source = File(
       'lib/presentation/screens/map/map_screen.dart',
     ).readAsStringSync();
 
-    expect(source, contains("MapObjectId('android_user_location_marker')"));
-    expect(source, contains("MapObjectId('android_user_location_accuracy')"));
+    expect(source, contains("MapObjectId('user_location_marker')"));
+    expect(source, contains("MapObjectId('user_location_accuracy')"));
     expect(
       source,
       contains('BitmapDescriptor.fromBytes(userLocationMarkerBitmaps.arrow)'),
@@ -66,14 +66,14 @@ void main() {
     expect(source, contains('icon: _managedUserLocationIcon'));
     expect(source, contains('liveMapObjectsListenable: _dynamicMapRevision'));
     expect(source, contains('rotationType: RotationType.rotate'));
-    expect(source, contains('direction: managedAndroidHeading'));
+    expect(source, contains('direction: managedHeading'));
     expect(source, contains('userLocationAccuracyFillColor'));
     expect(source, contains('userLocationAccuracyStrokeColor'));
     expect(source, contains('userLocationMarkerOpacity'));
     expect(source, contains('shouldShowUserLocationAccuracyCircle('));
   });
 
-  test('Android managed marker is hidden during navigation', () {
+  test('native managed marker is hidden during navigation', () {
     final source = File(
       'lib/presentation/screens/map/map_screen.dart',
     ).readAsStringSync();
@@ -81,20 +81,18 @@ void main() {
     expect(
       source,
       contains(
-        'final managedAndroidPosition =\n'
-        '          _usesManagedAndroidLocation && !isNavigating '
-        '? _userPosition : null;',
+        'final managedPosition = !isNavigating ? _userPosition : null;',
       ),
     );
     expect(
       source,
-      contains('final managedAndroidPoint = managedAndroidPosition == null'),
+      contains('final managedPoint = managedPosition == null'),
     );
     expect(source, contains('_displayedUserPoint ??'));
     expect(source, contains("MapObjectId('nav_arrow')"));
   });
 
-  test('Android managed marker uses animated displayed user point', () {
+  test('native managed marker uses animated displayed user point', () {
     final source = File(
       'lib/presentation/screens/map/map_screen.dart',
     ).readAsStringSync();
@@ -173,30 +171,39 @@ void main() {
     );
     expect(
       headingTrackingSource,
-      contains('? heading\n          : smoothCircularHeading'),
+      contains('_compassHeadingFilter.addSample(heading)'),
     );
-    expect(headingTrackingSource, contains('_scheduleFollowingCamera();'));
+    expect(
+      headingTrackingSource,
+      contains(
+        '_scheduleFollowingCamera(durationSeconds: _compassAnimationSeconds);',
+      ),
+    );
   });
 
-  test('web navigation location button uses active navigation position', () {
+  test('navigation location button resumes the camera on both platforms', () {
     final source = File(
       'lib/presentation/screens/map/map_screen.dart',
     ).readAsStringSync();
+    final button = source
+        .split('Future<void> _goToMyLocation()')[1]
+        .split('final pos = _userPosition')
+        .first;
+    final camera = source
+        .split('Future<bool>? _moveNavigationCamera(')[1]
+        .split('void _pauseNavigationFollow')
+        .first;
 
-    const navigationRead =
-        'final navigation = kIsWeb ? ref.read(navigationProvider) : null;';
-    expect(source, contains(navigationRead));
-    expect(source, contains('navigation.currentPosition.latitude'));
-    expect(source, contains('navigation.currentPosition.longitude'));
-    expect(source, contains('navigation.heading'));
-    expect(
-      source.indexOf(navigationRead),
-      lessThan(source.indexOf('Position? pos;')),
-    );
+    expect(button, contains('ref.read(navigationProvider) != null'));
+    expect(button, contains('_resumeNavigationFollow();'));
+    expect(camera, contains('nav.currentPosition'));
+    expect(camera, contains('_navigationHeading(nav)'));
+    expect(camera, contains('_webMapController.follow('));
+    expect(camera, contains('_mapController?.moveCamera('));
   });
 
   test(
-    'Android tracking uses one arbitrated stream without periodic races',
+    'map tracking uses one arbitrated stream without periodic races',
     () {
       final source = File(
         'lib/presentation/screens/map/map_screen.dart',
@@ -209,24 +216,25 @@ void main() {
       );
       expect(source, isNot(contains('_startAndroidLocationRefreshTimer')));
       expect(source, contains('onDone: ()'));
-      expect(source, contains('_scheduleAndroidLocationRetry(generation)'));
+      expect(source, contains('_scheduleLocationRetry(generation)'));
       expect(source, contains('generation != _locationTrackingGeneration'));
     },
   );
 
-  test('waits for bitmaps before starting managed Android tracking', () {
+  test('waits for bitmaps before starting managed native tracking', () {
     final source = File(
       'lib/presentation/screens/map/map_screen.dart',
     ).readAsStringSync();
     final callbackStart = source.indexOf('onMapCreated: (controller) async');
     final trackingStart = source.indexOf(
-      '_startAndroidLocationTracking()',
+      '_startLocationTracking()',
       callbackStart,
     );
     final beforeTracking = source.substring(callbackStart, trackingStart);
 
     expect(beforeTracking, contains('await (_markerBitmapsFuture ??'));
-    expect(beforeTracking, contains('_syncNativeUserLayer(visible: false)'));
+    expect(beforeTracking, contains('await controller.toggleUserLayer('));
+    expect(beforeTracking, contains('visible: false'));
   });
 
   test('stale location marker is translucent', () {

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/network/api_exception.dart';
 import '../../domain/models/zone.dart';
@@ -25,16 +26,32 @@ class ZonesNotifier extends StateNotifier<AsyncValue<List<Zone>>> {
   String? _lastBbox;
   String? _lastRequestKey;
   CancelToken? _cancelToken;
+  Future<void>? _pendingRequest;
   int _requestGeneration = 0;
 
-  Future<void> fetchZones(String bbox, {bool force = false}) async {
+  Future<void> fetchZones(String bbox, {bool force = false}) {
     final timeMode = _ref.read(timeSelectorProvider);
     final isActive = _ref.read(filtersProvider).hideInactive ? true : null;
     final requestKey = '$bbox|$timeMode|isActive=$isActive';
-    if (!force && requestKey == _lastRequestKey && state.hasValue) return;
+    if (requestKey == _lastRequestKey) {
+      final pending = _pendingRequest;
+      if (pending != null) return pending;
+      if (!force && state.hasValue && !state.hasError) return Future.value();
+    }
 
     _lastBbox = bbox;
     _lastRequestKey = requestKey;
+    final request = Completer<void>();
+    _pendingRequest = request.future;
+    request.complete(
+      _fetch(bbox, timeMode, isActive).whenComplete(() {
+        if (identical(_pendingRequest, request.future)) _pendingRequest = null;
+      }),
+    );
+    return request.future;
+  }
+
+  Future<void> _fetch(String bbox, TimeMode timeMode, bool? isActive) async {
     final generation = ++_requestGeneration;
     _cancelToken?.cancel('Superseded by a newer viewport request');
     final cancelToken = CancelToken();
@@ -62,7 +79,8 @@ class ZonesNotifier extends StateNotifier<AsyncValue<List<Zone>>> {
         ),
       );
       if (generation != _requestGeneration || cancelToken.isCancelled) return;
-      state = AsyncValue.data(zones);
+      final previous = state.valueOrNull;
+      state = AsyncValue.data(listEquals(previous, zones) ? previous! : zones);
     } catch (e, st) {
       if (generation != _requestGeneration) return;
       if (e is DioException && CancelToken.isCancel(e)) return;
@@ -78,10 +96,21 @@ class ZonesNotifier extends StateNotifier<AsyncValue<List<Zone>>> {
     if (_lastBbox != null) await fetchZones(_lastBbox!, force: true);
   }
 
+  void setForeground(bool foreground) {
+    if (!foreground) {
+      _refreshTimer?.cancel();
+      _refreshTimer = null;
+    } else if (_refreshTimer == null) {
+      _refreshTimer = Timer.periodic(zoneAutoRefreshInterval, (_) => refresh());
+      unawaited(refresh());
+    }
+  }
+
   void markAvailabilityPending() {
     _requestGeneration++;
     _cancelToken?.cancel('Parking time changed');
     _cancelToken = null;
+    _pendingRequest = null;
     _lastRequestKey = null;
     final zones = state.valueOrNull;
     if (zones == null) {

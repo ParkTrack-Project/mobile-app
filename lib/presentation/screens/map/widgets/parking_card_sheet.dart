@@ -12,6 +12,84 @@ import '../../../providers/zones_provider.dart';
 import 'parking_result_formatter.dart';
 import 'parking_zone_layer.dart';
 
+class ParkingCardSkeleton extends ConsumerWidget {
+  const ParkingCardSkeleton({super.key, required this.onBack});
+
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(l10nProvider);
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surface,
+      elevation: 14,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 4,
+                color: colors.outlineVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                IconButton(
+                  tooltip: s.backToResults,
+                  onPressed: onBack,
+                  icon: const Icon(Icons.arrow_back),
+                ),
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    label: s.loadingData,
+                    child: _ParkingSkeletonBar(fraction: 0.62, height: 18),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const _ParkingSkeletonBar(fraction: 1, height: 58),
+            const SizedBox(height: 14),
+            const _ParkingSkeletonBar(fraction: 0.74, height: 13),
+            const SizedBox(height: 10),
+            const _ParkingSkeletonBar(fraction: 0.55, height: 13),
+            const SizedBox(height: 18),
+            const _ParkingSkeletonBar(fraction: 1, height: 42),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ParkingSkeletonBar extends StatelessWidget {
+  const _ParkingSkeletonBar({required this.fraction, required this.height});
+
+  final double fraction;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => FractionallySizedBox(
+    widthFactor: fraction,
+    alignment: AlignmentDirectional.centerStart,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: SizedBox(height: height),
+    ),
+  );
+}
+
 class ParkingCardSheet extends ConsumerWidget {
   const ParkingCardSheet({
     super.key,

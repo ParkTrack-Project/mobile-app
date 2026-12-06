@@ -28,6 +28,7 @@ public class YandexMapController:
     )
   }()
   private let mapView: FLYMKMapView
+  var nativeMap: YMKMap { mapView.mapWindow.map }
 
   public required init(id: Int64, frame: CGRect, registrar: FlutterPluginRegistrar, params: [String: Any]) {
     self.pluginRegistrar = registrar

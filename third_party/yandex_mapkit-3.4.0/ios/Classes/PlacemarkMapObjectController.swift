@@ -1,14 +1,39 @@
 import YandexMapsMobile
 
+private final class PlacemarkModelAsset: NSObject, YRTDataProviderWithId {
+  private let key: String
+  private let url: URL
+
+  init(key: String, url: URL) {
+    self.key = key
+    self.url = url
+  }
+
+  func providerId() -> String { key }
+
+  func load() -> Data {
+    do {
+      return try Data(contentsOf: url)
+    } catch {
+      NSLog("YandexMapKit could not load model %@: %@", key, String(describing: error))
+      return Data()
+    }
+  }
+}
+
 class PlacemarkMapObjectController:
   NSObject,
   MapObjectController,
   YMKMapObjectTapListener,
-  YMKMapObjectDragListener
+  YMKMapObjectDragListener,
+  YMKMapCameraListener
 {
   private let internallyControlled: Bool
   public let placemark: YMKPlacemarkMapObject
   private var consumeTapEvents: Bool = false
+  private var model: YMKModel?
+  private var zoomLengths: [(zoom: Float, length: Float)] = []
+  private var modelScale: Float?
   public weak var controller: YandexMapController?
   public let id: String
 
@@ -95,11 +120,47 @@ class PlacemarkMapObjectController:
   }
 
   public func remove() {
+    stopScalingModel()
     if (internallyControlled) {
       return
     }
 
     placemark.parent.remove(with: placemark)
+  }
+
+  func onCameraPositionChanged(
+    with map: YMKMap,
+    cameraPosition: YMKCameraPosition,
+    cameraUpdateReason: YMKCameraUpdateReason,
+    finished: Bool
+  ) {
+    scaleModel(at: cameraPosition.zoom)
+  }
+
+  private func scaleModel(at zoom: Float) {
+    guard let model, let first = zoomLengths.first, let last = zoomLengths.last else { return }
+    var length = last.length
+    if zoom <= first.zoom {
+      length = first.length
+    } else if let end = zoomLengths.firstIndex(where: { zoom <= $0.zoom }) {
+      let a = zoomLengths[end - 1]
+      let b = zoomLengths[end]
+      length = a.length + (b.length - a.length) * (zoom - a.zoom) / (b.zoom - a.zoom)
+    }
+    if modelScale == length { return }
+    modelScale = length
+    let style = YMKModelStyle()
+    style.scale = length
+    style.unitType = .unit
+    style.renderMode = .userModel
+    model.modelStyle = style
+  }
+
+  private func stopScalingModel() {
+    guard model != nil else { return }
+    controller?.nativeMap.removeCameraListener(with: self)
+    model = nil
+    modelScale = nil
   }
 
   func onMapObjectDragStart(with mapObject: YMKMapObject) {
@@ -134,6 +195,25 @@ class PlacemarkMapObjectController:
     }
 
     let iconType = icon!["type"] as! String
+
+    stopScalingModel()
+    if iconType == "model" {
+      guard let asset = icon?["assetName"] as? String,
+            let scale = icon?["zoomLengths"] as? [[NSNumber]],
+            let controller,
+            let url = Bundle.main.url(
+              forResource: controller.pluginRegistrar.lookupKey(forAsset: asset),
+              withExtension: nil
+            ) else { return }
+      let key = controller.pluginRegistrar.lookupKey(forAsset: asset)
+      let model = placemark.useModel()
+      self.model = model
+      zoomLengths = scale.map { ($0[0].floatValue, $0[1].floatValue) }
+      controller.nativeMap.addCameraListener(with: self)
+      scaleModel(at: controller.nativeMap.cameraPosition.zoom)
+      model.setDataWithGltfDataProvider(PlacemarkModelAsset(key: key, url: url), callback: {})
+      return
+    }
 
     if (iconType == "single") {
       let style = icon!["style"] as! [String: Any]
