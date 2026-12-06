@@ -1,6 +1,2 @@
-- Full-featured navigation interface: redesigned guidance panels for better readability while driving.
-- Advanced map controls: new compass, 2D/3D toggle, and smart following modes.
-- Visual improvements: high-contrast route rendering and larger, more visible navigation markers.
-- Speed monitoring: real-time speed display with safety color coding.
-- Unified experience: seamless transition between map exploration and active navigation.
-- Web Map Migration: fully upgraded to Yandex Maps 3.0 for native Dark Mode and better performance.
+• The navigation panel shows traffic along the remaining route beneath the travel time.
+• The dedicated 2D/3D control was removed. Use a two-finger gesture to tilt the map.

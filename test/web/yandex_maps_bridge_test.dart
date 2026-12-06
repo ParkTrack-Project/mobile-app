@@ -16,7 +16,7 @@ void main() {
   });
 
   test('keeps rendering and service contracts implemented', () {
-    expect(bridge, isNot(contains('window.ymaps.route')));
+    expect(bridge, contains('meta[name="yandex-v21-traffic-routing"]'));
     expect(bridge, isNot(contains('/services/route/2.0/')));
     expect(bridge, contains('const responses = await withTimeout('));
     expect(bridge, contains('api.route({'));
@@ -30,15 +30,11 @@ void main() {
     );
     expect(
       bridge.indexOf('.setApikeys({ router: routerKey })'),
-      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon)')),
+      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon, signal)')),
     );
     expect(bridge, contains('points: [[fLon, fLat], [tLon, tLat]]'));
-    expect(
-      bridge,
-      contains(
-        '.map(coordinate => [Number(coordinate[1]), Number(coordinate[0])])',
-      ),
-    );
+    expect(bridge, contains('const [longitude, latitude] = coordinate;'));
+    expect(bridge, contains('? [latitude, longitude] : null'));
     expect(bridge, contains('duration: Number(properties.duration) || 0'));
     expect(bridge, contains('distance: Number(properties.length) || 0'));
     expect(bridge, contains('async function routeViaOsrm('));
@@ -47,7 +43,7 @@ void main() {
       contains('https://router.project-osrm.org/route/v1/driving/'),
     );
     expect(bridge, contains('const osrmRouteTimeoutMs = 30000'));
-    expect(bridge, contains("payload.code === 'Ok'"));
+    expect(bridge, contains("payload?.code !== 'Ok'"));
     expect(
       bridge,
       contains("'?overview=full&geometries=geojson&steps=true'"),
@@ -56,7 +52,7 @@ void main() {
       bridge.indexOf('const responses = await withTimeout('),
       lessThan(bridge.indexOf('return JSON.stringify(await routeViaOsrm(')),
     );
-    expect(bridge, contains('window.ymaps.geocode'));
+    expect(bridge, contains('api.geocode(query, options)'));
     expect(bridge, contains('searchViaServices'));
     expect(bridge, contains('api-maps.yandex.ru/services/search/'));
     expect(bridge, isNot(contains('return JSON.stringify([])')));
@@ -190,7 +186,9 @@ void main() {
     expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.22'));
+    expect(indexHtml, contains('yandex_maps.js?v=3.33'));
+    expect(indexHtml, contains('id="yandex-legacy-api" data-src='));
+    expect(bridge, contains('function loadLegacyApi()'));
   });
 
   test('updates moving markers without rebuilding parking zones', () {
