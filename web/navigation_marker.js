@@ -1,4 +1,4 @@
-/* ParkTrack's procedural renderer for the Yandex vector-layer camera. */
+/* ParkTrack's procedural renderer for the Web navigation overlay. */
 (() => {
   'use strict';
 
@@ -406,11 +406,6 @@
       }
       const [left, bottom, w, h] = rect;
       if (w <= 0 || h <= 0) return;
-      // Preserve the map layer's full-resolution depth attachment. Only
-      // color coverage needs extra samples, and only in the marker's tile.
-      gl.colorMask(false, false, false, false);
-      mesh.draw(matrix, x, y, scale, heading, north, undefined, true);
-      gl.colorMask(true, true, true, true);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
       const active = gl.getParameter(gl.ACTIVE_TEXTURE);
       gl.activeTexture(gl.TEXTURE0);
@@ -475,7 +470,90 @@
     }
   }
 
-  function createLayer(api, map, startup) {
+  // Fit the ground plane from ordinary YMapMarker positions. The fourth
+  // sample supplies the perspective divide that an affine transform would miss.
+  function overlayMatrix([origin, east, north, corner], width, height, tilt) {
+    const ex = east.x - corner.x, ey = east.y - corner.y;
+    const nx = north.x - corner.x, ny = north.y - corner.y;
+    const dx = corner.x - east.x - north.x + origin.x;
+    const dy = corner.y - east.y - north.y + origin.y;
+    const determinant = ex * ny - ey * nx;
+    if (Math.abs(determinant) < 1e-8) return null;
+    const eastDepth = (dx * ny - dy * nx) / determinant;
+    const northDepth = (ex * dy - ey * dx) / determinant;
+    const eastX = east.x * (1 + eastDepth) - origin.x;
+    const northX = north.x * (1 + northDepth) - origin.x;
+    // The horizontal image axis is unchanged by pitch. Its metric scale
+    // supplies the vertical projection of up in the camera's image plane.
+    const horizontalScale = Math.hypot(eastX, northX) * width / height;
+    const upY = horizontalScale * Math.sin(tilt);
+    // Near top-down, maintain depth ordering where the pitch-based depth
+    // estimate is unstable.
+    const upDepth = tilt > 0.04
+      ? -Math.hypot(eastDepth, northDepth) / Math.tan(tilt)
+      : -horizontalScale / 2;
+    // Depth in clip space is w - 1, so nearer fragments win the depth test.
+    return new Float32Array([
+      eastX, east.y * (1 + eastDepth) - origin.y, eastDepth, eastDepth,
+      northX, north.y * (1 + northDepth) - origin.y, northDepth, northDepth,
+      0, upY, upDepth, upDepth,
+      origin.x, origin.y, 0, 1,
+    ]);
+  }
+
+  const rendererCache = new WeakMap();
+
+  function prepare(container) {
+    let renderer = rendererCache.get(container);
+    if (renderer) return renderer;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'parktrack-navigation-overlay';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
+    renderer = {canvas, samples: [], disposed: false};
+    rendererCache.set(container, renderer);
+    const steps = [
+      () => model(),
+      () => {
+        renderer.gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true });
+        if (!renderer.gl) throw new Error('Navigation marker requires WebGL');
+      },
+      () => { renderer.mesh = new MarkerMesh(renderer.gl); },
+      () => { renderer.coverage = new MarkerCoverage(renderer.gl); },
+    ];
+    const run = () => {
+      if (renderer.disposed) return;
+      try {
+        steps.shift()?.();
+        if (steps.length) {
+          schedule();
+          return;
+        }
+      } catch (error) {
+        renderer.error = error;
+      }
+      renderer.changed?.();
+    };
+    const schedule = () => {
+      if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 100 });
+      else requestAnimationFrame(() => setTimeout(run, 0));
+    };
+    schedule();
+    return renderer;
+  }
+
+  function dispose(container) {
+    const renderer = rendererCache.get(container);
+    if (!renderer) return;
+    rendererCache.delete(container);
+    renderer.disposed = true;
+    renderer.changed = null;
+    renderer.mesh?.destroy();
+    renderer.coverage?.destroy();
+    renderer.canvas.remove();
+  }
+
+  function createOverlay(api, map, container, startup, onError) {
     startup ??= new NavigationMarkerStartup();
     const bodyRoll = new NavigationMarkerRoll();
     const { projection } = map;
@@ -483,148 +561,150 @@
       projection.toWorldCoordinates([-90, 0]).x);
     const northSign = Math.sign(projection.toWorldCoordinates([0, 1]).y -
       projection.toWorldCoordinates([0, 0]).y);
-    let instance;
-    let point;
-    let heading = 0;
+    const renderer = prepare(container);
+    if (renderer.error) throw renderer.error;
+    const { canvas } = renderer;
+    canvas.style.visibility = 'hidden';
+
+    const samples = [[0, 0], [1, 0], [0, 1], [1, 1]];
+    // The map owns these invisible anchors until it is destroyed. Reusing them
+    // avoids attaching four new SDK markers on every navigation session.
+    const probes = renderer.samples;
+    const sampleLength = 96;
+    let point, samplePoint, sampleZoom;
+    let unlitFrameSubmitted = false;
+    let frame = null, timer = null;
+    let destroyed = false;
+    let heading = 0, fromHeading = 0, started = -Infinity;
     let visual = defaultVisualState;
-    let fromHeading = 0;
-    let started = 0;
-    let startupWakeup = null;
     const turnMs = 150;
+
     function displayedHeading(now) {
       const t = Math.min(1, Math.max(0, (now - started) / turnMs));
       return fromHeading + (heading - fromHeading) * (1 - (1 - t) ** 3);
     }
 
-    function watchStartup(deadline) {
-      if (startupWakeup !== null || !Number.isFinite(deadline)) return;
-      const tick = () => {
-        startupWakeup = null;
-        if (!instance || document.hidden) return;
-        if (performance.now() >= deadline) instance.requestRender();
-        else startupWakeup = requestAnimationFrame(tick);
-      };
-      startupWakeup = requestAnimationFrame(tick);
-    }
-
-    class VectorLayer {
-      constructor(gl, { requestRender }) {
-        this.gl = gl;
-        this.requestRender = requestRender;
-        this.framebuffer = gl.createFramebuffer();
-        this.color = gl.createTexture();
-        this.depth = gl.getExtension('WEBGL_depth_texture') ? gl.createTexture() : null;
-        this.depthBuffer = this.depth ? null : gl.createRenderbuffer();
-        this.vao = gl.getExtension('OES_vertex_array_object');
-        instance = this;
-      }
-
-      resize(width, height) {
-        if (width === this.width && height === this.height) return;
-        this.width = width;
-        this.height = height;
-        const { gl } = this;
-        const oldTexture = gl.getParameter(gl.TEXTURE_BINDING_2D);
-        const attach = (texture, attachment, format, type, filter) => {
-          gl.bindTexture(gl.TEXTURE_2D, texture);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          gl.texImage2D(gl.TEXTURE_2D, 0, format, width, height, 0, format, type, null);
-          gl.framebufferTexture2D(gl.FRAMEBUFFER, attachment, gl.TEXTURE_2D, texture, 0);
-        };
-        attach(this.color, gl.COLOR_ATTACHMENT0, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
-        if (this.depth) {
-          attach(this.depth, gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST);
+    function updateSamples(zoom) {
+      const bucket = Math.floor(zoom);
+      if (point === samplePoint && sampleZoom === bucket) return false;
+      samplePoint = point;
+      sampleZoom = bucket;
+      const step = sampleLength * period / (256 * 2 ** bucket);
+      samples.forEach(([east, north], index) => {
+        const coordinates = projection.fromWorldCoordinates({
+          x: point.x + east * step,
+          y: point.y + north * step * northSign,
+        });
+        if (probes[index]) {
+          probes[index].marker.update({ coordinates });
         } else {
-          const oldBuffer = gl.getParameter(gl.RENDERBUFFER_BINDING);
-          gl.bindRenderbuffer(gl.RENDERBUFFER, this.depthBuffer);
-          gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, width, height);
-          gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT,
-            gl.RENDERBUFFER, this.depthBuffer);
-          gl.bindRenderbuffer(gl.RENDERBUFFER, oldBuffer);
+          const element = document.createElement('div');
+          element.style.cssText = 'width:0;height:0;pointer-events:none';
+          element.setAttribute('aria-hidden', 'true');
+          const marker = new api.YMapMarker({
+            coordinates, disableRoundCoordinates: true,
+          }, element);
+          map.addChild(marker);
+          probes[index] = {marker, element};
         }
-        gl.bindTexture(gl.TEXTURE_2D, oldTexture);
-      }
+      });
+      return true;
+    }
 
-      render({ size, worlds }) {
-        const { gl } = this;
-        const width = size.x ?? size.width;
-        const height = size.y ?? size.height;
-        const oldFramebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-        const oldViewport = gl.getParameter(gl.VIEWPORT);
-        const oldVao = this.vao && gl.getParameter(this.vao.VERTEX_ARRAY_BINDING_OES);
-        const oldArrayBuffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
-        try {
-          this.resize(width, height);
-          gl.viewport(0, 0, width, height);
-          gl.disable(gl.SCISSOR_TEST);
-          gl.disable(gl.STENCIL_TEST);
-          gl.colorMask(true, true, true, true);
-          gl.depthMask(true);
-          gl.clearColor(0, 0, 0, 0);
-          gl.clearDepth(1);
-          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-          if (point && !document.hidden) {
-            this.mesh ??= new MarkerMesh(gl);
-            this.coverage ??= new MarkerCoverage(gl);
-            const zoom = map.zoom;
-            const scale = markerLength(zoom) * period / (256 * 2**zoom);
-            const now = performance.now();
-            const angle = displayedHeading(now) * Math.PI / 180;
-            this.mesh.displayedBodyRoll = bodyRoll.angle(now);
-            const firstOnScreen = startup.waitingForVisibility && worlds.some(({ lookAt, viewProjMatrix }) =>
-              bodyIsVisible(viewProjMatrix, point.x - lookAt.x, point.y - lookAt.y,
-                scale, angle, northSign, width, height));
-            this.mesh.state = startup.apply(now, visual);
-            for (const { lookAt, viewProjMatrix } of worlds) {
-              this.coverage.draw(this.framebuffer, width, height, this.mesh, viewProjMatrix,
-                point.x - lookAt.x, point.y - lookAt.y,
-                scale, angle, northSign);
-            }
-            if (firstOnScreen) startup.firstVisibleFrame(performance.now());
-            const nextLightingFrame = startup.nextVisualChange(now);
-            if (now < started + turnMs || nextLightingFrame === now || bodyRoll.running(now)) this.requestRender();
-            else watchStartup(nextLightingFrame);
-          }
-        } finally {
-          this.vao?.bindVertexArrayOES(oldVao);
-          gl.bindBuffer(gl.ARRAY_BUFFER, oldArrayBuffer);
-          gl.bindFramebuffer(gl.FRAMEBUFFER, oldFramebuffer);
-          gl.viewport(...oldViewport);
-        }
-        return this.depth ? { color: this.color, depth: this.depth } : { color: this.color };
-      }
-
-      destroy() {
-        if (instance === this) instance = null;
-        this.mesh?.destroy();
-        this.coverage?.destroy();
-        this.gl.deleteTexture(this.color);
-        this.gl.deleteTexture(this.depth);
-        this.gl.deleteRenderbuffer(this.depthBuffer);
-        this.gl.deleteFramebuffer(this.framebuffer);
+    function requestRender() {
+      if (!destroyed && !document.hidden && frame === null) {
+        frame = requestAnimationFrame(draw);
       }
     }
 
-    const requestVisibleRender = () => {
-      if (!document.hidden) instance?.requestRender();
+    function draw(now) {
+      frame = null;
+      clearTimeout(timer);
+      if (!point || destroyed || document.hidden) return;
+      try {
+        const { gl, mesh, coverage, error } = renderer;
+        if (error) throw error;
+        if (!coverage) return;
+        if (unlitFrameSubmitted && startup.waitingForVisibility) {
+          startup.firstVisibleFrame(now);
+        }
+        const bounds = canvas.getBoundingClientRect();
+        const ratio = window.devicePixelRatio || 1;
+        const width = Math.round(bounds.width * ratio);
+        const height = Math.round(bounds.height * ratio);
+        if (!width || !height) return;
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        gl.viewport(0, 0, width, height);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const zoom = map.zoom;
+        const relocatingProbes = !samplePoint && probes.length === samples.length;
+        const updated = updateSamples(zoom);
+        if (updated) {
+          requestRender();
+          if (relocatingProbes) return;
+        }
+        if (probes.some(({element}) => !element.isConnected)) return;
+        const screen = probes.map(({element}) => {
+          const { left, top } = element.getBoundingClientRect();
+          return {
+            x: 2 * (left - bounds.left) / bounds.width - 1,
+            y: 1 - 2 * (top - bounds.top) / bounds.height,
+          };
+        });
+        const matrix = overlayMatrix(screen, width, height, map.tilt || 0);
+        if (!matrix) return;
+        const scale = markerLength(zoom) * 2 ** (sampleZoom - zoom) / sampleLength;
+        const angle = displayedHeading(now) * Math.PI / 180;
+        mesh.state = startup.apply(now, visual);
+        mesh.displayedBodyRoll = bodyRoll.angle(now);
+        coverage.draw(null, width, height, mesh, matrix, 0, 0, scale, angle, 1);
+        if (startup.waitingForVisibility &&
+            bodyIsVisible(matrix, 0, 0, scale, angle, 1, width, height)) {
+          canvas.style.visibility = '';
+          unlitFrameSubmitted = true;
+          // A second frame callback follows the browser's opportunity to
+          // present the unlit frame. Never start from the drawing callback.
+          requestRender();
+        }
+        const next = startup.nextVisualChange(now);
+        if (now < started + turnMs || next === now || bodyRoll.running(now)) requestRender();
+        else if (Number.isFinite(next)) timer = setTimeout(requestRender, Math.max(0, next - now));
+      } catch (error) {
+        onError(error);
+      }
+    }
+
+    const observer = new ResizeObserver(requestRender);
+    const contextLost = () => {
+      renderer.error = new Error('Navigation marker WebGL context lost');
+      onError(renderer.error);
     };
-    const layer = new api.YMapLayer({
-      id: 'parktrack-navigation-model',
-      type: 'custom',
-      zIndex: 40,
-      implementation: ({ effectiveMode }) => effectiveMode === 'vector' ? VectorLayer : undefined,
-    });
-    map.addChild(layer);
-    document.addEventListener('visibilitychange', requestVisibleRender);
+    const visibilityChanged = () => {
+      const now = performance.now();
+      if (document.hidden) {
+        startup.pause(now);
+        if (startup.waitingForVisibility) unlitFrameSubmitted = false;
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = null;
+        clearTimeout(timer);
+      } else {
+        startup.resume(now);
+        requestRender();
+      }
+    };
+    renderer.changed = requestRender;
+    canvas.addEventListener('webglcontextlost', contextLost);
+    container.appendChild(canvas);
+    observer.observe(container);
+    document.addEventListener('visibilitychange', visibilityChanged);
+
     return {
       startup,
+      requestRender,
       setPosition(coordinates) {
         point = projection.toWorldCoordinates(coordinates);
-        instance?.requestRender();
+        requestRender();
       },
       setHeading(degrees) {
         const now = performance.now();
@@ -633,26 +713,29 @@
         fromHeading = point ? displayedHeading(now) : degrees;
         heading = fromHeading + (point ? ((degrees - fromHeading) % 360 + 540) % 360 - 180 : 0);
         started = now;
-        instance?.requestRender();
+        requestRender();
       },
       setVisualState(update) {
         visual = visualState(visual, update);
         if (Number.isFinite(update.bodyRoll)) bodyRoll.retarget(visual.bodyRoll, performance.now());
-        instance?.requestRender();
+        requestRender();
       },
       destroy() {
-        point = undefined;
-        if (startupWakeup !== null) cancelAnimationFrame(startupWakeup);
-        startupWakeup = null;
-        document.removeEventListener('visibilitychange', requestVisibleRender);
-        map.removeChild(layer);
+        destroyed = true;
+        if (frame !== null) cancelAnimationFrame(frame);
+        clearTimeout(timer);
+        observer.disconnect();
+        document.removeEventListener('visibilitychange', visibilityChanged);
+        canvas.removeEventListener('webglcontextlost', contextLost);
+        canvas.remove();
+        renderer.changed = null;
       },
     };
   }
 
   if (typeof window !== 'undefined') {
-    window.parkTrackNavigationMarker = { createLayer, MarkerMesh, markerLength };
+    window.parkTrackNavigationMarker = { createOverlay, prepare, dispose, MarkerMesh, markerLength };
   } else {
-    module.exports = { markerShaderSources, bodyIsVisible, NavigationMarkerRoll };
+    module.exports = { markerShaderSources, bodyIsVisible, overlayMatrix, NavigationMarkerRoll };
   }
 })();
