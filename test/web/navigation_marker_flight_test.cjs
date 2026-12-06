@@ -16,11 +16,12 @@ test('takeoff starts with the original front-light boundary and does not restart
     now, startup.takeoffElapsed(now), startup.apply(now, defaultVisualState));
   assert.equal(frame(100).hoverHeight, 0);
   startup.firstVisibleFrame(1000);
-  assert.equal(frame(4031).frontLightIntensity, 0);
-  assert.equal(frame(4032).frontLightIntensity, 1);
-  assert.equal(frame(4032).hoverHeight, 0);
-  assert.equal(frame(4032 + 325).hoverHeight, defaultVisualState.hoverHeight / 2);
-  assert.equal(frame(4032 + 650).hoverHeight, defaultVisualState.hoverHeight);
+  const frontLightOn = 4532;
+  assert.equal(frame(frontLightOn - 1).frontLightIntensity, 0);
+  assert.equal(frame(frontLightOn).frontLightIntensity, 1);
+  assert.equal(frame(frontLightOn).hoverHeight, 0);
+  assert.equal(frame(frontLightOn + 325).hoverHeight, defaultVisualState.hoverHeight / 2);
+  assert.equal(frame(frontLightOn + 650).hoverHeight, defaultVisualState.hoverHeight);
   assert.equal(frame(10_000), defaultVisualState);
 });
 

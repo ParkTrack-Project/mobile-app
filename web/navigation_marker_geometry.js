@@ -31,18 +31,19 @@
   // Milliseconds after the first visible frame. The native exporter writes
   // these same phase boundaries into the Android marker resource.
   const startupTiming = Object.freeze({
-    firstFlash: 1000,
-    firstOff: 1333,
-    secondFlash: 1666,
-    secondOff: 1999,
-    rearStart: 2332,
-    rearFull: 2532,
-    end: 3032,
+    firstFlash: 1500,
+    firstOff: 1833,
+    secondFlash: 2166,
+    secondOff: 2499,
+    rearStart: 2832,
+    rearFull: 3032,
+    end: 3532,
   });
   const startupBoundaries = Object.values(startupTiming);
 
   class NavigationMarkerStartup {
     #startedAt = null;
+    #pausedAt = null;
     #complete = false;
     #cancelled = false;
 
@@ -59,11 +60,21 @@
     }
 
     takeoffElapsed(now) {
-      return this.#startedAt === null || this.#cancelled ? -1 : now - this.#startedAt - startupTiming.end;
+      return this.#startedAt === null || this.#cancelled ? -1 : (this.#pausedAt ?? now) - this.#startedAt - startupTiming.end;
+    }
+
+    pause(now) {
+      if (this.running && this.#pausedAt === null) this.#pausedAt = now;
+    }
+
+    resume(now) {
+      if (this.#pausedAt === null) return;
+      this.#startedAt += Math.max(0, now - this.#pausedAt);
+      this.#pausedAt = null;
     }
 
     nextVisualChange(now) {
-      if (!this.running) return Infinity;
+      if (!this.running || this.#pausedAt !== null) return Infinity;
       const elapsed = now - this.#startedAt;
       if (elapsed >= startupTiming.rearStart && elapsed < startupTiming.rearFull) return now;
       const boundary = startupBoundaries.find((ms) => ms > elapsed);
@@ -73,7 +84,8 @@
     apply(now, visual) {
       const { firstFlash, firstOff, secondFlash, secondOff, rearStart, rearFull, end } =
         startupTiming;
-      const elapsed = this.#startedAt === null || this.#cancelled ? 0 : now - this.#startedAt;
+      const elapsed = this.#startedAt === null || this.#cancelled
+        ? 0 : (this.#pausedAt ?? now) - this.#startedAt;
       if (elapsed >= end) {
         this.#complete = true;
         return visual;

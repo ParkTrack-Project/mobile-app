@@ -13,6 +13,9 @@ class DrivingRoute extends Equatable {
   /// One traffic level per edge of [geometry], when the platform provides it.
   final List<String> jamTypes;
 
+  /// Section starts with actionable annotations, as edge index plus offset.
+  final List<double> maneuverPositions;
+
   /// Geometry edge index of the first driving maneuver, if it is a U-turn.
   final int? firstUTurnIndex;
 
@@ -26,6 +29,7 @@ class DrivingRoute extends Equatable {
     this.geometry,
     this.metadata,
     this.jamTypes,
+    this.maneuverPositions,
     this.firstUTurnIndex,
     this.firstUTurnSegmentOffset,
     this.firstUTurnRight,
@@ -36,6 +40,11 @@ class DrivingRoute extends Equatable {
       Polyline._fromJson(json['polyline']).points,
       DrivingSectionMetadata._fromJson(json['metadata']),
       List<String>.unmodifiable(json['jamTypes'] as List? ?? const []),
+      List<double>.unmodifiable(
+        (json['maneuverPositions'] as List? ?? const [])
+            .whereType<num>()
+            .map((position) => position.toDouble()),
+      ),
       json['firstUTurnIndex'] as int?,
       (json['firstUTurnSegmentOffset'] as num?)?.toDouble() ?? 0,
       json['firstUTurnRight'] as bool?,
@@ -47,6 +56,7 @@ class DrivingRoute extends Equatable {
         geometry,
         metadata,
         jamTypes,
+        maneuverPositions,
         firstUTurnIndex,
         firstUTurnSegmentOffset,
         firstUTurnRight,
