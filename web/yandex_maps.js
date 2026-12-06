@@ -7,6 +7,7 @@
   let renderingLocale = null;
   let renderingPromise = null;
   let routerApiConfigured = false;
+  let legacyApiPromise;
   let trafficModule;
   const searchConfigPromises = new Map();
   let searchJsonpSequence = 0;
@@ -22,9 +23,28 @@
   }
 
   function serviceApiKey() {
-    const script = document.querySelector('script[src*="api-maps.yandex.ru/2.1/"]');
-    if (!script || !script.src) return null;
-    return new URL(script.src).searchParams.get('apikey');
+    const url = document.querySelector('#yandex-legacy-api')?.dataset.src;
+    return url ? new URL(url).searchParams.get('apikey') : null;
+  }
+
+  function loadLegacyApi() {
+    if (window.ymaps?.ready) return Promise.resolve(window.ymaps);
+    if (legacyApiPromise) return legacyApiPromise;
+    const url = document.querySelector('#yandex-legacy-api')?.dataset.src;
+    if (!url) return Promise.reject(new Error('ymaps21_unconfigured'));
+    const script = document.createElement('script');
+    script.src = url;
+    legacyApiPromise = withTimeout(new Promise((resolve, reject) => {
+      script.onload = () => window.ymaps?.ready
+        ? resolve(window.ymaps) : reject(new Error('ymaps21_unavailable'));
+      script.onerror = () => reject(new Error('ymaps21_load_failed'));
+      document.head.appendChild(script);
+    }), yandexRouteTimeoutMs, 'ymaps21_load_timeout').catch(error => {
+      script.remove();
+      legacyApiPromise = null;
+      throw error;
+    });
+    return legacyApiPromise;
   }
 
   function routerApiKey() {
@@ -88,8 +108,8 @@
   }
 
   async function routeViaYandexV21(from, to, signal) {
-    const api = window.ymaps;
-    if (!api?.ready) throw new Error('ymaps21_unavailable');
+    const api = await withTimeout(loadLegacyApi(), yandexRouteTimeoutMs,
+      'ymaps21_load_timeout', signal);
     const route = await withTimeout(
       new Promise((resolve, reject) => {
         api.ready(() => {
@@ -2230,8 +2250,11 @@
       const entry = entries.get(id);
       if (!entry) return;
       const positions = JSON.parse(state);
-      entry.latestState = Object.assign(entry.latestState || {}, positions);
-      renderSafely(entry, 'routes', () => renderNavigationRoute(entry, entry.latestState));
+      entry.latestStateJson = null;
+      Object.assign(entry.latestState ??= {}, positions);
+      if ('navigationLines' in positions || 'navigationManeuvers' in positions) {
+        renderSafely(entry, 'routes', () => renderNavigationRoute(entry, entry.latestState));
+      }
       renderSafely(entry, 'positions', () => renderPositions(entry, entry.latestState));
       updateTraffic(entry, Boolean(entry.latestState.navigation ||
         entry.latestState.route?.length >= 2 || entry.latestState.previewLines?.length));
@@ -2581,17 +2604,15 @@
         }
       }
 
-      // The JS API geocoder is the documented fallback and uses the key from
-      // the already loaded API script.
-      if (!window.ymaps) return '[]';
       try {
-        await window.ymaps.ready();
+        const api = await loadLegacyApi();
+        await withTimeout(api.ready(), yandexRouteTimeoutMs, 'ymaps21_ready_timeout');
         const options = { results: 20 };
         if (hasBounds) {
           options.boundedBy = [[s, w], [n, e]];
           options.strictBounds = false;
         }
-        const result = await window.ymaps.geocode(query, options);
+        const result = await api.geocode(query, options);
         const geoObjects = result && result.geoObjects;
         const items = [];
         if (geoObjects) {
@@ -2620,32 +2641,21 @@
         return '[]';
       }
     },
-    geocode(text, s, w, n, e) {
-      return new Promise(resolve => {
-        if (!window.ymaps) {
-          console.warn('ymaps v2.1 not available for geocode');
-          return resolve('null');
+    async geocode(text, s, w, n, e) {
+      try {
+        const api = await loadLegacyApi();
+        await withTimeout(api.ready(), yandexRouteTimeoutMs, 'ymaps21_ready_timeout');
+        const options = { results: 1 };
+        if (Math.abs(n - s) > 0.0001 && Math.abs(e - w) > 0.0001) {
+          options.boundedBy = [[s, w], [n, e]];
         }
-        window.ymaps.ready(() => {
-          const options = { results: 1 };
-          if (Math.abs(n - s) > 0.0001 && Math.abs(e - w) > 0.0001) {
-            options.boundedBy = [[s, w], [n, e]];
-          }
-
-          window.ymaps.geocode(text, options).then(res => {
-            const first = res.geoObjects.get(0);
-            if (!first) {
-              console.warn('Geocode: no objects found for', text);
-              return resolve('null');
-            }
-            const coords = first.geometry.getCoordinates();
-            resolve(JSON.stringify({ latitude: coords[0], longitude: coords[1] }));
-          }, (err) => {
-            console.error('Geocode error:', err);
-            resolve('null');
-          });
-        });
-      });
+        const result = await api.geocode(text, options);
+        const coordinates = result.geoObjects.get(0)?.geometry.getCoordinates();
+        return coordinates ? JSON.stringify({ latitude: coordinates[0], longitude: coordinates[1] }) : 'null';
+      } catch (error) {
+        console.error('Geocode error:', error);
+        return 'null';
+      }
     }
   };
 })();

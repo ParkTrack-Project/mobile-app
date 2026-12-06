@@ -257,8 +257,11 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _drivingSession = null;
     _webRouteCancellation?.cancel();
     _webRouteCancellation = null;
+    _route = const [];
     _preparedRoute = null;
     _departureApproach = null;
+    _cursorForecast = null;
+    _outgoingStreetNames = const {};
     _routeLaneSigns = const [];
     _laneIndex = null;
     _signalTracker = null;

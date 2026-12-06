@@ -44,15 +44,12 @@ void main() {
     );
     expect(bridge, contains('const osrmRouteTimeoutMs = 30000'));
     expect(bridge, contains("payload?.code !== 'Ok'"));
-    expect(
-      bridge,
-      contains("'?overview=full&geometries=geojson&steps=true'"),
-    );
+    expect(bridge, contains("'?overview=full&geometries=geojson&steps=true'"));
     expect(
       bridge.indexOf('const responses = await withTimeout('),
       lessThan(bridge.indexOf('return JSON.stringify(await routeViaOsrm(')),
     );
-    expect(bridge, contains('window.ymaps.geocode'));
+    expect(bridge, contains('api.geocode(query, options)'));
     expect(bridge, contains('searchViaServices'));
     expect(bridge, contains('api-maps.yandex.ru/services/search/'));
     expect(bridge, isNot(contains('return JSON.stringify([])')));
@@ -158,7 +155,10 @@ void main() {
     expect(bridge, isNot(contains('cameraEmitIntervalMs')));
     expect(bridge, isNot(contains('cameraTimer')));
     expect(bridge, contains('left:-16px;top:-35px'));
-    expect(bridge, contains("pin.src = 'assets/assets/destination_marker.svg'"));
+    expect(
+      bridge,
+      contains("pin.src = 'assets/assets/destination_marker.svg'"),
+    );
     expect(bridge, contains('left: -32px'));
     expect(bridge, contains('top: -32px'));
     expect(bridge, contains('width: 64px'));
@@ -186,7 +186,9 @@ void main() {
     expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.28'));
+    expect(indexHtml, contains('yandex_maps.js?v=3.30'));
+    expect(indexHtml, contains('id="yandex-legacy-api" data-src='));
+    expect(bridge, contains('function loadLegacyApi()'));
   });
 
   test('updates moving markers without rebuilding parking zones', () {
