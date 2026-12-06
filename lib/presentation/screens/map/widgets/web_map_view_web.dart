@@ -148,6 +148,7 @@ class WebMapView extends StatefulWidget {
     this.navigationCorrectionMs = 280,
     this.navigationJitterMeters = 0,
     this.navigationBodyRoll = 0,
+    this.navigationSignal,
     this.onDeviceHeading,
     this.destinationLatitude,
     this.destinationLongitude,
@@ -184,6 +185,7 @@ class WebMapView extends StatefulWidget {
   final int navigationCorrectionMs;
   final double navigationJitterMeters;
   final double navigationBodyRoll;
+  final ({String key, String side})? navigationSignal;
   final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
   final double? destinationLongitude;
@@ -293,6 +295,7 @@ class _WebMapViewState extends State<WebMapView> {
         oldWidget.navigationCorrectionMs != widget.navigationCorrectionMs ||
         oldWidget.navigationJitterMeters != widget.navigationJitterMeters ||
         oldWidget.navigationBodyRoll != widget.navigationBodyRoll ||
+        oldWidget.navigationSignal != widget.navigationSignal ||
         oldWidget.destinationLatitude != widget.destinationLatitude ||
         oldWidget.destinationLongitude != widget.destinationLongitude;
   }
@@ -502,6 +505,10 @@ class _WebMapViewState extends State<WebMapView> {
     'navigationCorrectionMs': widget.navigationCorrectionMs,
     'navigationJitterMeters': widget.navigationJitterMeters,
     'navigationBodyRoll': widget.navigationBodyRoll,
+    'navigationSignal': switch (widget.navigationSignal) {
+      final signal? => [signal.key, signal.side],
+      _ => null,
+    },
     'navigationManeuvers': [
       for (final maneuver in widget.navigationManeuvers)
         {

@@ -492,6 +492,53 @@
     }
   }
 
+  class ManeuverSignalLighting {
+    static interval = 333;
+    static fixLifetime = 2500;
+    #key;
+    #side;
+    #fix;
+    #expires = 0;
+    #started;
+
+    update(now, command, fix) {
+      const [key, side] = Array.isArray(command) ? command : [];
+      if (typeof key !== 'string' || (side !== 'left' && side !== 'right') ||
+          !Number.isFinite(fix)) {
+        const wasActive = this.#key !== undefined;
+        this.#key = this.#side = this.#fix = this.#started = undefined;
+        this.#expires = 0;
+        return wasActive;
+      }
+      if (key === this.#key && side === this.#side && fix === this.#fix) return false;
+      const changed = key !== this.#key || side !== this.#side || now >= this.#expires;
+      if (changed) this.#started = undefined;
+      this.#key = key;
+      this.#side = side;
+      this.#fix = fix;
+      this.#expires = now + ManeuverSignalLighting.fixLifetime;
+      return changed;
+    }
+
+    apply(now, visual, startupOwnsLighting) {
+      if (startupOwnsLighting || now >= this.#expires || this.#key === undefined) return visual;
+      this.#started ??= now;
+      if (Math.floor((now - this.#started) / ManeuverSignalLighting.interval) % 2 !== 0) {
+        return visual;
+      }
+      return this.#side === 'left'
+        ? { ...visual, turnSignalLeftIntensity: 1, rearLightLeftIntensity: 0 }
+        : { ...visual, turnSignalRightIntensity: 1, rearLightRightIntensity: 0 };
+    }
+
+    nextVisualChange(now) {
+      if (this.#started === undefined || now >= this.#expires) return Infinity;
+      const interval = ManeuverSignalLighting.interval;
+      const nextHalfCycle = Math.floor((now - this.#started) / interval) + 1;
+      return Math.min(this.#expires, this.#started + nextHalfCycle * interval);
+    }
+  }
+
   function createLayer(api, map, startup) {
     startup ??= new NavigationMarkerStartup();
     const flight = new NavigationMarkerFlight();
@@ -521,23 +568,34 @@
     };
     let fromHeading = 0;
     let started = 0;
-    let startupWakeup = null;
     let landingCompleted;
+    let lightingWakeup = null;
+    let scheduledLightingChange = Infinity;
+    const maneuverSignal = new ManeuverSignalLighting();
     const turnMs = 150;
     function displayedHeading(now) {
       const t = Math.min(1, Math.max(0, (now - started) / turnMs));
       return fromHeading + (heading - fromHeading) * (1 - (1 - t) ** 3);
     }
 
-    function watchStartup(deadline) {
-      if (startupWakeup !== null || !Number.isFinite(deadline)) return;
+    function watchLighting(deadline) {
+      if (scheduledLightingChange === deadline) return;
+      if (lightingWakeup !== null) cancelAnimationFrame(lightingWakeup);
+      lightingWakeup = null;
+      scheduledLightingChange = deadline;
+      if (!Number.isFinite(deadline)) return;
       const tick = () => {
-        startupWakeup = null;
-        if (!instance || document.hidden) return;
-        if (performance.now() >= deadline) instance.requestRender();
-        else startupWakeup = requestAnimationFrame(tick);
+        lightingWakeup = null;
+        if (!instance || document.hidden) {
+          scheduledLightingChange = Infinity;
+          return;
+        }
+        if (performance.now() >= deadline) {
+          scheduledLightingChange = Infinity;
+          instance.requestRender();
+        } else lightingWakeup = requestAnimationFrame(tick);
       };
-      startupWakeup = requestAnimationFrame(tick);
+      lightingWakeup = requestAnimationFrame(tick);
     }
 
     function finishLanding() {
@@ -620,8 +678,11 @@
             const reachChanging = now < reachStarted + reachTransitionMs;
             const controls = brakeChanging || reachChanging ?
               { ...visual, brakeIntensity: brakeAt(now), headlightReach: reachAt(now) } : visual;
-            const lightVisual = flight.landing ? { ...controls, brakeIntensity: 0 } :
+            const startupLighting = flight.landing ? { ...controls, brakeIntensity: 0 } :
               startup.apply(now, controls);
+            const startupOwnsLighting = !flight.landing && startupLighting !== controls;
+            const lightVisual = maneuverSignal.apply(now, startupLighting,
+              flight.landing || startupOwnsLighting);
             this.mesh.state = flight.apply(now, takeoffElapsed, lightVisual);
             this.mesh.displayedBodyRoll = bodyRoll.angle(now);
             const firstOnScreen = startup.waitingForVisibility && worlds.some(({ lookAt, viewProjMatrix }) =>
@@ -633,12 +694,13 @@
                 scale, angle, northSign);
             }
             if (firstOnScreen) startup.firstVisibleFrame(performance.now());
-            const nextLightingFrame = startup.nextVisualChange(now);
+            const nextLightingFrame = flight.landing ? Infinity : startupOwnsLighting
+              ? startup.nextVisualChange(now) : maneuverSignal.nextVisualChange(now);
             if (now < started + turnMs || nextLightingFrame === now || flight.running(now, takeoffElapsed) || bodyRoll.running(now) ||
                 ((brakeChanging || reachChanging) && !startup.running && !startup.waitingForVisibility)) {
               this.requestRender();
             } else {
-              watchStartup(nextLightingFrame);
+              watchLighting(nextLightingFrame);
             }
           }
         } finally {
@@ -707,13 +769,16 @@
         if (Number.isFinite(update.bodyRoll)) bodyRoll.retarget(visual.bodyRoll, performance.now());
         instance?.requestRender();
       },
+      setManeuverSignal(command, fix) {
+        if (maneuverSignal.update(performance.now(), command, fix)) instance?.requestRender();
+      },
       beginLanding(completed) {
         if (!point || !instance || document.hidden || startup.running) return false;
         const now = performance.now();
         if (!flight.land(now, startup.takeoffElapsed(now))) return false;
         landingCompleted = completed;
-        if (startupWakeup !== null) cancelAnimationFrame(startupWakeup);
-        startupWakeup = null;
+        maneuverSignal.update(now, null, null);
+        watchLighting(Infinity);
         instance.requestRender();
         return true;
       },
@@ -721,8 +786,7 @@
         point = undefined;
         flight.cancel();
         landingCompleted = undefined;
-        if (startupWakeup !== null) cancelAnimationFrame(startupWakeup);
-        startupWakeup = null;
+        watchLighting(Infinity);
         document.removeEventListener('visibilitychange', requestVisibleRender);
         map.removeChild(layer);
       },
@@ -732,6 +796,6 @@
   if (typeof window !== 'undefined') {
     window.parkTrackNavigationMarker = { createLayer, MarkerMesh, markerLength };
   } else {
-    module.exports = { markerShaderSources, bodyIsVisible, NavigationMarkerRoll };
+    module.exports = { markerShaderSources, bodyIsVisible, NavigationMarkerRoll, ManeuverSignalLighting };
   }
 })();

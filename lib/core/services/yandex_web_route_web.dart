@@ -53,6 +53,7 @@ Future<YandexRoute?> requestYandexWebRoute({
     routeLaneSigns: parseLaneSigns(
       value['routeLaneSigns'] as List? ?? const [],
     ),
+    signalTopology: (value['signalTopology'] as List? ?? const []),
     firstUTurnIndex:
         firstUTurnIndex is int &&
             firstUTurnIndex > 0 &&
