@@ -145,6 +145,8 @@ class WebMapView extends StatefulWidget {
     this.navigationFixId,
     this.navigationBrakeIntensity = 0,
     this.navigationHeadlightReach = 1,
+    this.navigationCorrectionMs = 280,
+    this.navigationJitterMeters = 0,
     this.onDeviceHeading,
     this.destinationLatitude,
     this.destinationLongitude,
@@ -178,6 +180,8 @@ class WebMapView extends StatefulWidget {
   final int? navigationFixId;
   final double navigationBrakeIntensity;
   final double navigationHeadlightReach;
+  final int navigationCorrectionMs;
+  final double navigationJitterMeters;
   final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
   final double? destinationLongitude;
@@ -284,6 +288,8 @@ class _WebMapViewState extends State<WebMapView> {
         oldWidget.navigationFixId != widget.navigationFixId ||
         oldWidget.navigationBrakeIntensity != widget.navigationBrakeIntensity ||
         oldWidget.navigationHeadlightReach != widget.navigationHeadlightReach ||
+        oldWidget.navigationCorrectionMs != widget.navigationCorrectionMs ||
+        oldWidget.navigationJitterMeters != widget.navigationJitterMeters ||
         oldWidget.destinationLatitude != widget.destinationLatitude ||
         oldWidget.destinationLongitude != widget.destinationLongitude;
   }
@@ -490,6 +496,8 @@ class _WebMapViewState extends State<WebMapView> {
     'navigationFixId': widget.navigationFixId,
     'navigationBrakeIntensity': widget.navigationBrakeIntensity,
     'navigationHeadlightReach': widget.navigationHeadlightReach,
+    'navigationCorrectionMs': widget.navigationCorrectionMs,
+    'navigationJitterMeters': widget.navigationJitterMeters,
     'navigationManeuvers': [
       for (final maneuver in widget.navigationManeuvers)
         {

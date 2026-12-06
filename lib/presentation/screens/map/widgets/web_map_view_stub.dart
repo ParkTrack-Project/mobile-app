@@ -36,6 +36,8 @@ class WebMapView extends StatelessWidget {
     this.navigationFixId,
     this.navigationBrakeIntensity = 0,
     this.navigationHeadlightReach = 1,
+    this.navigationCorrectionMs = 280,
+    this.navigationJitterMeters = 0,
     this.onDeviceHeading,
     this.destinationLatitude,
     this.destinationLongitude,
@@ -69,6 +71,8 @@ class WebMapView extends StatelessWidget {
   final int? navigationFixId;
   final double navigationBrakeIntensity;
   final double navigationHeadlightReach;
+  final int navigationCorrectionMs;
+  final double navigationJitterMeters;
   final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
   final double? destinationLongitude;
