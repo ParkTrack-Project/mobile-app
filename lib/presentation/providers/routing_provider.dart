@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
@@ -87,6 +89,17 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
   int _failureGeneration = 0;
   RoutingState? _stableState;
 
+  static const _requestTimeout = Duration(seconds: 30);
+
+  Future<T> _boundedRequest<T>(Future<T> request, CancelToken token) =>
+      request.timeout(
+        _requestTimeout,
+        onTimeout: () {
+          token.cancel('Routing request timed out');
+          throw TimeoutException('Routing request timed out', _requestTimeout);
+        },
+      );
+
   void _startRequest({bool preserveStableState = true}) {
     _ref.read(routingFailureProvider.notifier).state = null;
     final stable = preserveStableState
@@ -137,21 +150,24 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
       final destination = _ref.read(destinationProvider);
       final filters = _ref.read(filtersProvider);
       final useForecast = true;
-      final candidates = await _ref
-          .read(routingRepositoryProvider)
-          .searchParking(
-            originLat: originLat,
-            originLon: originLon,
-            destinationLat: destination?.latitude,
-            destinationLon: destination?.longitude,
-            maxPay: filters.maxPayPerHour,
-            minConfidence: filters.minConfidence > 0
-                ? filters.minConfidence
-                : null,
-            minFreeCount: filters.hideNoFreeSpots ? 1 : null,
-            useForecast: useForecast,
-            cancelToken: cancelToken,
-          );
+      final candidates = await _boundedRequest(
+        _ref
+            .read(routingRepositoryProvider)
+            .searchParking(
+              originLat: originLat,
+              originLon: originLon,
+              destinationLat: destination?.latitude,
+              destinationLon: destination?.longitude,
+              maxPay: filters.maxPayPerHour,
+              minConfidence: filters.minConfidence > 0
+                  ? filters.minConfidence
+                  : null,
+              minFreeCount: filters.hideNoFreeSpots ? 1 : null,
+              useForecast: useForecast,
+              cancelToken: cancelToken,
+            ),
+        cancelToken,
+      );
       if (generation != _requestGeneration || cancelToken.isCancelled) return;
       state = RoutingState.candidates(candidates);
       _stableState = state;
@@ -189,17 +205,20 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
         future: (_) => true,
         orElse: () => null,
       );
-      var route = await _ref
-          .read(routingRepositoryProvider)
-          .createRoute(
-            originLat: originLat,
-            originLon: originLon,
-            destinationLat: destination?.latitude,
-            destinationLon: destination?.longitude,
-            selectedZoneId: selectedZoneId,
-            useForecast: useForecast,
-            cancelToken: cancelToken,
-          );
+      var route = await _boundedRequest(
+        _ref
+            .read(routingRepositoryProvider)
+            .createRoute(
+              originLat: originLat,
+              originLon: originLon,
+              destinationLat: destination?.latitude,
+              destinationLon: destination?.longitude,
+              selectedZoneId: selectedZoneId,
+              useForecast: useForecast,
+              cancelToken: cancelToken,
+            ),
+        cancelToken,
+      );
       if (generation != _requestGeneration || cancelToken.isCancelled) return;
       RouteGeometry? fallbackGeometry;
       final primaryPolyline = routePolyline ?? route.routePolyline;

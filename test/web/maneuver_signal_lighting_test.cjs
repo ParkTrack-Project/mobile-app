@@ -6,7 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 require('../../web/navigation_marker_geometry.js');
-const { NavigationMarkerStartup, defaultVisualState } = globalThis.parkTrackMarkerGeometry;
+const { NavigationMarkerStartup, defaultVisualState, startupTiming } = globalThis.parkTrackMarkerGeometry;
 const { ManeuverSignalLighting } = require('../../web/navigation_marker.js');
 
 test('maneuver lamps wait for startup and preserve the other rear light', () => {
@@ -18,18 +18,19 @@ test('maneuver lamps wait for startup and preserve the other rear light', () => 
     const base = startup.apply(ms, defaultVisualState);
     return signal.apply(ms, base, base !== defaultVisualState);
   };
-  assert.equal(at(3031).turnSignalLeftIntensity, 0);
-  assert.equal(at(3032).turnSignalLeftIntensity, 1);
-  assert.equal(at(3032).rearLightLeftIntensity, 0);
-  assert.equal(at(3032).rearLightRightIntensity, 1);
-  assert.equal(signal.nextVisualChange(3032), 3365);
-  assert.equal(signal.update(3300, ['switchback', 'left'], 2), false);
-  assert.equal(at(3364).turnSignalLeftIntensity, 1);
-  assert.equal(at(3365).turnSignalLeftIntensity, 0);
-  assert.equal(at(3365).rearLightLeftIntensity, 1);
-  assert.equal(at(3698).turnSignalLeftIntensity, 1);
-  assert.equal(at(5800).turnSignalLeftIntensity, 0);
-  assert.equal(signal.nextVisualChange(5800), Infinity);
+  const end = startupTiming.end;
+  assert.equal(at(end - 1).turnSignalLeftIntensity, 0);
+  assert.equal(at(end).turnSignalLeftIntensity, 1);
+  assert.equal(at(end).rearLightLeftIntensity, 0);
+  assert.equal(at(end).rearLightRightIntensity, 1);
+  assert.equal(signal.nextVisualChange(end), end + 333);
+  assert.equal(signal.update(end + 268, ['switchback', 'left'], 2), false);
+  assert.equal(at(end + 332).turnSignalLeftIntensity, 1);
+  assert.equal(at(end + 333).turnSignalLeftIntensity, 0);
+  assert.equal(at(end + 333).rearLightLeftIntensity, 1);
+  assert.equal(at(end + 666).turnSignalLeftIntensity, 1);
+  assert.equal(at(end + 2800).turnSignalLeftIntensity, 0);
+  assert.equal(signal.nextVisualChange(end + 2800), Infinity);
 });
 
 test('OSRM reports an intermediate legal right turn absent from the instructions', async () => {
@@ -53,7 +54,7 @@ test('OSRM reports an intermediate legal right turn absent from the instructions
       document: { querySelector: () => null },
       fetch: async () => ({ ok: true, json: async () => ({
         code: 'Ok',
-        routes: [{ geometry: { coordinates }, legs: [{ steps }] }],
+        routes: [{ geometry: { type: 'LineString', coordinates }, legs: [{ steps }] }],
       }) }),
     },
   );
