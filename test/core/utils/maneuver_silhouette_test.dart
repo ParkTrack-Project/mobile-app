@@ -31,10 +31,13 @@ void main() {
       headLength: NavigationMapStyle.arrowHeadLength,
       outlineWidth: NavigationMapStyle.arrowOutlineWidth,
       turnRadius: NavigationMapStyle.arrowTurnRadius,
+      minimumLength: NavigationMapStyle.minimumArrowLength,
       maximumLength: NavigationMapStyle.maximumArrowLength,
     );
-    expect(build(55.99), isNotNull);
-    expect(build(56.01), isNull);
+    expect(build(48.99), isNull);
+    expect(build(49.01), isNotNull);
+    expect(build(69.99), isNotNull);
+    expect(build(70.01), isNull);
   });
 
   test('keeps the first arrow when the route returns to the same turn', () {
@@ -108,7 +111,7 @@ void main() {
     expect(route.maneuverArrows(between, 17.5).single.id, 2);
   });
 
-  test('points back along a retraced route after a U-turn', () {
+  test('hides an exactly retraced U-turn with indistinguishable shafts', () {
     const points = [
       Point(latitude: 0, longitude: 0),
       Point(latitude: 0.001, longitude: 0),
@@ -116,10 +119,7 @@ void main() {
     ];
     final route = PreparedRoute(points, firstUTurnIndex: 1);
     final match = route.match(points.first);
-    final ring = route.maneuverArrows(match, 17).single.arrow.outline;
-    final tip = ring.reduce((a, b) => a.latitude < b.latitude ? a : b);
-    expect(tip.longitude, closeTo(0, 1e-10));
-    expect(tip.latitude, lessThan(points[1].latitude));
+    expect(route.maneuverArrows(match, 17), isEmpty);
   });
 
   test('points down the exit leg of a roundabout across scales', () {
@@ -143,7 +143,7 @@ void main() {
     }
   });
 
-  test('keeps a right turn compact and aligned at fractional zooms', () {
+  test('preserves both right-turn legs at fractional zooms', () {
     const points = [
       Point(latitude: 61.78, longitude: 34.35),
       Point(latitude: 61.784, longitude: 34.35),
@@ -161,14 +161,14 @@ void main() {
           NavigationMapStyle.metersPerLogicalPixel(points[1].latitude, zoom);
       expect(tip.latitude, closeTo(points[1].latitude, 1e-8));
       final width = NavigationMapStyle.routeWidth;
-      expect(projected / width, inInclusiveRange(1.4, 1.8));
+      expect(projected / width, inInclusiveRange(1.8, 2.4));
       final tail = arrow.outline.reduce(
         (a, b) => a.latitude < b.latitude ? a : b,
       );
       final incoming =
           navDistanceM(points[1], tail) /
           NavigationMapStyle.metersPerLogicalPixel(points[1].latitude, zoom);
-      expect(incoming / width, inInclusiveRange(0.9, 1.2));
+      expect(incoming / width, inInclusiveRange(1.2, 1.6));
     }
   });
 
@@ -177,8 +177,8 @@ void main() {
       Point(latitude: -0.001, longitude: 0),
       Point(latitude: 0, longitude: 0),
       Point(latitude: 0, longitude: 0.00012),
-      Point(latitude: 0.00012, longitude: 0.00012),
-      Point(latitude: 0.00012, longitude: 0.0009),
+      Point(latitude: 0.00023, longitude: 0.00012),
+      Point(latitude: 0.00023, longitude: 0.0009),
     ];
     final route = PreparedRoute(points, maneuverPositions: const [1]);
     final match = route.match(points.first);
