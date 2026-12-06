@@ -235,6 +235,13 @@ class PreparedRoute {
     return start;
   }
 
+  double? distanceBetweenUpcomingTurns(RouteMatch match) {
+    final first = _nextTurnIndex(match);
+    if (first + 1 >= _turns.length) return null;
+    return _remainingAtPoint[_turns[first].pointIndex] -
+        _remainingAtPoint[_turns[first + 1].pointIndex];
+  }
+
   List<RouteManeuverArrow> maneuverArrows(
     RouteMatch match,
     double zoom, {
