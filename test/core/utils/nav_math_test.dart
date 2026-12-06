@@ -90,8 +90,8 @@ void main() {
         Point(latitude: 0, longitude: 0),
         Point(latitude: 0.001, longitude: 0),
         Point(latitude: 0.002, longitude: 0.0002),
-        Point(latitude: 0.002, longitude: 0.001),
-        Point(latitude: 0.001, longitude: 0.001),
+        Point(latitude: 0.002, longitude: 0.002),
+        Point(latitude: 0.001, longitude: 0.002),
       ];
       final route = PreparedRoute(points, firstUTurnIndex: 2);
       final match = route.match(points.first);
@@ -189,13 +189,13 @@ void main() {
         final turn = route.nextTurn(route.match(route.points.first))!;
 
         expect(turn.arrowAtZoom(15), isNull);
-        final close = turn.arrowAtZoom(17)!;
-        expect(
-          close.outline.any(
-            (point) => navDistanceM(point, route.points[2]) < 0.01,
-          ),
-          isTrue,
-        );
+        expect(turn.arrowAtZoom(17), isNull);
+        final close = turn.arrowAtZoom(18)!;
+        final furthest = close.outline
+            .map((point) => point.longitude)
+            .reduce((a, b) => a > b ? a : b);
+        expect(furthest, greaterThan(0));
+        expect(furthest, lessThanOrEqualTo(route.points[2].longitude));
       },
     );
 
@@ -241,6 +241,18 @@ void main() {
         expect(lines.first.startSegment, 0);
         expect(lines.first.points, [match.projectedPoint, route.points[2]]);
         expect(lines.last.points.last, route.points.last);
+        final sameFix = route.match(
+          const Point(latitude: 0.0003, longitude: 0.0015),
+        );
+        expect(route.remainingLines(sameFix), same(lines));
+        final advanced = route.match(
+          const Point(latitude: 0, longitude: 0.0017),
+        );
+        expect(route.remainingLines(advanced), isNot(same(lines)));
+        expect(
+          route.remainingLines(advanced).first.points.first,
+          advanced.projectedPoint,
+        );
       },
     );
 
