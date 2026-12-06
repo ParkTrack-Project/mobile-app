@@ -9,6 +9,7 @@ import com.yandex.mapkit.map.MapObjectTapListener;
 import com.yandex.mapkit.map.PolylineMapObject;
 
 import java.lang.ref.WeakReference;
+import java.util.List;
 import java.util.Map;
 
 public class PolylineMapObjectController extends MapObjectController implements MapObjectTapListener {
@@ -44,7 +45,15 @@ public class PolylineMapObjectController extends MapObjectController implements 
     polyline.setVisible((Boolean) params.get("isVisible"));
     polyline.setOutlineColor(((Number) params.get("outlineColor")).intValue());
     polyline.setOutlineWidth(((Double) params.get("outlineWidth")).floatValue());
-    polyline.setStrokeColor(((Number) params.get("strokeColor")).intValue());
+    List<Number> palette = (List<Number>) params.get("strokePalette");
+    if (palette == null) {
+      polyline.setStrokeColor(((Number) params.get("strokeColor")).intValue());
+    } else {
+      for (int index = 0; index < palette.size(); index++) {
+        polyline.setPaletteColor(index, palette.get(index).intValue());
+      }
+      polyline.setStrokeColors((List<Integer>) params.get("strokeColorIndices"));
+    }
     polyline.setStrokeWidth(((Double) params.get("strokeWidth")).floatValue());
     polyline.setDashLength(((Double) params.get("dashLength")).floatValue());
     polyline.setDashOffset(((Double) params.get("dashOffset")).floatValue());
