@@ -1,5 +1,6 @@
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../utils/nav_math.dart';
+import '../utils/navigation_lanes.dart';
 
 class YandexRoute {
   const YandexRoute({
@@ -11,6 +12,7 @@ class YandexRoute {
     this.firstUTurnRight,
     this.originalPoints,
     this.outgoingStreetNames = const {},
+    this.routeLaneSigns = const [],
   });
 
   final List<Point> points;
@@ -27,6 +29,7 @@ class YandexRoute {
   /// Original geometry, when [points] includes an inserted U-turn vertex.
   final List<Point>? originalPoints;
   final Map<double, String> outgoingStreetNames;
+  final List<RouteLaneSign> routeLaneSigns;
 
   factory YandexRoute.fromMapKit(DrivingRoute route) {
     var points = route.geometry;
@@ -68,6 +71,7 @@ class YandexRoute {
         }
       }
     }
+    final laneSigns = parseLaneSigns(route.routeLaneSigns);
     return YandexRoute(
       points: points,
       durationSeconds: route.metadata.weight.timeWithTraffic.value ?? 0,
@@ -75,18 +79,32 @@ class YandexRoute {
       firstUTurnIndex: firstUTurnIndex,
       firstUTurnRight: firstUTurnIndex == null ? null : route.firstUTurnRight,
       originalPoints: originalPoints,
+      routeLaneSigns: originalPoints == null
+          ? laneSigns
+          : List.unmodifiable([
+              for (final sign in laneSigns)
+                (
+                  position: _remapRoutePosition(sign.position, edge!, offset),
+                  maneuverPosition: _remapRoutePosition(
+                    sign.maneuverPosition,
+                    edge,
+                    offset,
+                  ),
+                  lanes: sign.lanes,
+                ),
+            ]),
       traffic: traffic,
       outgoingStreetNames: originalPoints == null
           ? route.outgoingStreetNames
           : Map.unmodifiable({
               for (final name in route.outgoingStreetNames.entries)
-                _remapStreetPosition(name.key, edge!, offset): name.value,
+                _remapRoutePosition(name.key, edge!, offset): name.value,
             }),
     );
   }
 }
 
-double _remapStreetPosition(double position, int edge, double offset) {
+double _remapRoutePosition(double position, int edge, double offset) {
   if (position <= edge) return position;
   if (position >= edge + 1) return position + 1;
   final fraction = position - edge;

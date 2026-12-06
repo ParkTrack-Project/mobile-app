@@ -24,6 +24,8 @@ class DrivingRoute extends Equatable {
 
   /// Outgoing road names keyed by geometry edge index plus segment offset.
   final Map<double, String> outgoingStreetNames;
+  /// Lane signs and their associated maneuvers, indexed along [geometry].
+  final List<dynamic> routeLaneSigns;
 
   const DrivingRoute._(
     this.geometry,
@@ -33,6 +35,7 @@ class DrivingRoute extends Equatable {
     this.firstUTurnSegmentOffset,
     this.firstUTurnRight,
     this.outgoingStreetNames,
+    this.routeLaneSigns,
   );
 
   factory DrivingRoute._fromJson(Map<dynamic, dynamic> json) {
@@ -49,6 +52,7 @@ class DrivingRoute extends Equatable {
           if (entry.key is num && entry.value is String)
             (entry.key as num).toDouble(): entry.value as String,
       }),
+      List.unmodifiable(json['routeLaneSigns'] as List? ?? const []),
     );
   }
 
@@ -61,6 +65,7 @@ class DrivingRoute extends Equatable {
         firstUTurnSegmentOffset,
         firstUTurnRight,
         outgoingStreetNames,
+        routeLaneSigns,
       ];
 
   @override
