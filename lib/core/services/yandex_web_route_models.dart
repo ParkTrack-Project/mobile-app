@@ -11,6 +11,7 @@ class YandexRoute {
     this.firstUTurnIndex,
     this.firstUTurnRight,
     this.originalPoints,
+    this.requestedOrigin,
   });
 
   final List<Point> points;
@@ -18,6 +19,9 @@ class YandexRoute {
   final double distanceMeters;
   final List<RouteTraffic> traffic;
   final List<double> maneuverPositions;
+
+  /// Input to a Web router whose snapped departure agrees with the geometry.
+  final Point? requestedOrigin;
 
   /// Route start or interior vertex of the first maneuver when it is a U-turn.
   final int? firstUTurnIndex;
