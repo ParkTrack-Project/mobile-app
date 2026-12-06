@@ -1265,8 +1265,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
           final budget = Stopwatch()..start();
           do {
             if (!pending.moveNext()) {
-              _cachedManeuvers = arrows;
-              _webManeuversRevision.value++;
+              if (!listEquals(_cachedManeuvers, arrows)) {
+                _cachedManeuvers = arrows;
+                _webManeuversRevision.value++;
+              }
               return;
             }
             if (pending.current case final arrow?) arrows.add(arrow);
