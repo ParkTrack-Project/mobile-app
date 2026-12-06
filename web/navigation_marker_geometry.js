@@ -58,6 +58,10 @@
       if (this.waitingForVisibility) this.#startedAt = now;
     }
 
+    takeoffElapsed(now) {
+      return this.#startedAt === null || this.#cancelled ? -1 : now - this.#startedAt - startupTiming.end;
+    }
+
     nextVisualChange(now) {
       if (!this.running) return Infinity;
       const elapsed = now - this.#startedAt;
@@ -96,6 +100,69 @@
   const mix = (a, b, t) => a + (b - a) * t;
   const lerp = (a, b, t) => a.map((v, i) => mix(v, b[i], t));
   const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+  const flightTiming = Object.freeze({ takeoff: 650, landing: 600, rearFade: 200 });
+  function flightEase(input) {
+    const progress = clamp(input, 0, 1);
+    return progress * progress * (3 - 2 * progress);
+  }
+
+  class NavigationMarkerFlight {
+    #landingAt = null;
+    #landingHeight = 0;
+
+    get landing() {
+      return this.#landingAt !== null;
+    }
+
+    land(now, takeoffElapsed) {
+      if (this.landing || takeoffElapsed < 0) return false;
+      this.#landingHeight = flightEase(takeoffElapsed / flightTiming.takeoff);
+      this.#landingAt = now;
+      return true;
+    }
+
+    cancel() {
+      this.#landingAt = null;
+    }
+
+    finished(now) {
+      return this.landing && now - this.#landingAt >= flightTiming.landing + flightTiming.rearFade;
+    }
+
+    running(now, takeoffElapsed) {
+      return this.landing
+        ? !this.finished(now)
+        : takeoffElapsed >= 0 && takeoffElapsed < flightTiming.takeoff;
+    }
+
+    apply(now, takeoffElapsed, visual) {
+      if (!this.landing && takeoffElapsed >= flightTiming.takeoff) return visual;
+      const elapsed = this.landing ? now - this.#landingAt : 0;
+      const height = this.landing
+        ? this.#landingHeight * (1 - flightEase(elapsed / flightTiming.landing))
+        : flightEase(takeoffElapsed / flightTiming.takeoff);
+      const state = {
+        ...visual,
+        hoverHeight: visual.hoverHeight * height,
+        shadowRadius: visual.shadowRadius * mix(.84, 1, height),
+        shadowSoftness: visual.shadowSoftness * mix(.75, 1, height),
+        shadowOpacity: visual.shadowOpacity * mix(1.22, 1, height),
+      };
+      if (this.landing) {
+        const rear = 1 - flightEase((elapsed - flightTiming.landing) / flightTiming.rearFade);
+        state.rearLightLeftIntensity *= rear;
+        state.rearLightRightIntensity *= rear;
+        state.turnSignalLeftIntensity = 0;
+        state.turnSignalRightIntensity = 0;
+        if (elapsed >= flightTiming.landing) {
+          state.frontLightIntensity = 0;
+          state.internalLightIntensity = 0;
+        }
+      }
+      return state;
+    }
+  }
+
   function visualState(previous, update) {
     const state = { ...previous };
     for (const key of Object.keys(defaultVisualState)) {
@@ -308,6 +375,6 @@
 
   globalThis.parkTrackMarkerGeometry = {
     config, defaultVisualState, visualState, markerLength, model, zoomScale,
-    NavigationMarkerStartup, startupTiming,
+    NavigationMarkerStartup, NavigationMarkerFlight, startupTiming,
   };
 })();

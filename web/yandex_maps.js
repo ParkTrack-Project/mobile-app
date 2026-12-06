@@ -289,6 +289,7 @@
     }
     if (entry.map) {
       try { entry.navigationMarkerObject?.destroy(); } catch (e) {}
+      try { entry.landingMarkerObject?.destroy(); } catch (e) {}
       try { entry.map.destroy(); } catch (e) {}
     }
     entry.map = null;
@@ -306,6 +307,7 @@
     entry.userAnimationFrame = null;
     entry.userAnimation = null;
     entry.navigationMarkerObject = null;
+    entry.landingMarkerObject = null;
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
@@ -1228,12 +1230,23 @@
     entry.navigationAnimationFrame = requestAnimationFrame(tick);
   }
 
-  function clearNavigationMarker(entry) {
+  function clearNavigationMarker(entry, land = false) {
     if (entry.navigationAnimationFrame != null) {
       cancelAnimationFrame(entry.navigationAnimationFrame);
       entry.navigationAnimationFrame = null;
     }
-    entry.navigationMarkerObject?.destroy();
+    const marker = entry.navigationMarkerObject;
+    if (land && marker?.beginLanding?.(() => {
+      if (entry.landingMarkerObject !== marker) return;
+      entry.landingMarkerObject = null;
+      marker.destroy();
+      entry.positionSignature = null;
+      renderPositions(entry, entry.latestState);
+    })) {
+      entry.landingMarkerObject = marker;
+    } else {
+      marker?.destroy();
+    }
     entry.navigationMarkerObject = null;
     entry.navigationMarkerStartup?.cancel();
     entry.navigationMarkerStartup = null;
@@ -1338,6 +1351,10 @@
     entry.positionSignature = positionSignature;
 
     if (state.navigation) {
+      if (entry.landingMarkerObject) {
+        entry.landingMarkerObject.destroy();
+        entry.landingMarkerObject = null;
+      }
       const coordinates = [state.navigation[1], state.navigation[0]];
       if (!entry.navigationMarkerObject) {
         entry.navigationMarkerObject = window.parkTrackNavigationMarker.createLayer(
@@ -1350,9 +1367,9 @@
       entry.navigationMarkerObject.setHeading(navigationHeading);
       animateNavigationMarker(entry, coordinates, state);
     } else if (entry.navigationMarkerObject || entry.navigationMarkerStartup) {
-      clearNavigationMarker(entry);
+      clearNavigationMarker(entry, true);
     }
-    if (state.user) {
+    if (state.user && !entry.landingMarkerObject) {
       const coordinates = [Number(state.user[1]), Number(state.user[0])];
       if (userAccuracy != null) {
         updateUserAccuracy(entry, coordinates[1], coordinates[0], userAccuracy);

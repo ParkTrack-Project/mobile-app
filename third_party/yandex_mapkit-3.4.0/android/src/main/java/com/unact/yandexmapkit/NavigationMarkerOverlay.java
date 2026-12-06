@@ -32,6 +32,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   private final TextureView mapTexture;
   private final NavigationMarkerModel model;
   private final NavigationMarkerStartup startup;
+  private final NavigationMarkerFlight flight = new NavigationMarkerFlight();
   private final Runnable startupFrame = this::advanceStartup;
   private final ScreenPoint[] anchorHistory = new ScreenPoint[ANCHOR_HISTORY_SIZE];
   private final long[] anchorTimes = new long[ANCHOR_HISTORY_SIZE];
@@ -54,6 +55,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   private ScreenPoint displayAnchor;
   private boolean positionDirty;
   private boolean disposed;
+  private Runnable landingDone;
 
   NavigationMarkerOverlay(Context context, MapView mapView) throws IOException {
     super(context);
@@ -84,7 +86,10 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
       displayIntervalNanos = Math.round(1_000_000_000.0 / display.getRefreshRate());
     }
     getViewTreeObserver().addOnPreDrawListener(beforeDraw);
-    if (startup.running()) postOnAnimation(startupFrame);
+    long now = System.nanoTime();
+    if (startup.running() || flight.running(now, startup.takeoffElapsed(now))) {
+      postOnAnimation(startupFrame);
+    }
     if (mapTexture != null) {
       SurfaceTextureListener previous = mapTexture.getSurfaceTextureListener();
       if (previous != null) {
@@ -132,22 +137,47 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   }
 
   void setPosition(Point point, float heading) {
-    if (point == null && this.point != null) {
-      startup.cancel();
-      removeCallbacks(startupFrame);
-      lastSubmitted = null;
-    } else if (point != null && this.point == null) {
+    if (flight.landing()) finishLanding();
+    if (this.point == null) {
       startup.begin();
-      updateStartupVisual();
+      updateStartupVisual(System.nanoTime());
     }
     this.point = point;
     this.heading = heading;
     refresh();
   }
 
+  void endNavigation(Runnable completed) {
+    long now = System.nanoTime();
+    if (point == null || flight.landing()) {
+      completed.run();
+      return;
+    }
+    if (!projected || paused || !startup.complete() || !flight.land(now, startup.takeoffElapsed(now))) {
+      finishLanding();
+      completed.run();
+      return;
+    }
+    landingDone = completed;
+    removeCallbacks(startupFrame);
+    advanceStartup();
+  }
+
+  private void finishLanding() {
+    flight.cancel();
+    startup.cancel();
+    removeCallbacks(startupFrame);
+    point = null;
+    lastSubmitted = null;
+    refresh();
+    Runnable completed = landingDone;
+    landingDone = null;
+    if (completed != null) completed.run();
+  }
+
   void setVisualState(Map<?, ?> update) {
     visual = new NavigationMarkerModel.VisualState(model, visual, update);
-    if (point != null) updateStartupVisual();
+    if (point != null) updateStartupVisual(System.nanoTime());
     if (point != null && !paused && !disposed) {
       updateProjection(window.getMap().getCameraPosition());
     }
@@ -156,32 +186,53 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   void setPaused(boolean paused) {
     this.paused = paused;
     removeCallbacks(startupFrame);
-    if (!paused && startup.running()) advanceStartup();
+    if (!paused && point != null) advanceStartup();
     refresh();
   }
 
-  private void updateStartupVisual() {
-    if (startup.complete()) {
+  private void updateStartupVisual(long now) {
+    final double elapsed = startup.takeoffElapsed(now);
+    if (!flight.landing() && elapsed >= NavigationMarkerFlight.TAKEOFF_MS) {
       frameVisual = visual;
       return;
     }
     Map<String, Number> lights = new HashMap<>();
-    lights.put("frontLightIntensity", 0);
-    lights.put("internalLightIntensity", 0);
-    lights.put("rearLightLeftIntensity", startup.rear);
-    lights.put("rearLightRightIntensity", startup.rear);
-    lights.put("turnSignalLeftIntensity", startup.amber);
-    lights.put("turnSignalRightIntensity", startup.amber);
+    final float height = flight.heightFraction(now, elapsed);
+    lights.put("hoverHeight", visual.hover * height);
+    lights.put("shadowRadius", visual.radius * (.84f + .16f * height));
+    lights.put("shadowSoftness", visual.softness * (.75f + .25f * height));
+    lights.put("shadowOpacity", visual.shadowOpacity * (1.22f - .22f * height));
+    if (flight.landing()) {
+      lights.put("frontLightIntensity", flight.frontEnabled(now) ? visual.front : 0);
+      lights.put("internalLightIntensity", flight.frontEnabled(now) ? visual.internal : 0);
+      final float rear = flight.rearFactor(now);
+      lights.put("rearLightLeftIntensity", visual.rearLeft * rear);
+      lights.put("rearLightRightIntensity", visual.rearRight * rear);
+      lights.put("turnSignalLeftIntensity", 0);
+      lights.put("turnSignalRightIntensity", 0);
+    } else if (!startup.complete()) {
+      lights.put("frontLightIntensity", 0);
+      lights.put("internalLightIntensity", 0);
+      lights.put("rearLightLeftIntensity", startup.rear);
+      lights.put("rearLightRightIntensity", startup.rear);
+      lights.put("turnSignalLeftIntensity", startup.amber);
+      lights.put("turnSignalRightIntensity", startup.amber);
+    }
     frameVisual = new NavigationMarkerModel.VisualState(model, visual, lights);
   }
 
   private void advanceStartup() {
     if (paused || disposed || point == null) return;
-    if (startup.advance(System.nanoTime())) {
-      updateStartupVisual();
+    final long now = System.nanoTime();
+    if (flight.finished(now)) {
+      finishLanding();
+      return;
+    }
+    if (startup.advance(now) || flight.landing() || (startup.complete() && frameVisual != visual)) {
+      updateStartupVisual(now);
       if (renderer != null && lastSubmitted != null) submit(lastSubmitted.matrix);
     }
-    if (startup.running()) postOnAnimation(startupFrame);
+    if (startup.running() || flight.running(now, startup.takeoffElapsed(now))) postOnAnimation(startupFrame);
   }
 
   void refresh() {
@@ -317,6 +368,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
     float[] m = lastSubmitted.matrix;
     double heading = Math.toRadians(lastSubmitted.heading);
     double c = Math.cos(heading), s = Math.sin(heading);
+    double heightOffset = frameVisual.hover - visual.hover;
     double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY;
     double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
     for (float[] xBound : model.bodyBounds) {
@@ -324,7 +376,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
         for (float[] zBound : model.bodyBounds) {
           double x = c * xBound[0] - s * zBound[2];
           double y = -s * xBound[0] - c * zBound[2];
-          double z = yBound[1];
+          double z = yBound[1] + heightOffset;
           double w = m[3] * x + m[7] * y + m[11] * z + 1;
           if (w <= 0) continue;
           double screenX = displayAnchor.getX() + (m[0] * x + m[4] * y + m[8] * z) * cropSize / (2 * w);
@@ -346,7 +398,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
       double lateral = vertices.get(i), rear = vertices.get(i + 2);
       double x = c * lateral - s * rear;
       double y = -s * lateral - c * rear;
-      double z = vertices.get(i + 1);
+      double z = vertices.get(i + 1) + heightOffset;
       double w = m[3] * x + m[7] * y + m[11] * z + 1;
       if (w <= 0) continue;
       double screenX = displayAnchor.getX() + (m[0] * x + m[4] * y + m[8] * z) * half / w;
@@ -425,8 +477,6 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
 
   void dispose() {
     disposed = true;
-    startup.cancel();
-    removeCallbacks(startupFrame);
-    hideMarker();
+    finishLanding();
   }
 }

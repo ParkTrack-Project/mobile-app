@@ -40,7 +40,7 @@ final class NavigationMarkerModel {
   /** Immutable snapshot shared between the map and render threads. */
   static final class VisualState {
     final float[] values;
-    final float hover, radius, softness, pitch, roll, internal, rearLeft, rearRight,
+    final float hover, radius, softness, shadowOpacity, pitch, roll, front, internal, rearLeft, rearRight,
         turnLeft, turnRight;
 
     VisualState(NavigationMarkerModel model, VisualState previous, Map<?, ?> update) {
@@ -56,8 +56,10 @@ final class NavigationMarkerModel {
       hover = value(model, "hoverHeight");
       radius = value(model, "shadowRadius");
       softness = value(model, "shadowSoftness");
+      shadowOpacity = value(model, "shadowOpacity");
       pitch = value(model, "bodyPitch");
       roll = value(model, "bodyRoll");
+      front = value(model, "frontLightIntensity");
       internal = value(model, "internalLightIntensity");
       rearLeft = value(model, "rearLightLeftIntensity");
       rearRight = value(model, "rearLightRightIntensity");
