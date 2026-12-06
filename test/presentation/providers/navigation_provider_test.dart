@@ -20,6 +20,19 @@ void main() {
   late _Navigation navigation;
   late ProviderContainer container;
   late DateTime timestamp;
+  const departure = Point(latitude: 0.004, longitude: 0.001);
+
+  Future<void> start({Point? requestedOrigin, Point? initialPosition}) =>
+      navigation.startNavigation(
+        zoneId: 1,
+        route: _route,
+        initialPosition: initialPosition ?? _route.first,
+        requestedOrigin: requestedOrigin,
+        totalSeconds: 100,
+        totalMeters: 1112,
+        destLat: _route.last.latitude,
+        destLon: _route.last.longitude,
+      );
 
   setUp(() async {
     location = _Location();
@@ -31,17 +44,8 @@ void main() {
         navigationProvider.overrideWith(() => navigation),
       ],
     );
-    await container
-        .read(navigationProvider.notifier)
-        .startNavigation(
-          zoneId: 1,
-          route: _route,
-          initialPosition: _route.first,
-          totalSeconds: 100,
-          totalMeters: 1112,
-          destLat: _route.last.latitude,
-          destLon: _route.last.longitude,
-        );
+    container.read(navigationProvider.notifier);
+    await start();
   });
 
   tearDown(() async {
@@ -105,6 +109,36 @@ void main() {
     expect(container.read(navigationProvider), isNull);
   });
 
+  test(
+    'approaches a snapped departure and reroutes after joining the road',
+    () async {
+      await start(requestedOrigin: departure, initialPosition: departure);
+      final waiting = await fix(444);
+      expect(waiting.distanceToRouteStart, greaterThan(400));
+      expect(waiting.isOffRoute, isFalse);
+      expect(waiting.isSnapped, isFalse);
+      expect(waiting.lines.first.points.first, _route.first);
+      expect(waiting.nextTurn, isNull);
+      expect(navigation.requests, 0);
+
+      final joined = await fix(0);
+      expect(joined.isSnapped, isTrue);
+      expect(joined.distanceToRouteStart, isNull);
+      expect(joined.remainingMeters, lessThan(waiting.remainingMeters));
+      expect((await fix(70)).isRecalculating, isTrue);
+      expect(navigation.requests, 1);
+    },
+  );
+
+  test(
+    'a fix outside the approach corridor still triggers rerouting',
+    () async {
+      await start(requestedOrigin: departure, initialPosition: departure);
+      expect((await fix(520)).isRecalculating, isTrue);
+      expect(navigation.requests, 1);
+    },
+  );
+
   test('holds the last travel direction at a stop', () async {
     expect((await fix(0)).hasMoved, isFalse);
     final driving = await fix(0, speed: 12, bearing: 87);
@@ -160,7 +194,7 @@ void main() {
 }
 
 class _Location extends PreferredLocationService {
-  final positions = StreamController<Position>();
+  final positions = StreamController<Position>.broadcast();
 
   @override
   Stream<Position> watchCurrentPosition() => positions.stream;

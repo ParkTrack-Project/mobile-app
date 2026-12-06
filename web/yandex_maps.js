@@ -69,6 +69,24 @@
     });
   }
 
+  function lngLatPoint(coordinate) {
+    if (!Array.isArray(coordinate)) return null;
+    const [longitude, latitude] = coordinate;
+    return Number.isFinite(longitude) && Math.abs(longitude) <= 180 &&
+      Number.isFinite(latitude) && Math.abs(latitude) <= 90
+      ? [latitude, longitude] : null;
+  }
+
+  function drivingLine(geometry, provider) {
+    const points = geometry?.type === 'LineString' && Array.isArray(geometry.coordinates)
+      ? geometry.coordinates.map(lngLatPoint) : [];
+    if (points.length < 2 || points.includes(null) ||
+        !points.some(([lat, lon]) => lat !== points[0][0] || lon !== points[0][1])) {
+      throw new Error(`${provider}_invalid_geometry`);
+    }
+    return points;
+  }
+
   async function routeViaOsrm(fLat, fLon, tLat, tLon, signal) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), osrmRouteTimeoutMs);
@@ -84,33 +102,34 @@
           '?overview=full&geometries=geojson&steps=true',
         { signal: controller.signal }
       );
-      if (!response.ok) throw new Error(`osrm_route_http_${response.status}`);
-      const payload = await response.json();
-      const route =
-        payload && payload.code === 'Ok' && Array.isArray(payload.routes)
-          ? payload.routes[0]
-          : null;
-      const rawCoordinates =
-        route &&
-        route.geometry &&
-        Array.isArray(route.geometry.coordinates)
-          ? route.geometry.coordinates
-          : [];
-      const points = rawCoordinates
-        .filter(coordinate =>
-          Array.isArray(coordinate) &&
-          coordinate.length >= 2 &&
-          Number.isFinite(Number(coordinate[0])) &&
-          Number.isFinite(Number(coordinate[1]))
-        )
-        .map(coordinate => [Number(coordinate[1]), Number(coordinate[0])]);
-      if (points.length < 2) throw new Error('osrm_route_empty');
+      let payload;
+      try {
+        payload = await response.json();
+      } catch (error) {
+        throw new Error(`osrm_http_${response.status}_invalid_json`, { cause: error });
+      }
+      const route = Array.isArray(payload?.routes) ? payload.routes[0] : null;
+      const departure = payload?.waypoints?.[0];
+      const legs = Array.isArray(route?.legs) ? route.legs : [];
+      console.debug('[ParkTrackRoute] OSRM response', {
+        status: response.status, code: payload?.code,
+        vertices: route?.geometry?.coordinates?.length,
+        departureOffsetMeters: departure?.distance,
+        arrivalOffsetMeters: payload?.waypoints?.[1]?.distance,
+        steps: legs[0]?.steps?.length,
+      });
+      if (!response.ok || payload?.code !== 'Ok') {
+        const code = typeof payload?.code === 'string' ? payload.code : 'missing_code';
+        throw new Error(`osrm_http_${response.status}_${code}`);
+      }
+      const points = drivingLine(route?.geometry, 'osrm');
       return {
         points,
+        roadStart: lngLatPoint(departure?.location),
         duration: Number(route.duration) || 0,
         distance: Number(route.distance) || 0,
-        firstUTurnIndex: osrmFirstUTurnIndex(route.legs?.[0]?.steps, points),
-        maneuverPositions: osrmManeuverPositions(route.legs, points),
+        firstUTurnIndex: osrmFirstUTurnIndex(legs[0]?.steps, points),
+        maneuverPositions: osrmManeuverPositions(legs, points),
       };
     } finally {
       clearTimeout(timeout);
@@ -119,6 +138,7 @@
   }
 
   function osrmFirstUTurnIndex(steps, points) {
+    if (!Array.isArray(steps)) return null;
     // The departure step spans the route from the start to the first maneuver.
     const departure = steps?.[0];
     const maneuver = steps?.[1]?.maneuver;
@@ -143,7 +163,9 @@
     const positions = [];
     let index = 0;
     for (const leg of legs || []) {
-      for (const step of leg.steps || []) {
+      if (!Array.isArray(leg?.steps)) return positions;
+      for (const step of leg.steps) {
+        if (!step) return positions;
         const { maneuver, geometry } = step;
         const intersection = step.intersections?.[0];
         const choices = intersection?.entry;
@@ -168,7 +190,7 @@
           positions.push(index);
         }
         // Full overview and step geometries share the vertices at step joins.
-        if (!geometry?.coordinates?.length) return positions;
+        if (!Array.isArray(geometry?.coordinates) || !geometry.coordinates.length) return positions;
         index += geometry.coordinates.length - 1;
       }
     }
@@ -2042,6 +2064,9 @@
       }
     },
     async route(fLat, fLon, tLat, tLon, signal) {
+      if (!lngLatPoint([fLon, fLat]) || !lngLatPoint([tLon, tLat])) {
+        return JSON.stringify({ error: 'invalid_route_coordinates' });
+      }
       if (routerApiKey()) {
         try {
           const api = await withTimeout(loadRenderingApi(renderingLocale || 'ru_RU'),
@@ -2064,29 +2089,15 @@
             response && typeof response.toRoute === 'function'
               ? response.toRoute()
               : null;
-          const coordinates =
-            feature &&
-            feature.geometry &&
-            Array.isArray(feature.geometry.coordinates)
-              ? feature.geometry.coordinates
-              : [];
-          const points = coordinates
-            .filter(coordinate =>
-              Array.isArray(coordinate) &&
-              coordinate.length >= 2 &&
-              Number.isFinite(Number(coordinate[0])) &&
-              Number.isFinite(Number(coordinate[1]))
-            )
-            .map(coordinate => [Number(coordinate[1]), Number(coordinate[0])]);
-          if (points.length >= 2) {
-            const properties = feature.properties || {};
-            return JSON.stringify({
-              points,
-              duration: Number(properties.duration) || 0,
-              distance: Number(properties.length) || 0,
-            });
-          }
-          throw new Error('ymaps3_route_empty');
+          const points = drivingLine(feature?.geometry, 'ymaps3');
+          const properties = feature.properties || {};
+          console.debug('[ParkTrackRoute] Yandex v3 response', { vertices: points.length });
+          return JSON.stringify({
+            points,
+            roadStart: points[0],
+            duration: Number(properties.duration) || 0,
+            distance: Number(properties.length) || 0,
+          });
         } catch (error) {
           if (signal?.aborted) return '{}';
           console.warn('Yandex Maps v3 route failed, using OSRM:', error);
@@ -2097,7 +2108,7 @@
       } catch (error) {
         if (signal?.aborted) return '{}';
         console.error('OSRM route failed:', error);
-        return JSON.stringify({ points: [], duration: 0, distance: 0 });
+        return JSON.stringify({ error: error.message || 'osrm_route_failed' });
       }
     },
     async suggest(text, s, w, n, e) {
