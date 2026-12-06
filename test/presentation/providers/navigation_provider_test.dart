@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:mobile/core/localization/app_localizations.dart';
 import 'package:mobile/core/services/preferred_location_service.dart';
 import 'package:mobile/core/services/yandex_web_route.dart';
 import 'package:mobile/core/utils/nav_math.dart';
@@ -42,7 +41,6 @@ void main() {
           totalMeters: 1112,
           destLat: _route.last.latitude,
           destLon: _route.last.longitude,
-          s: AppStrings.en,
         );
   });
 
@@ -165,11 +163,7 @@ class _Location extends PreferredLocationService {
   final positions = StreamController<Position>();
 
   @override
-  Stream<Position> watchCurrentPosition({
-    LocationSettings? locationSettings,
-    bool preferNetworkInitialFix = false,
-    bool preferPreciseStream = false,
-  }) => positions.stream;
+  Stream<Position> watchCurrentPosition() => positions.stream;
 }
 
 class _Navigation extends NavigationNotifier {

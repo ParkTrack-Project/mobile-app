@@ -1,12 +1,10 @@
 import 'dart:async';
 import 'dart:math' show max, min;
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb, protected;
+import 'package:flutter/foundation.dart' show kIsWeb, protected;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
-import '../../core/localization/app_localizations.dart';
 import '../../core/services/yandex_web_route.dart';
 import 'app_providers.dart';
 
@@ -77,6 +75,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   StreamSubscription<Position>? _sub;
   Timer? _arrivalTimer;
   DrivingSession? _drivingSession;
+  YandexWebRouteCancellation? _webRouteCancellation;
 
   int _segmentIndex = 0;
   double _totalSeconds = 0;
@@ -89,6 +88,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   bool _snapped = false;
   bool _recalculating = false;
   DateTime? _retryAfter;
+  Point? _lastRerouteOrigin;
   Position? _headingOrigin;
   double? _course;
   Point? _lastPosition;
@@ -99,6 +99,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int? _cursorFixId;
   int? _firstUTurnIndex;
   bool? _firstUTurnRight;
+  List<double> _maneuverPositions = const [];
 
   @override
   NavigationData? build() {
@@ -110,6 +111,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required int zoneId,
     required List<Point> route,
     List<RouteTraffic> traffic = const [],
+    List<double> maneuverPositions = const [],
     int? firstUTurnIndex,
     bool? firstUTurnRight,
     required Point initialPosition,
@@ -117,7 +119,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required double totalMeters,
     required double destLat,
     required double destLon,
-    required AppStrings s,
   }) async {
     final generation = ++_navigationGeneration;
     _arrivalTimer?.cancel();
@@ -126,6 +127,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _sub = null;
     final session = _drivingSession;
     _drivingSession = null;
+    _webRouteCancellation?.cancel();
+    _webRouteCancellation = null;
     if (session != null) unawaited(session.close());
     await subscription?.cancel();
     if (generation != _navigationGeneration) return;
@@ -140,6 +143,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _forecastSpeedMps = 0;
     _recalculating = false;
     _retryAfter = null;
+    _lastRerouteOrigin = null;
     _setRoute(
       route,
       totalSeconds,
@@ -147,15 +151,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       traffic,
       firstUTurnIndex: firstUTurnIndex,
       firstUTurnRight: firstUTurnRight,
+      maneuverPositions: maneuverPositions,
     );
     _publishPosition(initialPosition);
 
     _sub = ref
         .read(preferredLocationServiceProvider)
-        .watchCurrentPosition(
-          locationSettings: _buildLocationSettings(s),
-          preferPreciseStream: true,
-        )
+        .watchCurrentPosition()
         .listen(_onPosition, onError: (_) {});
   }
 
@@ -172,26 +174,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _sub = null;
     _drivingSession?.close();
     _drivingSession = null;
+    _webRouteCancellation?.cancel();
+    _webRouteCancellation = null;
     _preparedRoute = null;
-  }
-
-  LocationSettings _buildLocationSettings(AppStrings s) {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return AndroidSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 0,
-        intervalDuration: const Duration(milliseconds: 500),
-        foregroundNotificationConfig: ForegroundNotificationConfig(
-          notificationTitle: s.appTitle,
-          notificationText: s.navigationActive,
-          enableWakeLock: true,
-        ),
-      );
-    }
-    return const LocationSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 0,
-    );
   }
 
   void _setRoute(
@@ -201,14 +186,17 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     List<RouteTraffic> traffic, {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
+    required List<double> maneuverPositions,
   }) {
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
+    _maneuverPositions = maneuverPositions;
     final prepared = PreparedRoute(
       points,
       traffic: traffic,
       firstUTurnIndex: firstUTurnIndex,
       firstUTurnRight: firstUTurnRight,
+      maneuverPositions: maneuverPositions,
     );
     _route = prepared.points;
     _preparedRoute = prepared;
@@ -226,10 +214,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
     List<Point>? equivalentGeometry,
+    List<double> maneuverPositions = const [],
   }) {
     final current = _lastPosition;
     if (!identical(state?.route, route) ||
-        (traffic.isEmpty && firstUTurnIndex == null) ||
+        (traffic.isEmpty &&
+            firstUTurnIndex == null &&
+            maneuverPositions.isEmpty) ||
         current == null) {
       return;
     }
@@ -242,11 +233,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _cursorForecast = null;
       _cursorFixId = null;
     }
+    if (maneuverPositions.isNotEmpty) _maneuverPositions = maneuverPositions;
     _preparedRoute = PreparedRoute(
       _route,
       traffic: traffic,
       firstUTurnIndex: _firstUTurnIndex,
       firstUTurnRight: _firstUTurnRight,
+      maneuverPositions: _maneuverPositions,
     );
     _publishPosition(current);
   }
@@ -279,9 +272,16 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _arrivalTimer = null;
 
     final retryAfter = _retryAfter;
+    final lastRerouteOrigin = _lastRerouteOrigin;
+    if (nav.isSnapped && !_recalculating) {
+      _lastRerouteOrigin = null;
+      _retryAfter = null;
+    }
     if (nav.isOffRoute &&
         !_recalculating &&
-        (retryAfter == null || !DateTime.now().isBefore(retryAfter))) {
+        (retryAfter == null || !DateTime.now().isBefore(retryAfter)) &&
+        (lastRerouteOrigin == null ||
+            navDistanceM(lastRerouteOrigin, current) >= 40)) {
       unawaited(_recalculate(current));
     }
   }
@@ -378,11 +378,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final generation = _navigationGeneration;
     final destination = _destination;
     if (destination == null) return;
+    _lastRerouteOrigin = from;
     _recalculating = true;
-    _publishPosition(from);
     try {
+      _publishPosition(from);
       final route = await requestRoute(from, destination);
       if (generation != _navigationGeneration) return;
+      if (state?.isSnapped ?? false) return;
       if (route == null || route.points.length < 2) {
         throw StateError('The routing service did not return a driving route');
       }
@@ -393,13 +395,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         route.traffic,
         firstUTurnIndex: route.firstUTurnIndex,
         firstUTurnRight: route.firstUTurnRight,
+        maneuverPositions: route.maneuverPositions,
       );
-      _retryAfter = null;
     } catch (_) {
-      if (generation != _navigationGeneration) return;
-      _retryAfter = DateTime.now().add(const Duration(seconds: 3));
+      // Keep the current route and wait for a new off-route fix to retry.
     } finally {
       if (generation == _navigationGeneration) {
+        _retryAfter = DateTime.now().add(const Duration(seconds: 5));
         _recalculating = false;
         _publishPosition(_lastPosition ?? from);
       }
@@ -409,12 +411,21 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   @protected
   Future<YandexRoute?> requestRoute(Point from, Point to) async {
     if (kIsWeb) {
-      return requestYandexWebRoute(
-        fromLatitude: from.latitude,
-        fromLongitude: from.longitude,
-        toLatitude: to.latitude,
-        toLongitude: to.longitude,
-      );
+      final cancellation = YandexWebRouteCancellation();
+      _webRouteCancellation = cancellation;
+      try {
+        return await requestYandexWebRoute(
+          fromLatitude: from.latitude,
+          fromLongitude: from.longitude,
+          toLatitude: to.latitude,
+          toLongitude: to.longitude,
+          cancellation: cancellation,
+        );
+      } finally {
+        if (identical(_webRouteCancellation, cancellation)) {
+          _webRouteCancellation = null;
+        }
+      }
     }
     final request = YandexDriving.requestRoutes(
       points: [

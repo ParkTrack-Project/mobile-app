@@ -136,6 +136,7 @@ class WebMapView extends StatefulWidget {
     this.navigationLongitude,
     this.navigationHeading,
     this.navigationHeadingUp = false,
+    this.navigationManeuverOpacity = 1,
     this.navigationLines = const [],
     this.navigationManeuvers = const [],
     this.navigationMotionPath = const [],
@@ -167,6 +168,7 @@ class WebMapView extends StatefulWidget {
   final double? navigationLongitude;
   final double? navigationHeading;
   final bool navigationHeadingUp;
+  final double navigationManeuverOpacity;
   final List<NavigationRouteLine> navigationLines;
   final List<RouteManeuverArrow> navigationManeuvers;
   final List<Point> navigationMotionPath;
@@ -205,6 +207,8 @@ class _WebMapViewState extends State<WebMapView> {
     ui_web.platformViewRegistry.registerViewFactory(_viewType, (_) {
       final element = web.HTMLDivElement()..id = _elementId;
       element.style
+        ..position = 'relative'
+        ..isolation = 'isolate'
         ..width = '100%'
         ..height = '100%'
         ..minWidth = '1px'
@@ -265,6 +269,8 @@ class _WebMapViewState extends State<WebMapView> {
         oldWidget.navigationLongitude != widget.navigationLongitude ||
         oldWidget.navigationHeading != widget.navigationHeading ||
         oldWidget.navigationHeadingUp != widget.navigationHeadingUp ||
+        oldWidget.navigationManeuverOpacity !=
+            widget.navigationManeuverOpacity ||
         !identical(oldWidget.navigationLines, widget.navigationLines) ||
         !identical(oldWidget.navigationManeuvers, widget.navigationManeuvers) ||
         !identical(
@@ -428,8 +434,18 @@ class _WebMapViewState extends State<WebMapView> {
       'zones': _zoneState(),
       'route': _routeState(),
       'previewLines': _routeLineState(widget.previewLines, dark: isDark),
+      'navigationMapStyle': {
+        'routeWidth': NavigationMapStyle.routeWidth,
+        'routeOutlineWidth': NavigationMapStyle.routeOutlineWidth,
+        'gradientLength': NavigationMapStyle.gradientLength,
+        'arrowOutlineWidth': NavigationMapStyle.arrowOutlineWidth,
+        'arrowFill': _cssColor(Color(NavigationMapStyle.arrowFill)),
+      },
       'previewFallbackColor': _cssColor(
         Color(RouteTraffic.unknown.colorFor(dark: isDark)),
+      ),
+      'previewFallbackOutline': _cssColor(
+        Color(RouteTraffic.unknown.outlineFor(dark: isDark)),
       ),
       ...position,
     };
@@ -484,10 +500,19 @@ class _WebMapViewState extends State<WebMapView> {
         {
           'id': maneuver.id,
           'primary': maneuver.primary,
-          'shaft': _mapCoordinates(maneuver.arrow.shaft),
-          'head': _mapCoordinates([
-            ...maneuver.arrow.head,
-            maneuver.arrow.head.first,
+          'fillColor': _cssColor(
+            const Color(
+              NavigationMapStyle.arrowFill,
+            ).withValues(alpha: widget.navigationManeuverOpacity),
+          ),
+          'outlineColor': _cssColor(
+            Color(
+              maneuver.arrow.traffic.outlineFor(dark: dark),
+            ).withValues(alpha: widget.navigationManeuverOpacity),
+          ),
+          'outline': _mapCoordinates([
+            ...maneuver.arrow.outline,
+            maneuver.arrow.outline.first,
           ]),
         },
     ],
@@ -579,8 +604,8 @@ class _WebMapViewState extends State<WebMapView> {
   }) => [
     for (final line in lines)
       [
-        line.startSegment,
         _cssColor(Color(line.traffic.colorFor(dark: dark))),
+        _cssColor(Color(line.traffic.outlineFor(dark: dark))),
         _mapCoordinates(line.points),
       ],
   ];
