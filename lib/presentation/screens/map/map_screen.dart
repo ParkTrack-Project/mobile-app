@@ -290,6 +290,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Point? _lastCameraTarget;
   double _currentZoom = 14;
   double _maneuverCameraZoom = 14;
+  bool _maneuversVisible = false;
   int get _maneuverZoomStep =>
       (_maneuverCameraZoom * _maneuverZoomStepsPerLevel).round();
   int _nativeManeuverGeometryGeneration = 0;
@@ -1152,14 +1153,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
     longitude: (point.longitude * 1000).roundToDouble() / 1000,
   );
 
-  double _maneuverOpacity(NavigationData? navigation, double viewportWidth) {
-    if (navigation == null) return 0;
+  bool _showManeuvers(NavigationData? navigation, double viewportWidth) {
+    if (navigation == null) return false;
     final latitude = (_lastCameraTarget ?? navigation.currentPosition).latitude;
     final groundSpan =
         viewportWidth *
         NavigationMapStyle.metersPerLogicalPixel(latitude, _maneuverCameraZoom);
-    return NavigationMapStyle.maneuverOpacity(
+    return _maneuversVisible = NavigationMapStyle.showManeuvers(
       groundSpan * _nativeManeuverScaleCorrection,
+      wasVisible: _maneuversVisible,
     );
   }
 
@@ -1177,16 +1179,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final padding = MediaQuery.paddingOf(context);
     final width = size.width - padding.horizontal;
     final height = size.height - padding.vertical;
+    final zoom = _maneuverCameraZoom;
     final nominalSpan =
-        width *
-        NavigationMapStyle.metersPerLogicalPixel(
-          target.latitude,
-          _maneuverCameraZoom,
-        );
+        width * NavigationMapStyle.metersPerLogicalPixel(target.latitude, zoom);
     // At very wide scales the two screen edges can wrap around the globe.
-    // Only measure when the projection could affect the fade.
-    if (nominalSpan < NavigationMapStyle.maneuverFadeStartMeters / 3 ||
-        nominalSpan > NavigationMapStyle.maneuverFadeEndMeters * 3) {
+    // Only measure when the projection could affect visibility.
+    if (nominalSpan < NavigationMapStyle.maneuverShowSpanMeters / 3 ||
+        nominalSpan > NavigationMapStyle.maneuverHideSpanMeters * 3) {
       return;
     }
     final dpr = MediaQuery.devicePixelRatioOf(context);
@@ -1197,15 +1196,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
         controller.getPoint(ScreenPoint(x: 0, y: midY)),
         controller.getPoint(ScreenPoint(x: width * dpr - 1, y: midY)),
       ]);
-      if (!mounted || controller != _mapController) return;
+      if (!mounted ||
+          controller != _mapController ||
+          zoom != _maneuverCameraZoom)
+        return;
       final navigation = ref.read(navigationProvider);
       final [left, right] = edges;
       if (navigation == null || left == null || right == null) return;
       final correction = navDistanceM(left, right) / nominalSpan;
       if (!correction.isFinite || correction <= 0) return;
-      final opacity = _maneuverOpacity(navigation, width);
       _nativeManeuverScaleCorrection = correction;
-      if (_maneuverOpacity(navigation, width) != opacity) {
+      final wasVisible = _maneuversVisible;
+      if (_showManeuvers(navigation, width) != wasVisible) {
         _dynamicMapRevision.value++;
       }
     } on PlatformException {
@@ -3014,6 +3016,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _navigationMotionPath = const [];
         _cachedManeuverInput = null;
         _cachedManeuvers = const [];
+        _maneuversVisible = false;
         setState(() {
           _routePolyline = null;
           _lastRequestedRoute = null;
@@ -3328,7 +3331,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
 
     List<MapObject> dynamicMapObjects() {
-      final maneuverOpacity = _maneuverOpacity(
+      final showManeuvers = _showManeuvers(
         navState,
         viewport.width - MediaQuery.paddingOf(context).horizontal,
       );
@@ -3347,7 +3350,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           : _deviceHeading ?? _validUserHeading(managedPosition) ?? 0;
       return <MapObject>[
         for (final maneuver
-            in maneuverOpacity > 0
+            in showManeuvers
                 ? _maneuverArrows(navState, viewport)
                 : const <RouteManeuverArrow>[])
           PolygonMapObject(
@@ -3360,12 +3363,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
               outerRing: LinearRing(points: maneuver.arrow.outline),
               innerRings: const [],
             ),
-            fillColor: const Color(
-              NavigationMapStyle.arrowFill,
-            ).withValues(alpha: maneuverOpacity),
-            strokeColor: Color(
-              maneuver.arrow.traffic.outlineFor(dark: isDark),
-            ).withValues(alpha: maneuverOpacity),
+            fillColor: const Color(NavigationMapStyle.arrowFill),
+            strokeColor: Color(maneuver.arrow.traffic.outlineFor(dark: isDark)),
             strokeWidth: NavigationMapStyle.arrowOutlineWidth,
             zIndex: maneuver.primary ? 35 : 33,
           ),
@@ -3455,9 +3454,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final mediaQuery = MediaQuery.of(context);
     final viewportHeight = mediaQuery.size.height - mediaQuery.padding.vertical;
     final viewportWidth = mediaQuery.size.width - mediaQuery.padding.horizontal;
-    final webManeuverOpacity = kIsWeb
-        ? _maneuverOpacity(navState, viewportWidth)
-        : 0.0;
+    final showWebManeuvers = kIsWeb && _showManeuvers(navState, viewportWidth);
     final maxDetailsPanelHeight = math.min(viewportHeight * 0.62, 470.0);
     final routePreviewVisible = routePreview != null && !isNavigating;
     final maxRoutePreviewPanelHeight = math.min(viewportHeight * 0.56, 390.0);
@@ -3547,7 +3544,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   previewLines: isNavigating ? const [] : _previewLines,
                   navigationLines: navState?.lines ?? const [],
                   navigationMotionPath: _navigationMotionPath,
-                  navigationManeuvers: webManeuverOpacity > 0
+                  navigationManeuvers: showWebManeuvers
                       ? _maneuverArrows(navState, viewport)
                       : const [],
                   navigationForecastPath:

@@ -52,19 +52,19 @@ abstract final class NavigationMapStyle {
   static const arrowHeadLength = routeWidth * 1.1;
   static const arrowOutlineWidth = routeWidth * 0.1;
   static const arrowFill = 0xffffffff;
-  static const maneuverFadeStartMeters = 3000.0;
-  static const maneuverFadeEndMeters = 5000.0;
+  static const arrowTurnRadius = routeWidth * 0.32;
+  static const preferredArrowLength = routeWidth * 3.5;
+  static const maximumArrowLength = routeWidth * 4;
+  static const maneuverShowSpanMeters = 2100.0;
+  static const maneuverHideSpanMeters = 2300.0;
 
   static double metersPerLogicalPixel(double latitude, double zoom) =>
       2 * pi * _kEarthRadius * cos(latitude * pi / 180) / (256 * pow(2, zoom));
 
-  static double maneuverOpacity(double horizontalGroundSpanMeters) {
-    final t =
-        ((horizontalGroundSpanMeters - maneuverFadeStartMeters) /
-                (maneuverFadeEndMeters - maneuverFadeStartMeters))
-            .clamp(0.0, 1.0);
-    return 1 - t * t * (3 - 2 * t);
-  }
+  static bool showManeuvers(double groundSpan, {required bool wasVisible}) =>
+      groundSpan.isFinite &&
+      groundSpan <=
+          (wasVisible ? maneuverHideSpanMeters : maneuverShowSpanMeters);
 }
 
 enum RouteTraffic {
@@ -547,7 +547,11 @@ class PreparedRoute {
 
     const width = NavigationMapStyle.routeWidth;
     const head = NavigationMapStyle.arrowHeadLength;
-    const radius = NavigationMapStyle.turnRadius;
+    const radius = NavigationMapStyle.arrowTurnRadius;
+    const tailRadius = NavigationMapStyle.arrowShaftWidth / 2;
+    const minimumIncoming = width * 0.4;
+    const preferredLength = NavigationMapStyle.preferredArrowLength;
+    const maximumLength = NavigationMapStyle.maximumArrowLength;
     final previousDistance = _distanceAt(previous);
     final nextDistance = _distanceAt(next);
     final center = _pointAtRemainingDistance(turn, index);
@@ -576,20 +580,32 @@ class PreparedRoute {
                         tangentProduct) /
                 2)
             .clamp(0.0, 1.0);
-    final incoming = (radius + width * (0.85 + bend * 0.75)) * metersPerPixel;
-    final start = min(previousDistance, turn + incoming);
-    if (start - turn < width * metersPerPixel) return null;
-
-    final shaft = width * (1 + bend * 0.5);
-    final firstTip = turn - (radius + shaft + head) * metersPerPixel;
-    final lastTip = max(nextDistance, turn - width * 8 * metersPerPixel);
+    final minimumStart = turn + minimumIncoming * metersPerPixel;
+    if (previousDistance < minimumStart) return null;
+    final preferredIncoming = width * (1 + bend * 0.2) - tailRadius;
+    final preferredStart = min(
+      previousDistance,
+      turn + preferredIncoming * metersPerPixel,
+    );
+    final supportLength = head + width * (0.32 + bend * 0.04) + radius;
+    final firstTip = turn - supportLength * metersPerPixel;
+    final lastTip = max(
+      nextDistance,
+      minimumStart - (maximumLength - tailRadius) * metersPerPixel,
+    );
     if (firstTip < lastTip) return null;
-    final step = width * 0.25 * metersPerPixel;
+    final step = width * 0.125 * metersPerPixel;
     for (var end = firstTip; ; end = max(lastTip, end - step)) {
-      // Reserve rounding before the usable outgoing shaft, including when a
-      // later part of the bend sets the first usable tangent.
-      final supportLength = head + shaft + radius;
-      final supportStart = end + supportLength * metersPerPixel;
+      final start = min(
+        preferredStart,
+        max(
+          minimumStart,
+          end + (preferredLength - tailRadius) * metersPerPixel,
+        ),
+      );
+      final supportStart = end == firstTip
+          ? turn
+          : end + supportLength * metersPerPixel;
       final support = _arc(supportStart, end, index);
       final tip = support.last;
       final departure = _segmentAtRemainingDistance(end, index);
@@ -618,6 +634,7 @@ class PreparedRoute {
             headLength: head,
             outlineWidth: NavigationMapStyle.arrowOutlineWidth,
             turnRadius: radius,
+            maximumLength: maximumLength,
           );
           if (silhouette != null) {
             return _LocatedManeuver(
