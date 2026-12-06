@@ -16,6 +16,18 @@ const amber = [1, 1, 0, 0, 0, 0];
 const rear = [0, 0, 1, 1, 0, 0];
 const ready = [0, 0, 1, 1, 1, 1];
 
+test('a hidden tab does not consume either startup flash', () => {
+  const startup = new NavigationMarkerStartup();
+  startup.firstVisibleFrame(100);
+  startup.pause(900);
+  assert.deepEqual(lights(startup.apply(9000, defaultVisualState)), off);
+  assert.equal(startup.nextVisualChange(9000), Infinity);
+  startup.resume(9100);
+  assert.deepEqual(lights(startup.apply(9300, defaultVisualState)), amber);
+  assert.deepEqual(lights(startup.apply(9633, defaultVisualState)), off);
+  assert.deepEqual(lights(startup.apply(9966, defaultVisualState)), amber);
+});
+
 test('overlay projection reproduces the rotated and tilted ground samples', () => {
   const ground = (x, y) => ({
     x: (0.2 + 0.27 * x + 0.11 * y) / (1 + 0.03 * x + 0.09 * y),
