@@ -72,7 +72,7 @@ void main() {
     expect(routes.first.traffic, [
       RouteTraffic.free,
       RouteTraffic.slow,
-      RouteTraffic.heavy,
+      RouteTraffic.severe,
     ]);
     expect(routes[1].firstUTurnIndex, 0);
     expect(routes[1].firstUTurnRight, isFalse);
@@ -93,7 +93,7 @@ void main() {
       RouteTraffic.free,
       RouteTraffic.slow,
       RouteTraffic.slow,
-      RouteTraffic.heavy,
+      RouteTraffic.severe,
     ]);
     expect(routes.last.firstUTurnIndex, isNull);
     expect(routes.last.traffic, isEmpty);

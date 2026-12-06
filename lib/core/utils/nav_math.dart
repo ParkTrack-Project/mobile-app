@@ -50,10 +50,13 @@ enum RouteTraffic {
   unknown(0xff526377),
   free(0xff23945a),
   slow(0xffe9b326),
-  heavy(0xffd74647);
+  heavy(0xffd74647),
+  severe(0xff854228);
 
   const RouteTraffic(this.argb);
   final int argb;
+
+  RouteTraffic get lineTraffic => this == severe ? heavy : this;
 
   int colorFor({required bool dark}) => switch ((this, dark)) {
     (unknown, false) => 0xff2672e9,
@@ -64,8 +67,12 @@ enum RouteTraffic {
     (slow, true) => 0xffffca4b,
     (heavy, false) => 0xfff03b44,
     (heavy, true) => 0xffff6265,
+    (severe, false) => 0xfff03b44,
+    (severe, true) => 0xffff6265,
   };
 }
+
+typedef RouteTrafficRun = ({double endRemainingMeters, RouteTraffic traffic});
 
 typedef CursorForecast = ({List<Point> path, Duration duration});
 typedef RouteManeuverArrow = ({int id, bool primary, ManeuverArrow arrow});
@@ -134,6 +141,7 @@ class PreparedRoute {
   final List<int> _trafficRunStarts;
   final Map<double, String> _outgoingStreetNames;
   late final Map<int, String> _streetNamesByTurn = _matchStreetNames();
+  late final List<RouteTrafficRun> trafficOverview = _buildTrafficOverview();
 
   Map<int, String> _matchStreetNames() {
     if (_outgoingStreetNames.isEmpty) return const {};
@@ -180,6 +188,21 @@ class PreparedRoute {
   bool get isValid => points.length >= 2;
   double get totalDistance =>
       _remainingAtPoint.isEmpty ? 0 : _remainingAtPoint.first;
+
+  List<RouteTrafficRun> _buildTrafficOverview() {
+    if (!isValid) return const [];
+    if (_traffic.isEmpty) {
+      return const [(endRemainingMeters: 0.0, traffic: RouteTraffic.unknown)];
+    }
+    return List.unmodifiable([
+      for (var edge = 0; edge < _traffic.length; edge++)
+        if (edge == _traffic.length - 1 || _traffic[edge] != _traffic[edge + 1])
+          (
+            endRemainingMeters: _remainingAtPoint[edge + 1],
+            traffic: _traffic[edge],
+          ),
+    ]);
+  }
 
   RouteMatch match(Point point, {int hintSegment = 0}) {
     if (!isValid) {
@@ -369,11 +392,13 @@ class PreparedRoute {
     var start = match.segment;
     var point = match.projectedPoint;
     while (start < points.length - 1) {
-      final traffic = _traffic.isEmpty ? RouteTraffic.unknown : _traffic[start];
+      final traffic = _traffic.isEmpty
+          ? RouteTraffic.unknown
+          : _traffic[start].lineTraffic;
       var end = points.length - 1;
       if (_traffic.isNotEmpty) {
         end = start + 1;
-        while (end < _traffic.length && _traffic[end] == traffic) {
+        while (end < _traffic.length && _traffic[end].lineTraffic == traffic) {
           end++;
         }
       }
@@ -513,7 +538,9 @@ class PreparedRoute {
     final starts = <int>[];
     var start = 0;
     for (var i = 0; i < traffic.length; i++) {
-      if (i > 0 && traffic[i] != traffic[i - 1]) start = i;
+      if (i > 0 && traffic[i].lineTraffic != traffic[i - 1].lineTraffic) {
+        start = i;
+      }
       starts.add(start);
     }
     return starts;
