@@ -608,8 +608,12 @@
         gl.viewport(0, 0, width, height);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         const zoom = map.zoom;
+        const relocatingProbes = !samplePoint && probes.length === samples.length;
         const updated = updateSamples(zoom);
-        if (updated) requestRender();
+        if (updated) {
+          requestRender();
+          if (relocatingProbes) return;
+        }
         if (probes.some(({element}) => !element.isConnected)) return;
         const screen = probes.map(({element}) => {
           const { left, top } = element.getBoundingClientRect();
