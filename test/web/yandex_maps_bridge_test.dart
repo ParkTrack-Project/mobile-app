@@ -30,7 +30,7 @@ void main() {
     );
     expect(
       bridge.indexOf('.setApikeys({ router: routerKey })'),
-      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon)')),
+      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon, signal)')),
     );
     expect(bridge, contains('points: [[fLon, fLat], [tLon, tLat]]'));
     expect(
