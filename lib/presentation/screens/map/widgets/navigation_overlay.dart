@@ -19,6 +19,7 @@ class NavigationTurnCard extends ConsumerWidget {
       turn: nav.nextTurn,
       isRecalculating: nav.isRecalculating,
       isOffRoute: nav.isOffRoute,
+      distanceToRouteStart: nav.distanceToRouteStart,
       hasArrived: nav.hasArrived,
     );
     if (nav.laneGuidance.isEmpty ||
@@ -113,12 +114,14 @@ class _TurnCard extends ConsumerWidget {
     required this.turn,
     required this.isRecalculating,
     required this.isOffRoute,
+    required this.distanceToRouteStart,
     required this.hasArrived,
   });
 
   final NavTurn? turn;
   final bool isRecalculating;
   final bool isOffRoute;
+  final double? distanceToRouteStart;
   final bool hasArrived;
 
   @override
@@ -127,6 +130,7 @@ class _TurnCard extends ConsumerWidget {
     final recalculating = !hasArrived && isRecalculating;
     final routeUnavailable = !hasArrived && isOffRoute;
     final warning = recalculating || routeUnavailable;
+    final approachDistance = distanceToRouteStart;
     final direction = hasArrived
         ? TurnDirection.arrive
         : turn?.direction ?? TurnDirection.straight;
@@ -134,11 +138,14 @@ class _TurnCard extends ConsumerWidget {
         ? s.recalculating
         : routeUnavailable
         ? s.errorCreatingRoute
+        : approachDistance != null
+        ? s.approachRouteStart
         : _turnLabel(direction, s);
     final currentTurn = turn;
-    final distance = hasArrived || warning || currentTurn == null
+    final meters = approachDistance ?? currentTurn?.distanceMeters;
+    final distance = hasArrived || warning || meters == null
         ? null
-        : formatNavDistance(currentTurn.distanceMeters, s);
+        : formatNavDistance(meters, s);
     final streetName = distance == null ? null : currentTurn?.streetName;
 
     return Semantics(
@@ -159,6 +166,8 @@ class _TurnCard extends ConsumerWidget {
               Icon(
                 warning
                     ? Icons.warning_rounded
+                    : approachDistance != null
+                    ? Icons.near_me_outlined
                     : _turnIcon(
                         direction,
                         uTurnRight: currentTurn?.uTurnRight ?? false,
@@ -198,7 +207,9 @@ class _TurnCard extends ConsumerWidget {
                       ),
                   ],
                 ),
-              if (warning || direction == TurnDirection.arrive)
+              if (warning ||
+                  approachDistance != null ||
+                  direction == TurnDirection.arrive)
                 Text(
                   label,
                   style: const TextStyle(

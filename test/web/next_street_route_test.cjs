@@ -22,7 +22,7 @@ test('OSRM forwards names on the outgoing step and omits unnamed turns', async (
       fetch: async () => ({ ok: true, json: async () => ({
         code: 'Ok',
         routes: [{
-          geometry: { coordinates },
+          geometry: { type: 'LineString', coordinates },
           legs: [{ steps: [
             step(0, 'depart', 'Incoming Street'),
             step(1, 'off ramp', 'Exit Road'),
@@ -40,4 +40,25 @@ test('OSRM forwards names on the outgoing step and omits unnamed turns', async (
     [1, 'Exit Road'],
     [3, 'Market Street'],
   ]);
+});
+
+test('OSRM preserves the snapped departure and checks the status inside HTTP 200', async () => {
+  const window = {};
+  let payload = {
+    code: 'Ok',
+    routes: [{ geometry: { type: 'LineString', coordinates: [[34.39, 61.79], [34.38, 61.78]] } }],
+    waypoints: [{ location: [34.39, 61.79], distance: 445 }],
+  };
+  vm.runInNewContext(
+    fs.readFileSync(path.join(__dirname, '../../web/yandex_maps.js'), 'utf8'),
+    {
+      window, AbortController, clearTimeout, setTimeout,
+      document: { querySelector: () => null },
+      fetch: async () => ({ ok: true, status: 200, json: async () => payload }),
+    },
+  );
+  const route = () => window.parkTrackYandexMaps.route(61.795, 34.387, 61.78, 34.38).then(JSON.parse);
+  assert.deepEqual((await route()).roadStart, [61.79, 34.39]);
+  payload = { code: 'NoRoute' };
+  assert.deepEqual(await route(), { error: 'osrm_http_200_NoRoute' });
 });

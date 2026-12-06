@@ -14,12 +14,16 @@ class YandexRoute {
     this.outgoingStreetNames = const {},
     this.routeLaneSigns = const [],
     this.signalTopology = const [],
+    this.requestedOrigin,
   });
 
   final List<Point> points;
   final double durationSeconds;
   final double distanceMeters;
   final List<RouteTraffic> traffic;
+
+  /// Input to a Web router whose snapped departure agrees with the geometry.
+  final Point? requestedOrigin;
 
   /// Route start or interior vertex of the first maneuver when it is a U-turn.
   final int? firstUTurnIndex;

@@ -2863,10 +2863,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }) async {
     if (!mounted || _navBuilding) return;
     if (kIsWeb) _webMapController.requestHeading();
+    final previewAtStart = ref.read(routingProvider);
     setState(() => _navBuilding = true);
     try {
       final origin = await _routingOrigin(requireLocation: true);
-      if (!mounted || origin == null) return;
+      if (!mounted ||
+          origin == null ||
+          (kIsWeb && !identical(ref.read(routingProvider), previewAtStart))) {
+        return;
+      }
       final target = Point(latitude: toLat, longitude: toLon);
       var route = _routePolyline;
       var totalSeconds = _routeDurationSeconds;
@@ -2880,7 +2885,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
       if (route == null || route.length < 2) {
         final geometry = await _requestRouteGeometry(origin, target);
-        if (!mounted) return;
+        if (!mounted ||
+            (kIsWeb && !identical(ref.read(routingProvider), previewAtStart))) {
+          return;
+        }
         if (geometry == null) {
           throw StateError('The routing service returned no driving route');
         }
@@ -2905,6 +2913,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
         await subscription?.cancel();
         if (!mounted) return;
       }
+      final position = _userPosition;
+      final latest = kIsWeb &&
+              position != null &&
+              isUserPositionFresh(position, DateTime.now())
+          ? position
+          : null;
       final notifier = ref.read(navigationProvider.notifier);
       await notifier.startNavigation(
         zoneId: zoneId,
@@ -2912,7 +2926,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
         traffic: traffic,
         firstUTurnIndex: metadata?.firstUTurnIndex,
         firstUTurnRight: metadata?.firstUTurnRight,
-        initialPosition: origin,
+        initialPosition: latest == null
+            ? origin
+            : Point(latitude: latest.latitude, longitude: latest.longitude),
+        initialFixAt: latest?.timestamp,
+        requestedOrigin: metadata?.requestedOrigin,
         totalSeconds: totalSeconds,
         totalMeters: totalMeters,
         destLat: toLat,

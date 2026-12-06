@@ -33,12 +33,8 @@ void main() {
       lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon, signal)')),
     );
     expect(bridge, contains('points: [[fLon, fLat], [tLon, tLat]]'));
-    expect(
-      bridge,
-      contains(
-        '.map(coordinate => [Number(coordinate[1]), Number(coordinate[0])])',
-      ),
-    );
+    expect(bridge, contains('const [longitude, latitude] = coordinate;'));
+    expect(bridge, contains('? [latitude, longitude] : null'));
     expect(bridge, contains('duration: Number(properties.duration) || 0'));
     expect(bridge, contains('distance: Number(properties.length) || 0'));
     expect(bridge, contains('async function routeViaOsrm('));
@@ -47,7 +43,7 @@ void main() {
       contains('https://router.project-osrm.org/route/v1/driving/'),
     );
     expect(bridge, contains('const osrmRouteTimeoutMs = 30000'));
-    expect(bridge, contains("payload.code === 'Ok'"));
+    expect(bridge, contains("payload?.code !== 'Ok'"));
     expect(
       bridge,
       contains("'?overview=full&geometries=geojson&steps=true'"),
@@ -190,7 +186,7 @@ void main() {
     expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.24'));
+    expect(indexHtml, contains('yandex_maps.js?v=3.25'));
   });
 
   test('updates moving markers without rebuilding parking zones', () {

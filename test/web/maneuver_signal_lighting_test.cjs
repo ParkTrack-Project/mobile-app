@@ -53,7 +53,7 @@ test('OSRM reports an intermediate legal right turn absent from the instructions
       document: { querySelector: () => null },
       fetch: async () => ({ ok: true, json: async () => ({
         code: 'Ok',
-        routes: [{ geometry: { coordinates }, legs: [{ steps }] }],
+        routes: [{ geometry: { type: 'LineString', coordinates }, legs: [{ steps }] }],
       }) }),
     },
   );

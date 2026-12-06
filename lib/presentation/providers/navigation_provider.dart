@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' show max, min;
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb, protected;
+    show debugPrint, TargetPlatform, defaultTargetPlatform, kIsWeb, protected;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
@@ -24,6 +24,7 @@ class NavigationData {
   final List<NavigationLane> laneGuidance;
   final bool isOffRoute;
   final bool isRecalculating;
+  final double? distanceToRouteStart;
   final Point currentPosition;
   final double heading;
   final bool hasMoved;
@@ -61,6 +62,7 @@ class NavigationData {
     this.laneGuidance = const [],
     this.isOffRoute = false,
     this.isRecalculating = false,
+    this.distanceToRouteStart,
   });
 
   bool get hasArrived => isNearDestination && remainingMeters < 30;
@@ -86,6 +88,8 @@ class NavigationData {
 }
 
 class NavigationNotifier extends Notifier<NavigationData?> {
+  static const _offRouteMeters = 60.0;
+
   StreamSubscription<Position>? _sub;
   Timer? _arrivalTimer;
   Timer? _lightingFixExpiry;
@@ -99,6 +103,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   double _totalMeters = 0;
   List<Point> _route = [];
   PreparedRoute? _preparedRoute;
+  PreparedRoute? _departureApproach;
   Point? _destination;
   int _zoneId = 0;
   int _navigationGeneration = 0;
@@ -136,6 +141,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
     required Point initialPosition,
+    DateTime? initialFixAt,
+    Point? requestedOrigin,
     required double totalSeconds,
     required double totalMeters,
     required double destLat,
@@ -166,7 +173,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _headingOrigin = null;
     _course = null;
     _lastPosition = initialPosition;
-    _lastFixAt = null;
+    _lastFixAt = initialFixAt;
     _speedKmh = 0;
     _forecastSpeedMps = 0;
     _recalculating = false;
@@ -182,16 +189,39 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       outgoingStreetNames: outgoingStreetNames,
       routeLaneSigns: routeLaneSigns,
       signalTopology: signalTopology,
+      requestedOrigin: requestedOrigin,
     );
     _publishPosition(initialPosition);
+    if (kIsWeb) {
+      debugPrint(
+        '[ParkTrackRoute] start: vertices=${route.length}, '
+        'namedManeuvers=${outgoingStreetNames.length}, trafficEdges=${traffic.length}, '
+        'providerDeparture=${requestedOrigin != null}, '
+        'fixAgeMs=${initialFixAt == null ? null : DateTime.now().difference(initialFixAt).inMilliseconds}',
+      );
+    }
 
+    String? lastLocationError;
     _sub = ref
         .read(preferredLocationServiceProvider)
         .watchCurrentPosition(
           locationSettings: _buildLocationSettings(s),
           preferPreciseStream: true,
         )
-        .listen(_onPosition, onError: (_) {});
+        .listen(
+          _onPosition,
+          onError: (Object error) {
+            if (kIsWeb && lastLocationError != error.toString()) {
+              lastLocationError = error.toString();
+              debugPrint(
+                '[ParkTrackRoute] location stream: $lastLocationError',
+              );
+            }
+          },
+        );
+    if (initialFixAt != null && state?.isOffRoute == true) {
+      unawaited(_recalculate(initialPosition));
+    }
   }
 
   void stop() {
@@ -213,6 +243,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _webRouteCancellation?.cancel();
     _webRouteCancellation = null;
     _preparedRoute = null;
+    _departureApproach = null;
     _routeLaneSigns = const [];
     _laneIndex = null;
     _signalTracker = null;
@@ -248,6 +279,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required Map<double, String> outgoingStreetNames,
     required List<RouteLaneSign> routeLaneSigns,
     required List<dynamic> signalTopology,
+    Point? requestedOrigin,
   }) {
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
@@ -267,6 +299,12 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         ? buildManeuverSignalTracker(prepared, signalTopology)
         : null;
     _signalCommand = null;
+    _departureApproach =
+        requestedOrigin != null &&
+            prepared.isValid &&
+            navDistanceM(requestedOrigin, points.first) > 40
+        ? PreparedRoute([requestedOrigin, points.first])
+        : null;
     _totalMeters = meters > 0 ? meters : prepared.totalDistance;
     _totalSeconds = seconds > 0 ? seconds : _totalMeters / 10;
     _segmentIndex = 0;
@@ -288,7 +326,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (!identical(state?.route, route) ||
         (traffic.isEmpty &&
             firstUTurnIndex == null &&
-            outgoingStreetNames == null && routeLaneSigns == null) ||
+            outgoingStreetNames == null &&
+            routeLaneSigns == null) ||
         current == null) {
       return;
     }
@@ -441,10 +480,34 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   }) {
     final prepared = _preparedRoute;
     if (prepared == null || !prepared.isValid) return;
-    final match = prepared.match(point, hintSegment: _segmentIndex);
-    _segmentIndex = match.segment;
-    final offset = match.distanceFromRoute;
+    final observedMatch = prepared.match(point, hintSegment: _segmentIndex);
+    final offset = observedMatch.distanceFromRoute;
     _snapped = _snapped ? offset <= 40 : offset <= 30;
+    final approach = _departureApproach;
+    if (approach != null &&
+        (_snapped ||
+            approach.match(point).distanceFromRoute > _offRouteMeters)) {
+      _departureApproach = null;
+    }
+    final approaching = _departureApproach != null;
+    // The departure corridor only classifies fixes before the driver joins.
+    // Keep the GPS marker honest and leave the driving route untrimmed.
+    final match = approaching
+        ? prepared.match(prepared.points.first)
+        : observedMatch;
+    _segmentIndex = match.segment;
+    final offRoute = !approaching && offset > _offRouteMeters;
+    if (kIsWeb &&
+        (!fromFix ||
+            state?.isSnapped != _snapped ||
+            state?.isOffRoute != offRoute ||
+            (state?.distanceToRouteStart != null) != approaching)) {
+      debugPrint(
+        '[ParkTrackRoute] match: offsetM=${offset.round()}, '
+        'segment=${observedMatch.segment}, snapped=$_snapped, '
+        'approaching=$approaching, offRoute=$offRoute',
+      );
+    }
     final remaining = prepared.remainingDistance(match);
     final fraction = prepared.totalDistance > 0
         ? remaining / prepared.totalDistance
@@ -465,7 +528,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           : null;
     }
 
-    final nextTurn = prepared.nextTurn(match);
+    final nextTurn = approaching ? null : prepared.nextTurn(match);
     final lanes = nextTurn != null && _snapped && !_recalculating
         ? _laneIndex?.forTurn(remaining, nextTurn.distanceMeters)
         : null;
@@ -494,7 +557,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
             (!_hasTravelBearing(signalSample) || headingError.abs() <= 55),
       );
     }
-    final signal = _recalculating ? null : _signalCommand;
+    final signal = _recalculating || approaching ? null : _signalCommand;
     state = NavigationData(
       zoneId: _zoneId,
       route: _route,
@@ -518,11 +581,15 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       heading: _course ?? 0,
       hasMoved: _course != null,
       isSnapped: _snapped,
-      isNearDestination: navDistanceM(point, prepared.points.last) < 30,
+      isNearDestination:
+          !approaching && navDistanceM(point, prepared.points.last) < 30,
       nextTurn: nextTurn,
       laneGuidance: lanes ?? const [],
-      isOffRoute: offset > 60,
+      isOffRoute: offRoute,
       isRecalculating: _recalculating,
+      distanceToRouteStart: approaching
+          ? navDistanceM(point, prepared.points.first)
+          : null,
     );
   }
 
@@ -534,6 +601,11 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _recalculating = true;
     try {
       _publishPosition(from);
+      if (kIsWeb) {
+        debugPrint(
+          '[ParkTrackRoute] reroute: fix is outside the driving route',
+        );
+      }
       final route = await requestRoute(from, destination);
       if (generation != _navigationGeneration) return;
       if (state?.isSnapped ?? false) return;
@@ -550,9 +622,19 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         outgoingStreetNames: route.outgoingStreetNames,
         routeLaneSigns: route.routeLaneSigns,
         signalTopology: route.signalTopology,
+        requestedOrigin: route.requestedOrigin,
       );
-    } catch (_) {
+      if (kIsWeb) {
+        debugPrint(
+          '[ParkTrackRoute] reroute accepted: vertices=${route.points.length}, '
+          'namedManeuvers=${route.outgoingStreetNames.length}, trafficEdges=${route.traffic.length}',
+        );
+      }
+    } catch (error, stackTrace) {
       // Keep the current route and wait for a new off-route fix to retry.
+      if (kIsWeb && generation == _navigationGeneration) {
+        debugPrint('[ParkTrackRoute] reroute failed: $error\n$stackTrace');
+      }
     } finally {
       if (generation == _navigationGeneration) {
         _retryAfter = DateTime.now().add(const Duration(seconds: 5));

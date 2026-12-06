@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
+  String get approachRouteStart => identical(this, ru)
+      ? 'Доберитесь до начала маршрута'
+      : 'Go to the start of the route';
   String get navigationHeadingUp =>
       identical(this, ru) ? 'Следование по курсу' : 'Heading-up follow';
   String get navigationNorthUp =>
