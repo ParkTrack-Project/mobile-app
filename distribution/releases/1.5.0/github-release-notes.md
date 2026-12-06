@@ -27,3 +27,5 @@ ParkTrack 1.5.0 improves in-app driving navigation and makes routes easier to re
 ## Web/PWA
 
 - OSRM draws map arrows where a maneuver has a legal alternative and shows an explicit first U-turn when available. Routes without segment traffic data use the default color.
+- Maneuver arrows reserve enough space beyond the turn for a straight outgoing shaft and a full-size arrowhead. Arrows hide at scales where the available road is too short.
+- Web loads the legacy Yandex SDK only for services that need it and sends fewer redundant route and maneuver updates.
