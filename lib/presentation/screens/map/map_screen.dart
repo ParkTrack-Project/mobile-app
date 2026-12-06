@@ -1232,10 +1232,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     final tilt = _adaptiveTiltAngle(nav, margins);
     if (kIsWeb) {
+      final departureDistance = nav.distanceToRouteStart;
       _webMapController.follow(
         target.latitude,
         target.longitude,
-        zoom,
+        departureDistance == null
+            ? zoom
+            : navigationDepartureZoom(
+                normalZoom: zoom,
+                latitude: target.latitude,
+                distanceMeters: departureDistance,
+                viewportShortSide: MediaQuery.sizeOf(context).shortestSide,
+              ),
         heading,
         tilt: tilt,
         top: margins.top,
