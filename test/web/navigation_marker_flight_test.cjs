@@ -1,0 +1,48 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+require('../../web/navigation_marker_geometry.js');
+const {
+  defaultVisualState,
+  NavigationMarkerFlight,
+  NavigationMarkerStartup,
+} = globalThis.parkTrackMarkerGeometry;
+
+test('takeoff starts with the original front-light boundary and does not restart', () => {
+  const startup = new NavigationMarkerStartup();
+  const flight = new NavigationMarkerFlight();
+  const frame = (now) => flight.apply(
+    now, startup.takeoffElapsed(now), startup.apply(now, defaultVisualState));
+  assert.equal(frame(100).hoverHeight, 0);
+  startup.firstVisibleFrame(1000);
+  assert.equal(frame(4031).frontLightIntensity, 0);
+  assert.equal(frame(4032).frontLightIntensity, 1);
+  assert.equal(frame(4032).hoverHeight, 0);
+  assert.equal(frame(4032 + 325).hoverHeight, defaultVisualState.hoverHeight / 2);
+  assert.equal(frame(4032 + 650).hoverHeight, defaultVisualState.hoverHeight);
+  assert.equal(frame(10_000), defaultVisualState);
+});
+
+test('landing interrupts takeoff smoothly and shuts down lights in order', () => {
+  const flight = new NavigationMarkerFlight();
+  assert.equal(flight.land(1000, -1), false);
+  assert.equal(flight.land(1000, 325), true);
+  assert.equal(flight.land(1050, 500), false);
+  const frame = (now) => flight.apply(now, 2000, defaultVisualState);
+  assert.equal(frame(1000).hoverHeight, defaultVisualState.hoverHeight / 2);
+  assert.equal(frame(1300).hoverHeight, defaultVisualState.hoverHeight / 4);
+  assert.equal(frame(1000).turnSignalLeftIntensity, 0);
+  assert.equal(frame(1599).frontLightIntensity, 1);
+  assert.equal(frame(1600).frontLightIntensity, 0);
+  assert.equal(frame(1600).internalLightIntensity, 0);
+  assert.equal(frame(1700).rearLightLeftIntensity, .5);
+  assert.equal(frame(1800).rearLightRightIntensity, 0);
+  assert.equal(flight.finished(1799), false);
+  assert.equal(flight.finished(1800), true);
+  assert.ok(frame(1300).shadowRadius < defaultVisualState.shadowRadius);
+  assert.ok(frame(1300).shadowSoftness < defaultVisualState.shadowSoftness);
+  assert.ok(frame(1300).shadowOpacity > defaultVisualState.shadowOpacity);
+  flight.cancel();
+  assert.equal(flight.finished(2000), false);
+});

@@ -2,7 +2,8 @@
 (() => {
   'use strict';
 
-  const { config, defaultVisualState, visualState, model, markerLength, NavigationMarkerStartup } =
+  const { config, defaultVisualState, visualState, model, markerLength,
+    NavigationMarkerStartup, NavigationMarkerFlight } =
     globalThis.parkTrackMarkerGeometry;
 
   function createProgram(gl, vertex, fragment) {
@@ -122,10 +123,10 @@
           float falloff = exp(-1.32*travel) * (1.0-smoothstep(.41, 1.0, travel));
           color = mix(vec3(.85, .96, .91), vec3(.99, 1.0, .99), center);
           alpha *= coverage * smoothstep(0.0,.10,travel) * falloff * mix(.44,.93,center) /
-            (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
+            max(.75, 1.0 + 2.0*(uHover-${config.clearance}));
         } else if (uKind == 3.0) {
           alpha *= lampPower * ${rearSpillOpacity} * exp(-2.2*r*r) *
-            (1.0-smoothstep(.35, 1.0, r)) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
+            (1.0-smoothstep(.35, 1.0, r)) / max(.75, 1.0 + 2.0*(uHover-${config.clearance}));
         } else if (uKind == 4.0) {
           alpha *= .5 * lampPower * pow(max(0.0, 1.0-abs(vUv.x)), 1.55) * sin(3.14159*vUv.y);
         } else {
@@ -299,9 +300,13 @@
       Math.min(height, Math.ceil(top)+1)-bottom];
   }
 
-  function bodyIsVisible(matrix, x, y, scale, heading, north, width, height) {
+  function bodyIsVisible(matrix, x, y, scale, heading, north, width, height, hover = config.clearance) {
     const { bodyBounds, bodyPositions } = model();
-    const rect = markerRect(bodyBounds, matrix, x, y, scale, heading, north, width, height);
+    const heightOffset = hover - config.clearance;
+    const { min, max } = bodyBounds;
+    const bounds = { min: [min[0], min[1] + heightOffset, min[2]],
+      max: [max[0], max[1] + heightOffset, max[2]] };
+    const rect = markerRect(bounds, matrix, x, y, scale, heading, north, width, height);
     if (rect && (rect[2] <= 0 || rect[3] <= 0)) return false;
     const c = Math.cos(heading), s = Math.sin(heading);
     // Test the actual mesh at viewport edges, where an empty corner of the
@@ -310,7 +315,7 @@
       const side = bodyPositions[i], rear = bodyPositions[i + 2];
       const wx = x + scale * (c*side - s*rear);
       const wy = y + scale * north * (-s*side - c*rear);
-      const wz = scale * bodyPositions[i + 1];
+      const wz = scale * (bodyPositions[i + 1] + heightOffset);
       const w = matrix[3]*wx + matrix[7]*wy + matrix[11]*wz + matrix[15];
       const px = matrix[0]*wx + matrix[4]*wy + matrix[8]*wz + matrix[12];
       const py = matrix[1]*wx + matrix[5]*wy + matrix[9]*wz + matrix[13];
@@ -448,6 +453,7 @@
 
   function createLayer(api, map, startup) {
     startup ??= new NavigationMarkerStartup();
+    const flight = new NavigationMarkerFlight();
     const { projection } = map;
     const period = 2 * (projection.toWorldCoordinates([90, 0]).x -
       projection.toWorldCoordinates([-90, 0]).x);
@@ -460,6 +466,7 @@
     let fromHeading = 0;
     let started = 0;
     let startupWakeup = null;
+    let landingCompleted;
     const turnMs = 150;
     function displayedHeading(now) {
       const t = Math.min(1, Math.max(0, (now - started) / turnMs));
@@ -475,6 +482,13 @@
         else startupWakeup = requestAnimationFrame(tick);
       };
       startupWakeup = requestAnimationFrame(tick);
+    }
+
+    function finishLanding() {
+      point = undefined;
+      const finished = landingCompleted;
+      landingCompleted = undefined;
+      if (finished) queueMicrotask(finished);
     }
 
     class VectorLayer {
@@ -537,17 +551,20 @@
           gl.clearColor(0, 0, 0, 0);
           gl.clearDepth(1);
           gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          const now = performance.now();
+          if (flight.finished(now)) finishLanding();
           if (point && !document.hidden) {
             this.mesh ??= new MarkerMesh(gl);
             this.coverage ??= new MarkerCoverage(gl);
             const zoom = map.zoom;
             const scale = markerLength(zoom) * period / (256 * 2**zoom);
-            const now = performance.now();
             const angle = displayedHeading(now) * Math.PI / 180;
+            const takeoffElapsed = startup.takeoffElapsed(now);
+            const lightVisual = flight.landing ? visual : startup.apply(now, visual);
+            this.mesh.state = flight.apply(now, takeoffElapsed, lightVisual);
             const firstOnScreen = startup.waitingForVisibility && worlds.some(({ lookAt, viewProjMatrix }) =>
               bodyIsVisible(viewProjMatrix, point.x - lookAt.x, point.y - lookAt.y,
-                scale, angle, northSign, width, height));
-            this.mesh.state = startup.apply(now, visual);
+                scale, angle, northSign, width, height, this.mesh.state.hoverHeight));
             for (const { lookAt, viewProjMatrix } of worlds) {
               this.coverage.draw(this.framebuffer, width, height, this.mesh, viewProjMatrix,
                 point.x - lookAt.x, point.y - lookAt.y,
@@ -555,8 +572,11 @@
             }
             if (firstOnScreen) startup.firstVisibleFrame(performance.now());
             const nextLightingFrame = startup.nextVisualChange(now);
-            if (now < started + turnMs || nextLightingFrame === now) this.requestRender();
-            else watchStartup(nextLightingFrame);
+            if (now < started + turnMs || nextLightingFrame === now || flight.running(now, takeoffElapsed)) {
+              this.requestRender();
+            } else {
+              watchStartup(nextLightingFrame);
+            }
           }
         } finally {
           this.vao?.bindVertexArrayOES(oldVao);
@@ -580,6 +600,7 @@
 
     const requestVisibleRender = () => {
       if (!document.hidden) instance?.requestRender();
+      else if (flight.landing) finishLanding();
     };
     const layer = new api.YMapLayer({
       id: 'parktrack-navigation-model',
@@ -608,8 +629,20 @@
         visual = visualState(visual, update);
         instance?.requestRender();
       },
+      beginLanding(completed) {
+        if (!point || !instance || document.hidden || startup.running) return false;
+        const now = performance.now();
+        if (!flight.land(now, startup.takeoffElapsed(now))) return false;
+        landingCompleted = completed;
+        if (startupWakeup !== null) cancelAnimationFrame(startupWakeup);
+        startupWakeup = null;
+        instance.requestRender();
+        return true;
+      },
       destroy() {
         point = undefined;
+        flight.cancel();
+        landingCompleted = undefined;
         if (startupWakeup !== null) cancelAnimationFrame(startupWakeup);
         startupWakeup = null;
         document.removeEventListener('visibilitychange', requestVisibleRender);

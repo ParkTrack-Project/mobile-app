@@ -33,6 +33,7 @@ class YandexMap extends StatefulWidget {
     this.liveMapObjectsListenable,
     this.liveMapObjectsBuilder,
     this.androidNavigationMarker,
+    this.androidNavigationHandoffObjects = const [],
     this.tiltGesturesEnabled = true,
     this.zoomGesturesEnabled = true,
     this.rotateGesturesEnabled = true,
@@ -73,8 +74,11 @@ class YandexMap extends StatefulWidget {
   final List<MapObject> Function()? liveMapObjectsBuilder;
 
   /// Samples ParkTrack's Android overlay pose on live map updates.
-  /// A null pose hides the overlay.
+  /// A null pose ends navigation and gives the overlay time to land.
   final AndroidNavigationMarker? Function()? androidNavigationMarker;
+
+  /// Live location symbols to reveal after the Android overlay lands.
+  final List<MapObjectId> androidNavigationHandoffObjects;
 
   /// Enable tilt gestures, such as parallel pan with two fingers.
   final bool tiltGesturesEnabled;
@@ -155,6 +159,8 @@ class _YandexMapState extends State<YandexMap> {
   MapObjectCollection? _creationMapObjectCollection;
   AndroidNavigationMarker? _lastNavigationMarker;
   YandexMapController? _navigationMarkerController;
+  bool _navigationMarkerLanding = false;
+  int _navigationLandingGeneration = 0;
 
   /// Root object which contains all [MapObject] which were added to the map by user
   final MapObjectCollection _rootMapObjectCollection = MapObjectCollection(
@@ -251,8 +257,12 @@ class _YandexMapState extends State<YandexMap> {
   }
 
   List<MapObject> _buildLiveMapObjects() {
+    final objects = widget.liveMapObjectsBuilder?.call() ?? const <MapObject>[];
     return List<MapObject>.unmodifiable(
-      widget.liveMapObjectsBuilder?.call() ?? const <MapObject>[]
+      _navigationMarkerLanding
+          ? objects.where((object) =>
+              !widget.androidNavigationHandoffObjects.contains(object.mapId))
+          : objects,
     );
   }
 
@@ -282,7 +292,21 @@ class _YandexMapState extends State<YandexMap> {
     final marker = widget.androidNavigationMarker?.call();
     if (_lastNavigationMarker == marker) return;
     _lastNavigationMarker = marker;
-    unawaited(controller._setNavigationMarker(marker));
+    if (marker != null) {
+      _navigationMarkerLanding = false;
+      _navigationLandingGeneration++;
+      unawaited(controller._setNavigationMarker(marker));
+      return;
+    }
+    _navigationMarkerLanding = true;
+    final generation = ++_navigationLandingGeneration;
+    unawaited(controller._setNavigationMarker(null)
+        .onError<PlatformException>((_, _) {})
+        .whenComplete(() {
+      if (!mounted || generation != _navigationLandingGeneration) return;
+      _navigationMarkerLanding = false;
+      _updateLiveMapObjects();
+    }));
   }
 
   bool _hasChanges<T extends MapObject>(MapObjectUpdates<T> updates) {

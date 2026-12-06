@@ -70,6 +70,10 @@ final class NavigationMarkerStartup {
     return complete;
   }
 
+  double takeoffElapsed(long now) {
+    return visibleAt == NOT_VISIBLE ? -1 : (now - visibleAt) / 1_000_000.0 - timing.end;
+  }
+
   /** Returns whether the lighting uniforms need updating. */
   boolean advance(long now) {
     if (!running()) return false;

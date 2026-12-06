@@ -3596,6 +3596,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 mapObjects: staticMapObjects(),
                 liveMapObjectsListenable: _dynamicMapRevision,
                 liveMapObjectsBuilder: dynamicMapObjects,
+                androidNavigationHandoffObjects: const [
+                  MapObjectId('android_user_location_marker'),
+                  MapObjectId('android_user_location_accuracy'),
+                ],
                 androidNavigationMarker: () {
                   if (navState == null) return null;
                   return AndroidNavigationMarker(
