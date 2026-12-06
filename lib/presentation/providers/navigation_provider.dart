@@ -1,12 +1,10 @@
 import 'dart:async';
 import 'dart:math' show max, min;
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb, protected;
+import 'package:flutter/foundation.dart' show kIsWeb, protected;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
-import '../../core/localization/app_localizations.dart';
 import '../../core/services/yandex_web_route.dart';
 import 'app_providers.dart';
 
@@ -99,6 +97,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int? _cursorFixId;
   int? _firstUTurnIndex;
   bool? _firstUTurnRight;
+  List<double> _maneuverPositions = const [];
 
   @override
   NavigationData? build() {
@@ -110,6 +109,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required int zoneId,
     required List<Point> route,
     List<RouteTraffic> traffic = const [],
+    List<double> maneuverPositions = const [],
     int? firstUTurnIndex,
     bool? firstUTurnRight,
     required Point initialPosition,
@@ -117,7 +117,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required double totalMeters,
     required double destLat,
     required double destLon,
-    required AppStrings s,
   }) async {
     final generation = ++_navigationGeneration;
     _arrivalTimer?.cancel();
@@ -147,15 +146,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       traffic,
       firstUTurnIndex: firstUTurnIndex,
       firstUTurnRight: firstUTurnRight,
+      maneuverPositions: maneuverPositions,
     );
     _publishPosition(initialPosition);
 
     _sub = ref
         .read(preferredLocationServiceProvider)
-        .watchCurrentPosition(
-          locationSettings: _buildLocationSettings(s),
-          preferPreciseStream: true,
-        )
+        .watchCurrentPosition()
         .listen(_onPosition, onError: (_) {});
   }
 
@@ -175,25 +172,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _preparedRoute = null;
   }
 
-  LocationSettings _buildLocationSettings(AppStrings s) {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return AndroidSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 0,
-        intervalDuration: const Duration(milliseconds: 500),
-        foregroundNotificationConfig: ForegroundNotificationConfig(
-          notificationTitle: s.appTitle,
-          notificationText: s.navigationActive,
-          enableWakeLock: true,
-        ),
-      );
-    }
-    return const LocationSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 0,
-    );
-  }
-
   void _setRoute(
     List<Point> points,
     double seconds,
@@ -201,14 +179,17 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     List<RouteTraffic> traffic, {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
+    required List<double> maneuverPositions,
   }) {
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
+    _maneuverPositions = maneuverPositions;
     final prepared = PreparedRoute(
       points,
       traffic: traffic,
       firstUTurnIndex: firstUTurnIndex,
       firstUTurnRight: firstUTurnRight,
+      maneuverPositions: maneuverPositions,
     );
     _route = prepared.points;
     _preparedRoute = prepared;
@@ -226,10 +207,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     int? firstUTurnIndex,
     bool? firstUTurnRight,
     List<Point>? equivalentGeometry,
+    List<double> maneuverPositions = const [],
   }) {
     final current = _lastPosition;
     if (!identical(state?.route, route) ||
-        (traffic.isEmpty && firstUTurnIndex == null) ||
+        (traffic.isEmpty &&
+            firstUTurnIndex == null &&
+            maneuverPositions.isEmpty) ||
         current == null) {
       return;
     }
@@ -242,11 +226,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _cursorForecast = null;
       _cursorFixId = null;
     }
+    if (maneuverPositions.isNotEmpty) _maneuverPositions = maneuverPositions;
     _preparedRoute = PreparedRoute(
       _route,
       traffic: traffic,
       firstUTurnIndex: _firstUTurnIndex,
       firstUTurnRight: _firstUTurnRight,
+      maneuverPositions: _maneuverPositions,
     );
     _publishPosition(current);
   }
@@ -424,6 +410,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         route.traffic,
         firstUTurnIndex: route.firstUTurnIndex,
         firstUTurnRight: route.firstUTurnRight,
+        maneuverPositions: route.maneuverPositions,
       );
       _retryAfter = null;
     } catch (_) {

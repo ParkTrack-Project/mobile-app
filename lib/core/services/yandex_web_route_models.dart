@@ -7,6 +7,7 @@ class YandexRoute {
     required this.durationSeconds,
     required this.distanceMeters,
     this.traffic = const [],
+    this.maneuverPositions = const [],
     this.firstUTurnIndex,
     this.firstUTurnRight,
     this.originalPoints,
@@ -16,6 +17,7 @@ class YandexRoute {
   final double durationSeconds;
   final double distanceMeters;
   final List<RouteTraffic> traffic;
+  final List<double> maneuverPositions;
 
   /// Route start or interior vertex of the first maneuver when it is a U-turn.
   final int? firstUTurnIndex;
@@ -33,7 +35,8 @@ class YandexRoute {
         switch (type) {
           'FREE' => RouteTraffic.free,
           'LIGHT' => RouteTraffic.slow,
-          'HARD' || 'VERY_HARD' || 'BLOCKED' => RouteTraffic.heavy,
+          'HARD' => RouteTraffic.heavy,
+          'VERY_HARD' || 'BLOCKED' => RouteTraffic.jam,
           _ => RouteTraffic.unknown,
         },
     ];
@@ -73,6 +76,21 @@ class YandexRoute {
       firstUTurnRight: firstUTurnIndex == null ? null : route.firstUTurnRight,
       originalPoints: originalPoints,
       traffic: traffic,
+      maneuverPositions: originalPoints == null
+          ? route.maneuverPositions
+          : [
+              for (final position in route.maneuverPositions)
+                _remapSplitPosition(position, edge!, offset),
+            ],
     );
   }
+}
+
+double _remapSplitPosition(double position, int edge, double offset) {
+  if (position <= edge) return position;
+  if (position >= edge + 1) return position + 1;
+  final fraction = position - edge;
+  return fraction < offset
+      ? edge + fraction / offset
+      : edge + 1 + (fraction - offset) / (1 - offset);
 }
