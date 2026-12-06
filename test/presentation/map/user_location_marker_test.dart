@@ -190,7 +190,7 @@ void main() {
         .split('final pos = _userPosition')
         .first;
     final camera = source
-        .split('void _moveNavigationCamera(')[1]
+        .split('Future<bool>? _moveNavigationCamera(')[1]
         .split('void _pauseNavigationFollow')
         .first;
 
