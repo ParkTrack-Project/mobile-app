@@ -308,6 +308,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   int _parkingFocusGeneration = 0;
   int _routeFitGeneration = 0;
   final ValueNotifier<int> _dynamicMapRevision = ValueNotifier(0);
+  final ValueNotifier<int> _webManeuversRevision = ValueNotifier(0);
   String? _lastZoneFetchBbox;
   String? _zoneFetchInFlightBbox;
   PlacemarkIcon? _destinationPinIcon;
@@ -529,6 +530,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _navigationHeadingAnimation?.dispose();
     _compassAzimuth.dispose();
     _dynamicMapRevision.dispose();
+    _webManeuversRevision.dispose();
     _drivingSession?.close();
     super.dispose();
   }
@@ -599,7 +601,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      ref.read(rawZonesProvider.notifier).setForeground(false);
+    }
     if (state != AppLifecycleState.resumed) return;
+    ref.read(rawZonesProvider.notifier).setForeground(true);
     _startLocationTracking();
     unawaited(_startAndroidHeadingTracking(restart: true));
   }
@@ -1257,7 +1265,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
           final budget = Stopwatch()..start();
           do {
             if (!pending.moveNext()) {
-              setState(() => _cachedManeuvers = arrows);
+              _cachedManeuvers = arrows;
+              _webManeuversRevision.value++;
               return;
             }
             if (pending.current case final arrow?) arrows.add(arrow);
@@ -2995,8 +3004,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _navigationHeadingTarget = null;
         _navigationMarkerPoint = null;
         _navigationMotionPath = const [];
+        _cachedManeuverInput = null;
+        _cachedManeuvers = const [];
         setState(() {
           _routePolyline = null;
+          _lastRequestedRoute = null;
           _setPreviewTraffic(null, null);
           _routeDurationSeconds = 0;
           _routeDistanceMeters = 0;
@@ -3514,74 +3526,77 @@ class _MapScreenState extends ConsumerState<MapScreen>
         child: Stack(
           children: [
             if (kIsWeb)
-              WebMapView(
-                controller: _webMapController,
-                zones: mapZones,
-                candidateIds: candidateIds,
-                selectedZoneId: selectedMarkerZoneId,
-                onZoneTap: _onZoneTap,
-                onMapTap: _onMapBackgroundTap,
-                route: isNavigating ? null : _routePolyline,
-                previewLines: isNavigating ? const [] : _previewLines,
-                navigationLines: navState?.lines ?? const [],
-                navigationMotionPath: _navigationMotionPath,
-                navigationManeuvers: webManeuverOpacity > 0
-                    ? _maneuverArrows(navState, viewport)
-                    : const [],
-                navigationForecastPath:
-                    navState?.cursorForecast?.path ?? const [],
-                navigationForecastMs:
-                    navState?.cursorForecast?.duration.inMilliseconds ?? 0,
-                navigationFixId: navState?.fixId,
-                activeRouteZoneId: _activeRouteZoneId,
-                userLatitude: isNavigating ? null : _userPosition?.latitude,
-                userLongitude: isNavigating ? null : _userPosition?.longitude,
-                userHeading: isNavigating ? null : _currentUserHeading(),
-                userAccuracy: isNavigating ? null : _userPosition?.accuracy,
-                navigationLatitude: isNavigating
-                    ? navState.currentPosition.latitude
-                    : null,
-                navigationLongitude: isNavigating
-                    ? navState.currentPosition.longitude
-                    : null,
-                navigationHeading: navState?.hasMoved == true
-                    ? navState!.heading
-                    : _deviceHeading,
-                navigationHeadingUp:
-                    _navigationFollowing && _navigationHeadingUp,
-                destinationLatitude: mapDestinationPoint?.latitude,
-                destinationLongitude: mapDestinationPoint?.longitude,
-                onDeviceHeading: _onDeviceHeading,
-                onCameraChanged: _onWebCameraChanged,
-                onError: (error) {
-                  showErrorSnackBar(
-                    context,
-                    ref.read(l10nProvider).mapLoadError,
-                    error: error,
-                    s: ref.read(l10nProvider),
-                    onRetry: _webMapController.retry,
-                  );
-                },
-                onMapReady: () {
-                  _webMapReady = true;
-                  _startLocationTracking();
-                  final readyDestination = ref.read(destinationProvider);
-                  if (ref.read(navigationProvider) != null) {
-                    _scheduleNavigationCamera();
-                  } else if (readyDestination != null) {
-                    unawaited(
-                      _focusDestination(readyDestination, animate: false),
+              ListenableBuilder(
+                listenable: _webManeuversRevision,
+                builder: (context, _) => WebMapView(
+                  controller: _webMapController,
+                  zones: mapZones,
+                  candidateIds: candidateIds,
+                  selectedZoneId: selectedMarkerZoneId,
+                  onZoneTap: _onZoneTap,
+                  onMapTap: _onMapBackgroundTap,
+                  route: isNavigating ? null : _routePolyline,
+                  previewLines: isNavigating ? const [] : _previewLines,
+                  navigationLines: navState?.lines ?? const [],
+                  navigationMotionPath: _navigationMotionPath,
+                  navigationManeuvers: webManeuverOpacity > 0
+                      ? _maneuverArrows(navState, viewport)
+                      : const [],
+                  navigationForecastPath:
+                      navState?.cursorForecast?.path ?? const [],
+                  navigationForecastMs:
+                      navState?.cursorForecast?.duration.inMilliseconds ?? 0,
+                  navigationFixId: navState?.fixId,
+                  activeRouteZoneId: _activeRouteZoneId,
+                  userLatitude: isNavigating ? null : _userPosition?.latitude,
+                  userLongitude: isNavigating ? null : _userPosition?.longitude,
+                  userHeading: isNavigating ? null : _currentUserHeading(),
+                  userAccuracy: isNavigating ? null : _userPosition?.accuracy,
+                  navigationLatitude: isNavigating
+                      ? navState.currentPosition.latitude
+                      : null,
+                  navigationLongitude: isNavigating
+                      ? navState.currentPosition.longitude
+                      : null,
+                  navigationHeading: navState?.hasMoved == true
+                      ? navState!.heading
+                      : _deviceHeading,
+                  navigationHeadingUp:
+                      _navigationFollowing && _navigationHeadingUp,
+                  destinationLatitude: mapDestinationPoint?.latitude,
+                  destinationLongitude: mapDestinationPoint?.longitude,
+                  onDeviceHeading: _onDeviceHeading,
+                  onCameraChanged: _onWebCameraChanged,
+                  onError: (error) {
+                    showErrorSnackBar(
+                      context,
+                      ref.read(l10nProvider).mapLoadError,
+                      error: error,
+                      s: ref.read(l10nProvider),
+                      onRetry: _webMapController.retry,
                     );
-                  }
-                  final camera = _webMapController.camera;
-                  if (camera != null) {
-                    _lastCameraTarget = Point(
-                      latitude: camera.latitude,
-                      longitude: camera.longitude,
-                    );
-                    _fetchWebZones(camera);
-                  }
-                },
+                  },
+                  onMapReady: () {
+                    _webMapReady = true;
+                    _startLocationTracking();
+                    final readyDestination = ref.read(destinationProvider);
+                    if (ref.read(navigationProvider) != null) {
+                      _scheduleNavigationCamera();
+                    } else if (readyDestination != null) {
+                      unawaited(
+                        _focusDestination(readyDestination, animate: false),
+                      );
+                    }
+                    final camera = _webMapController.camera;
+                    if (camera != null) {
+                      _lastCameraTarget = Point(
+                        latitude: camera.latitude,
+                        longitude: camera.longitude,
+                      );
+                      _fetchWebZones(camera);
+                    }
+                  },
+                ),
               )
             else
               YandexMap(
