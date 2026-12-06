@@ -50,7 +50,6 @@ abstract final class NavigationMapStyle {
   static const arrowShaftWidth = routeWidth;
   static const arrowHeadWidth = routeWidth * 1.8;
   static const arrowHeadLength = routeWidth * 1.1;
-  static const arrowLength = routeWidth * 3.8;
   static const arrowOutlineWidth = routeWidth * 0.1;
   static const arrowFill = 0xffffffff;
   static const maneuverFadeStartMeters = 3000.0;
@@ -166,7 +165,6 @@ class PreparedRoute {
     List<double>? maneuverPositions,
   }) : points = List.unmodifiable(points),
        _segmentLengths = _buildSegmentLengths(points),
-       _remainingAtPoint = _buildRemainingDistances(points),
        _turns = _buildTurns(points, firstUTurnIndex, firstUTurnRight),
        _annotatedManeuverPositions = maneuverPositions == null
            ? null
@@ -178,7 +176,10 @@ class PreparedRoute {
 
   final List<Point> points;
   final List<double> _segmentLengths;
-  final List<double> _remainingAtPoint;
+  late final List<double> _remainingAtPoint = _buildRemainingDistances(
+    _segmentLengths,
+    points.length,
+  );
   final List<_PreparedTurn> _turns;
   final List<RouteTraffic> _traffic;
   final List<int> _trafficRunStarts;
@@ -474,7 +475,7 @@ class PreparedRoute {
     );
   }
 
-  List<NavigationRouteLine> get fullLines => isValid
+  late final List<NavigationRouteLine> fullLines = isValid
       ? remainingLines(
           RouteMatch(
             segment: 0,
@@ -534,113 +535,106 @@ class PreparedRoute {
     );
     if (!metersPerPixel.isFinite || metersPerPixel <= 0) return null;
 
-    final shaftRadius = NavigationMapStyle.arrowShaftWidth / 2;
-    final forwardLength =
-        NavigationMapStyle.arrowHeadLength + NavigationMapStyle.turnRadius;
-    final headLength = NavigationMapStyle.arrowHeadLength * metersPerPixel;
+    const width = NavigationMapStyle.routeWidth;
+    const head = NavigationMapStyle.arrowHeadLength;
+    const radius = NavigationMapStyle.turnRadius;
+    final previousDistance = _distanceAt(previous);
     final nextDistance = _distanceAt(next);
-    if (turn - nextDistance < headLength) return null;
+    final center = _pointAtRemainingDistance(turn, index);
+    final approach = _projectNear(
+      center,
+      _pointAtRemainingDistance(
+        min(previousDistance, turn + width * metersPerPixel),
+        index,
+      ),
+      metersPerPixel,
+    );
+    final exit = _projectNear(
+      center,
+      _pointAtRemainingDistance(
+        max(nextDistance, turn - width * metersPerPixel),
+        index,
+      ),
+      metersPerPixel,
+    );
+    final tangentProduct = approach.distance * exit.distance;
+    if (tangentProduct < 0.01) return null;
+    // Zero on a straight road and one for a complete reversal.
+    final bend =
+        ((1 +
+                    (approach.dx * exit.dx + approach.dy * exit.dy) /
+                        tangentProduct) /
+                2)
+            .clamp(0.0, 1.0);
+    final incoming = (radius + width * (0.85 + bend * 0.75)) * metersPerPixel;
+    final start = min(previousDistance, turn + incoming);
+    if (start - turn < width * metersPerPixel) return null;
 
-    final candidates = {
-      for (final adjustment in [
-        0.0,
-        shaftRadius,
-        -shaftRadius,
-        shaftRadius * 2,
-        shaftRadius * 3,
-      ])
-        max(nextDistance, turn - (forwardLength + adjustment) * metersPerPixel),
-    };
-    // Favor a head that lies on one outgoing leg. On a continuous bend the
-    // head can bridge part of the curve and still point along its exit tangent.
-    final curvedCandidates = <({double distance, int segment})>[];
-    for (final end in candidates) {
-      if (turn - end < headLength) continue;
-      var segment = _segmentAtRemainingDistance(end, index);
-      while (segment > index && _segmentLengths[segment] < 0.01) {
-        segment--;
+    final shaft = width * (1 + bend * 0.5);
+    final firstTip = turn - (radius + shaft + head) * metersPerPixel;
+    final lastTip = max(nextDistance, turn - width * 8 * metersPerPixel);
+    if (firstTip < lastTip) return null;
+    final step = width * 0.25 * metersPerPixel;
+    for (var end = firstTip; ; end = max(lastTip, end - step)) {
+      // Reserve rounding before the usable outgoing shaft, including when a
+      // later part of the bend sets the first usable tangent.
+      final supportLength = head + shaft + radius;
+      final supportStart = end + supportLength * metersPerPixel;
+      final support = _arc(supportStart, end, index);
+      final tip = support.last;
+      final departure = _segmentAtRemainingDistance(end, index);
+      final tangent =
+          _projectNear(tip, points[departure + 1], metersPerPixel) -
+          _projectNear(tip, points[departure], metersPerPixel);
+      if (tangent.distance >= 0.01) {
+        final direction = tangent / tangent.distance;
+        // Check the whole head and its approach in projected pixels, including
+        // every vertex in the interval so uneven digitization cannot hide a bend.
+        if (_hasHeadSupport(
+          support,
+          tip,
+          direction,
+          metersPerPixel,
+          supportLength,
+        )) {
+          final silhouette = ManeuverSilhouette.build(
+            route: [
+              for (final point in _arc(start, supportStart, index))
+                _projectNear(tip, point, metersPerPixel),
+            ],
+            direction: direction,
+            shaftWidth: NavigationMapStyle.arrowShaftWidth,
+            headWidth: NavigationMapStyle.arrowHeadWidth,
+            headLength: head,
+            outlineWidth: NavigationMapStyle.arrowOutlineWidth,
+            turnRadius: radius,
+          );
+          if (silhouette != null) {
+            return _LocatedManeuver(
+              silhouette,
+              tip,
+              metersPerPixel,
+              _traffic.isEmpty ? RouteTraffic.unknown : _traffic[index],
+            );
+          }
+        }
       }
-      if (_remainingAtPoint[segment] - end < headLength) {
-        curvedCandidates.add((distance: end, segment: segment));
-        continue;
-      }
-      final arrow = _maneuverAt(
-        index,
-        end,
-        segment,
-        _distanceAt(previous),
-        metersPerPixel,
-      );
-      if (arrow != null) return arrow;
+      if (end == lastTip) return null;
     }
-    for (final candidate in curvedCandidates) {
-      final arrow = _maneuverAt(
-        index,
-        candidate.distance,
-        candidate.segment,
-        _distanceAt(previous),
-        metersPerPixel,
-      );
-      if (arrow != null) return arrow;
-    }
-    return null;
   }
 
-  _LocatedManeuver? _maneuverAt(
-    int index,
-    double endDistance,
-    int departure,
-    double previousDistance,
-    double metersPerPixel,
-  ) {
-    final shaftRadius = NavigationMapStyle.arrowShaftWidth / 2;
-    final startDistance = min(
-      previousDistance,
-      endDistance +
-          (NavigationMapStyle.arrowLength - shaftRadius) * metersPerPixel,
-    );
-    if (startDistance - endDistance <
-        (NavigationMapStyle.routeWidth * 3.5 - shaftRadius) * metersPerPixel) {
-      return null;
-    }
-    final headBaseDistance =
-        endDistance + NavigationMapStyle.arrowHeadLength * metersPerPixel;
-    final pointsAlongTurn = <Point>[
-      _pointAtRemainingDistance(startDistance, index),
+  List<Point> _arc(double start, double end, int hint) {
+    final first = _segmentAtRemainingDistance(start, hint);
+    return [
+      _pointAtRemainingDistance(start, first),
+      for (
+        var i = first + 1;
+        i < points.length && _remainingAtPoint[i] > end;
+        i++
+      )
+        if (_remainingAtPoint[i] < start) points[i],
+      _pointAtRemainingDistance(end, first),
     ];
-    var first = index;
-    while (first > 0 && _remainingAtPoint[first - 1] < startDistance) {
-      first--;
-    }
-    for (var i = first; i < points.length; i++) {
-      final distance = _remainingAtPoint[i];
-      if (distance <= headBaseDistance) break;
-      if (distance < startDistance) pointsAlongTurn.add(points[i]);
-    }
-    final tip = _pointAtRemainingDistance(endDistance, departure);
-    final tangent =
-        _projectNear(tip, points[departure + 1], metersPerPixel) -
-        _projectNear(tip, points[departure], metersPerPixel);
-    if (tangent.distance < 0.01) return null;
-    final silhouette = ManeuverSilhouette.build(
-      route: [
-        for (final point in pointsAlongTurn)
-          _projectNear(tip, point, metersPerPixel),
-      ],
-      direction: tangent / tangent.distance,
-      shaftWidth: NavigationMapStyle.arrowShaftWidth,
-      headWidth: NavigationMapStyle.arrowHeadWidth,
-      headLength: NavigationMapStyle.arrowHeadLength,
-      outlineWidth: NavigationMapStyle.arrowOutlineWidth,
-      turnRadius: NavigationMapStyle.turnRadius,
-    );
-    if (silhouette == null) return null;
-    return _LocatedManeuver(
-      silhouette,
-      tip,
-      metersPerPixel,
-      _traffic.isEmpty ? RouteTraffic.unknown : _traffic[index],
-    );
   }
 
   int _segmentAtRemainingDistance(double distance, int hint) {
@@ -725,11 +719,13 @@ class PreparedRoute {
     return starts;
   }
 
-  static List<double> _buildRemainingDistances(List<Point> points) {
-    if (points.isEmpty) return const [];
-    final result = List<double>.filled(points.length, 0);
-    for (var i = points.length - 2; i >= 0; i--) {
-      result[i] = result[i + 1] + navDistanceM(points[i], points[i + 1]);
+  static List<double> _buildRemainingDistances(
+    List<double> lengths,
+    int pointCount,
+  ) {
+    final result = List<double>.filled(pointCount, 0);
+    for (var i = lengths.length - 1; i >= 0; i--) {
+      result[i] = result[i + 1] + lengths[i];
     }
     return result;
   }
@@ -883,6 +879,27 @@ class _LocatedManeuver {
       traffic: traffic,
     );
   }
+}
+
+bool _hasHeadSupport(
+  List<Point> points,
+  Point tip,
+  Offset direction,
+  double metersPerPixel,
+  double minimumLength,
+) {
+  // Slight curvature is fine, but a second bend or a reversal beneath the
+  // head would misrepresent the road. Allow a subpixel centerline deviation.
+  const tolerance = 1.0;
+  var previous = 0.0;
+  for (final point in points.reversed) {
+    final offset = _projectNear(tip, point, metersPerPixel);
+    final back = -offset.dx * direction.dx - offset.dy * direction.dy;
+    final across = offset.dx * direction.dy - offset.dy * direction.dx;
+    if (across.abs() > tolerance || back < previous - tolerance) return false;
+    previous = back;
+  }
+  return previous >= minimumLength - tolerance;
 }
 
 Offset _projectNear(Point origin, Point point, double metersPerPixel) {
