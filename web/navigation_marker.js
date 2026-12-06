@@ -32,7 +32,7 @@
       uniform vec4 uCrop;
       uniform float uScale, uNorthSign;
       uniform vec2 uPitch, uRoll;
-      uniform float uAttached, uRadius;
+      uniform float uAttached, uRadius, uHeadlightReach;
       uniform mediump float uHover, uKind;
       varying vec2 vUv;
       varying vec3 vNormal, vLocal;
@@ -52,6 +52,12 @@
           vNormal = tilt(aNormal);
         } else if (uKind == 1.0) {
           p.xz += aUv * (uRadius - 1.0);
+        } else if (uKind == 2.0) {
+          float source = ${config.frontLightOrigin} - ${config.pivot};
+          float stretch = (${config.frontLightOrigin} + ${config.frontLightReach} * uHeadlightReach)
+            / (${config.frontLightOrigin} + ${config.frontLightReach});
+          p.x *= stretch;
+          p.z = source + (p.z - source) * stretch;
         }
         vec3 offset = vec3(c*p.x - s*p.z, uNorthSign*(-s*p.x - c*p.z), p.y);
         gl_Position = uViewProjection * vec4(vec3(uAnchor, 0.0) + uScale*offset, 1.0);
@@ -155,7 +161,8 @@
       this.uniforms = Object.fromEntries([
         'uViewProjection', 'uAnchor', 'uHeading', 'uNorthSign', 'uScale', 'uCrop',
         'uViewDirection', 'uPitch', 'uRoll', 'uAttached', 'uHover', 'uKind', 'uRadius',
-        'uStrength', 'uSoftness', 'uRearIntensity', 'uTurnSignalIntensity', 'uInternalIntensity', 'uBrakeIntensity',
+        'uStrength', 'uSoftness', 'uRearIntensity', 'uTurnSignalIntensity', 'uInternalIntensity',
+        'uBrakeIntensity', 'uHeadlightReach',
       ].map((name) => [name, gl.getUniformLocation(this.program, name)]));
       this.attributes = ['aPosition', 'aNormal', 'aUv'].map((name) =>
         gl.getAttribLocation(this.program, name));
@@ -184,12 +191,14 @@
     }
 
     get bounds() {
-      const { bodyPitch, bodyRoll, shadowRadius, hoverHeight } = this.state;
+      const { bodyPitch, bodyRoll, shadowRadius, hoverHeight, headlightReach } = this.state;
       const tilted = bodyPitch !== 0 || bodyRoll !== 0;
-      const side = Math.max(tilted ? .67 : .58, shadowRadius, config.frontLightHalfWidth);
+      const stretch = (config.frontLightOrigin + config.frontLightReach * headlightReach) /
+        (config.frontLightOrigin + config.frontLightReach);
+      const side = Math.max(tilted ? .67 : .58, shadowRadius, config.frontLightHalfWidth * stretch);
       return {
         min: [-side, tilted ? Math.min(0, hoverHeight-.67) : 0,
-          -Math.max(config.pivot+config.frontLightReach, shadowRadius-.11)],
+          -Math.max(config.pivot+config.frontLightReach*headlightReach, shadowRadius-.11)],
         max: [side, hoverHeight + (tilted ? .67 : .31), Math.max(.67, shadowRadius+.11)],
       };
     }
@@ -228,6 +237,7 @@
       gl.uniform2f(u.uTurnSignalIntensity, state.turnSignalLeftIntensity, state.turnSignalRightIntensity);
       gl.uniform1f(u.uInternalIntensity, state.internalLightIntensity);
       gl.uniform1f(u.uBrakeIntensity, state.brakeIntensity);
+      gl.uniform1f(u.uHeadlightReach, state.headlightReach);
       const rearLighting = Math.max(state.rearLightLeftIntensity, state.rearLightRightIntensity,
         state.turnSignalLeftIntensity, state.turnSignalRightIntensity);
       gl.enable(gl.DEPTH_TEST);
@@ -472,6 +482,13 @@
       const progress = Math.min(1, (now - brakeStarted) / brakeTransitionMs);
       return brakeFrom + (visual.brakeIntensity - brakeFrom) * progress;
     };
+    const reachTransitionMs = 320;
+    let reachStarted = -Infinity;
+    let reachFrom = 1;
+    const reachAt = (now) => {
+      const progress = Math.min(1, (now - reachStarted) / reachTransitionMs);
+      return reachFrom + (visual.headlightReach - reachFrom) * progress;
+    };
     let fromHeading = 0;
     let started = 0;
     let startupWakeup = null;
@@ -570,8 +587,11 @@
             const angle = displayedHeading(now) * Math.PI / 180;
             const takeoffElapsed = startup.takeoffElapsed(now);
             const brakeChanging = now < brakeStarted + brakeTransitionMs;
-            const lightVisual = flight.landing ? { ...visual, brakeIntensity: 0 } :
-              startup.apply(now, brakeChanging ? { ...visual, brakeIntensity: brakeAt(now) } : visual);
+            const reachChanging = now < reachStarted + reachTransitionMs;
+            const controls = brakeChanging || reachChanging ?
+              { ...visual, brakeIntensity: brakeAt(now), headlightReach: reachAt(now) } : visual;
+            const lightVisual = flight.landing ? { ...controls, brakeIntensity: 0 } :
+              startup.apply(now, controls);
             this.mesh.state = flight.apply(now, takeoffElapsed, lightVisual);
             const firstOnScreen = startup.waitingForVisibility && worlds.some(({ lookAt, viewProjMatrix }) =>
               bodyIsVisible(viewProjMatrix, point.x - lookAt.x, point.y - lookAt.y,
@@ -584,7 +604,7 @@
             if (firstOnScreen) startup.firstVisibleFrame(performance.now());
             const nextLightingFrame = startup.nextVisualChange(now);
             if (now < started + turnMs || nextLightingFrame === now || flight.running(now, takeoffElapsed) ||
-                (brakeChanging && !startup.running && !startup.waitingForVisibility)) {
+                ((brakeChanging || reachChanging) && !startup.running && !startup.waitingForVisibility)) {
               this.requestRender();
             } else {
               watchStartup(nextLightingFrame);
@@ -640,12 +660,18 @@
       setVisualState(update) {
         if (Object.keys(update).every((key) => update[key] === visual[key])) return;
         const previousBrake = visual.brakeIntensity;
+        const previousReach = visual.headlightReach;
         const now = performance.now();
-        const from = brakeAt(now);
+        const fromBrake = brakeAt(now);
+        const fromReach = reachAt(now);
         visual = visualState(visual, update);
         if (visual.brakeIntensity !== previousBrake) {
-          brakeFrom = from;
+          brakeFrom = fromBrake;
           brakeStarted = now;
+        }
+        if (visual.headlightReach !== previousReach) {
+          reachFrom = fromReach;
+          reachStarted = now;
         }
         instance?.requestRender();
       },

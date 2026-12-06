@@ -3003,10 +3003,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     ref.listen(navigationProvider, (prev, nav) {
       final brake = nav?.brakeLightIntensity ?? 0;
-      if (brake != (prev?.brakeLightIntensity ?? 0)) {
+      final reach = nav?.headlightReach ?? 1;
+      final brakeChanged = brake != (prev?.brakeLightIntensity ?? 0);
+      final reachChanged = reach != (prev?.headlightReach ?? 1);
+      if (brakeChanged || reachChanged) {
         unawaited(
           _mapController?.setAndroidNavigationMarkerVisualState(
-            brakeIntensity: brake,
+            brakeIntensity: brakeChanged ? brake : null,
+            headlightReach: reachChanged ? reach : null,
           ),
         );
       }
@@ -3552,6 +3556,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     navState?.cursorForecast?.duration.inMilliseconds ?? 0,
                 navigationFixId: navState?.fixId,
                 navigationBrakeIntensity: navState?.brakeLightIntensity ?? 0,
+                navigationHeadlightReach: navState?.headlightReach ?? 1,
                 activeRouteZoneId: _activeRouteZoneId,
                 userLatitude: isNavigating ? null : _userPosition?.latitude,
                 userLongitude: isNavigating ? null : _userPosition?.longitude,

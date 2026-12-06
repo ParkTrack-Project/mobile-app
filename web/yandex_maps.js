@@ -1364,6 +1364,7 @@
       state.navigation || null,
       state.navigationFixId ?? null,
       state.navigationBrakeIntensity ?? 0,
+      state.navigationHeadlightReach ?? 1,
       navigationHeading,
       state.user
         ? [
@@ -1394,7 +1395,10 @@
         entry.navigationTarget = coordinates;
       }
       entry.navigationMarkerObject.setHeading(navigationHeading);
-      entry.navigationMarkerObject.setVisualState({ brakeIntensity: state.navigationBrakeIntensity ?? 0 });
+      entry.navigationMarkerObject.setVisualState({
+        brakeIntensity: state.navigationBrakeIntensity ?? 0,
+        headlightReach: state.navigationHeadlightReach ?? 1,
+      });
       animateNavigationMarker(entry, coordinates, state);
     } else if (entry.navigationMarkerObject || entry.navigationMarkerStartup) {
       clearNavigationMarker(entry, true);
