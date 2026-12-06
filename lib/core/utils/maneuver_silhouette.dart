@@ -150,8 +150,13 @@ List<Offset> _smooth(List<Offset> points, double radius) {
     );
     final start = vertex + back * (trim / back.distance);
     final end = vertex + forward * (trim / forward.distance);
-    for (var sample = 0; sample <= 8; sample++) {
-      final t = sample / 8;
+    // A quadratic's deviation from each chord decreases with the square of
+    // the subdivision count. Keep the error below a tenth of a map pixel
+    // without feeding CanvasKit overlapping circles along nearly straight roads.
+    final curvature = (start - vertex * 2 + end).distance;
+    final steps = math.sqrt(curvature / 0.4).ceil().clamp(1, 8);
+    for (var sample = 0; sample <= steps; sample++) {
+      final t = sample / steps;
       final u = 1 - t;
       result.add(start * (u * u) + vertex * (2 * u * t) + end * (t * t));
     }
