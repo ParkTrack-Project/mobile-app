@@ -72,23 +72,9 @@ class ManeuverSilhouette {
         }
       }
     } catch (_) {
-      // CanvasKit can fail to combine a tightly overlapping shaft and head.
-      // Keep the turn direction and arrow outline while the map keeps updating.
-      final tail =
-          base -
-          direction *
-              (base - centerline.first).distance.clamp(1, headLength * 2);
-      final shaftEdge = normal * (shaftWidth / 2);
-      final headEdge = normal * (headWidth / 2);
-      return ManeuverSilhouette._([
-        Offset.zero,
-        base + headEdge,
-        base + shaftEdge,
-        tail + shaftEdge,
-        tail - shaftEdge,
-        base - shaftEdge,
-        base - headEdge,
-      ], outlineWidth);
+      // Let the caller try a different outgoing anchor when the renderer
+      // cannot combine a tightly overlapping shaft and head.
+      return null;
     }
     if (exterior.length < 3 ||
         !exterior.any((vertex) => vertex.distance < 0.01)) {
