@@ -301,7 +301,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
   double _nativeManeuverScaleCorrection = 1;
   double _currentAzimuth = 0;
   double _currentTilt = 0;
-  bool _navigationTiltEnabled = false;
   final _navigationTilt = AdaptiveNavigationTilt();
   bool _showCompass = false;
   MyLocationCameraMode _myLocationCameraMode = MyLocationCameraMode.free;
@@ -1082,13 +1081,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   double _adaptiveTiltAngle(NavigationData nav, EdgeInsets margins) {
-    if (!_navigationTiltEnabled) return 0;
     final fixId = nav.fixId;
     final age = fixId == null
         ? -1
         : DateTime.now().microsecondsSinceEpoch - fixId;
     return _navigationTilt.update(
-      enabled: _navigationTiltEnabled,
       fixTime: fixId == null ? null : Duration(microseconds: fixId),
       speedKmh: nav.speedKmh,
       nextTurn: nav.nextTurn,
@@ -1100,12 +1097,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
           !nav.isOffRoute &&
           !nav.isRecalculating,
     );
-  }
-
-  void _toggleNavigationTilt() {
-    setState(() => _navigationTiltEnabled = !_navigationTiltEnabled);
-    _navigationTilt.reset();
-    _scheduleNavigationCamera();
   }
 
   void _resumeNavigationFollow() {
@@ -3051,7 +3042,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _navigationHeadingAnimation?.dispose();
         _navigationHeadingAnimation = null;
         _navigationHeadingTarget = null;
-        _navigationTiltEnabled = false;
         _navigationTilt.reset();
         _navigationMarkerPoint = null;
         _navigationMotionPath = const [];
@@ -3078,9 +3068,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
         return;
       }
       if (!kIsWeb) _animateNavigationHeading(_navigationHeading(nav));
-      if (_navigationTiltEnabled && prev?.fixId != nav.fixId) {
-        _scheduleNavigationCamera();
-      }
       if (prev?.fixId != nav.fixId ||
           prev?.currentPosition != nav.currentPosition ||
           !identical(prev?.route, nav.route)) {
@@ -3126,9 +3113,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
             }
           }
         });
-      } else if (prev.currentPosition != nav.currentPosition ||
+      } else if (prev.fixId != nav.fixId ||
+          prev.currentPosition != nav.currentPosition ||
           prev.heading != nav.heading ||
-          prev.hasMoved != nav.hasMoved) {
+          prev.hasMoved != nav.hasMoved ||
+          prev.isOffRoute != nav.isOffRoute ||
+          prev.isRecalculating != nav.isRecalculating ||
+          prev.isSnapped != nav.isSnapped) {
         _scheduleNavigationCamera();
       }
     });
@@ -4043,19 +4034,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              if (isNavigating)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 8),
-                                  child: _RoundMapControl(
-                                    tooltip: _navigationTiltEnabled
-                                        ? s.switchTo2dNavigation
-                                        : s.switchTo3dNavigation,
-                                    onTap: _toggleNavigationTilt,
-                                    child: Text(
-                                      _navigationTiltEnabled ? '3D' : '2D',
-                                    ),
-                                  ),
-                                ),
                               AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 180),
                                 child: _showCompass
