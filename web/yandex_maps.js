@@ -275,10 +275,7 @@
       cancelAnimationFrame(entry.userAnimationFrame);
       entry.userAnimationFrame = null;
     }
-    if (entry.navigationAnimationFrame != null) {
-      cancelAnimationFrame(entry.navigationAnimationFrame);
-      entry.navigationAnimationFrame = null;
-    }
+    stopNavigationMotion(entry);
     if (entry.promoFrame != null) {
       cancelAnimationFrame(entry.promoFrame);
       entry.promoFrame = null;
@@ -1092,13 +1089,13 @@
     return { points, lengths, length: lengths.reduce((sum, length) => sum + length, 0) };
   }
 
-  function animationPathAt({ points, lengths, length }, progress) {
+  function animationPathAt({ points, lengths, length }, progress, includeTail = true) {
     let distance = length * progress;
     for (let i = 0; i < lengths.length; i++) {
       if (distance < lengths[i]) {
         return [
           interpolateCoordinates(points[i], points[i + 1], distance / lengths[i]),
-          ...points.slice(i + 1)
+          ...(includeTail ? points.slice(i + 1) : [])
         ];
       }
       distance -= lengths[i];
@@ -1154,23 +1151,34 @@
     entry.navigationMarkerObject.setPosition(coordinates);
   }
 
-  function animateNavigationMarker(entry, target, state) {
-    const fixId = state.navigationFixId ?? null;
-    const targetChanged = !entry.navigationTarget?.every((value, i) => value === target[i]);
-    if (!targetChanged && entry.navigationFixId === fixId) return;
+  function stopNavigationMotion(entry) {
     if (entry.navigationAnimationFrame != null) {
       cancelAnimationFrame(entry.navigationAnimationFrame);
       entry.navigationAnimationFrame = null;
     }
+    entry.navigationAnimationPositionAt = null;
+  }
+
+  function animateNavigationMarker(entry, target, state) {
+    const fixId = state.navigationFixId ?? null;
+    const correctionDuration = state.navigationCorrectionMs ?? 280;
+    const targetChanged = !entry.navigationTarget?.every((value, i) => value === target[i]);
+    if (!targetChanged && entry.navigationFixId === fixId &&
+        entry.navigationCorrectionMs === correctionDuration) return;
+    stopNavigationMotion(entry);
     entry.navigationTarget = target;
     entry.navigationFixId = fixId;
+    entry.navigationCorrectionMs = correctionDuration;
+    entry.navigationJitterMeters = state.navigationJitterMeters ?? 0;
     updateNavigationTrail(entry, [], null);
-    if (fixId == null) {
+    if (fixId == null || correctionDuration <= 0 || globalThis.document?.hidden) {
       setNavigationCoordinates(entry, target);
       return;
     }
 
     const start = entry.navigationCoordinates;
+    if (entry.navigationJitterMeters > 0 &&
+        navigationAnimationPath([start, target]).length * 111195 < entry.navigationJitterMeters) return;
     const routePath = state.navigationMotionPath || [];
     const onRoute = targetChanged && routePath.length >= 2;
     const forecastPoints = state.navigationForecastPath || [];
@@ -1196,7 +1204,7 @@
     const correction = navigationAnimationPath(
       confirmedPoints ? [start, ...confirmedPoints.slice(1)] : [start, target]
     );
-    const correctionMs = !continuesForecast && correction.length > 0.00000001 ? 280 : 0;
+    const correctionMs = !continuesForecast && correction.length > 0.00000001 ? correctionDuration : 0;
     if (continuesForecast && forecastMs < 1) return;
     if (correctionMs === 0 && !forecast) {
       setNavigationCoordinates(entry, target);
@@ -1204,11 +1212,21 @@
     }
 
     const started = performance.now();
-    const tick = (now) => {
+    const positionAt = (now) => {
       const elapsed = Math.max(0, now - started);
       if (elapsed < correctionMs) {
+        return animationPathAt(correction, elapsed / correctionMs, false)[0];
+      }
+      if (!forecast) return target;
+      const progress = Math.min(1, (elapsed - correctionMs) / forecastMs);
+      return animationPathAt(forecast, progress, false)[0];
+    };
+    entry.navigationAnimationPositionAt = positionAt;
+    const tick = (now) => {
+      const elapsed = Math.max(0, now - started);
+      setNavigationCoordinates(entry, positionAt(now));
+      if (elapsed < correctionMs) {
         const progress = elapsed / correctionMs;
-        setNavigationCoordinates(entry, animationPathAt(correction, progress)[0]);
         if (confirmed?.length > 0) {
           updateNavigationTrail(
             entry,
@@ -1216,23 +1234,19 @@
             entry.navigationTrailColor
           );
         }
-      } else {
-        if (entry.navigationTrail) updateNavigationTrail(entry, [], null);
-        const progress = forecast ? Math.min(1, (elapsed - correctionMs) / forecastMs) : 1;
-        setNavigationCoordinates(entry, forecast ? animationPathAt(forecast, progress)[0] : target);
+      } else if (entry.navigationTrail) {
+        updateNavigationTrail(entry, [], null);
       }
       entry.navigationAnimationFrame = elapsed < correctionMs + forecastMs
         ? requestAnimationFrame(tick)
         : null;
+      if (entry.navigationAnimationFrame == null) entry.navigationAnimationPositionAt = null;
     };
     entry.navigationAnimationFrame = requestAnimationFrame(tick);
   }
 
   function clearNavigationMarker(entry) {
-    if (entry.navigationAnimationFrame != null) {
-      cancelAnimationFrame(entry.navigationAnimationFrame);
-      entry.navigationAnimationFrame = null;
-    }
+    stopNavigationMotion(entry);
     entry.navigationMarkerObject?.destroy();
     entry.navigationMarkerObject = null;
     entry.navigationMarkerStartup?.cancel();
@@ -1322,6 +1336,7 @@
     const positionSignature = JSON.stringify([
       state.navigation || null,
       state.navigationFixId ?? null,
+      state.navigationCorrectionMs ?? null,
       navigationHeading,
       state.user
         ? [
@@ -1642,6 +1657,13 @@
         destroyed: false,
       };
       entries.set(elementId, entry);
+      entry.suspendNavigationMotion = () => {
+        if (!document.hidden || !entry.navigationMarkerObject || !entry.navigationTarget) return;
+        stopNavigationMotion(entry);
+        setNavigationCoordinates(entry, entry.navigationTarget);
+        updateNavigationTrail(entry, [], null);
+      };
+      document.addEventListener('visibilitychange', entry.suspendNavigationMotion);
 
       let pointerTracking = false;
       const markUserGesture = () => { entry.userGestureActive = true; };
@@ -1775,9 +1797,12 @@
       const entry = entries.get(id);
       if (entry && entry.map) {
         const duration = Math.max(0, Number(durationMilliseconds) || 0);
+        const held = entry.navigationMarkerObject && entry.navigationJitterMeters > 0
+          ? entry.navigationCoordinates : null;
+        const center = entry.navigationAnimationPositionAt?.(performance.now() + duration) || held || [lon, lat];
         entry.map.update({
           margin: [top || 0, right || 0, bottom || 0, left || 0],
-          location: { center: [lon, lat], zoom, duration },
+          location: { center, zoom, duration },
           camera: { azimuth: cameraAzimuth(azimuth), tilt: 0, duration },
         });
       }
@@ -1809,6 +1834,7 @@
           );
         }
         if (entry.observer) entry.observer.disconnect();
+        document.removeEventListener('visibilitychange', entry.suspendNavigationMotion);
         if (entry.detachGestureListeners) entry.detachGestureListeners();
         destroyMapInstance(entry);
         entries.delete(id);

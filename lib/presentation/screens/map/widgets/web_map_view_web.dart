@@ -142,6 +142,8 @@ class WebMapView extends StatefulWidget {
     this.navigationForecastPath = const [],
     this.navigationForecastMs = 0,
     this.navigationFixId,
+    this.navigationCorrectionMs = 280,
+    this.navigationJitterMeters = 0,
     this.onDeviceHeading,
     this.destinationLatitude,
     this.destinationLongitude,
@@ -173,6 +175,8 @@ class WebMapView extends StatefulWidget {
   final List<Point> navigationForecastPath;
   final int navigationForecastMs;
   final int? navigationFixId;
+  final int navigationCorrectionMs;
+  final double navigationJitterMeters;
   final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
   final double? destinationLongitude;
@@ -277,6 +281,8 @@ class _WebMapViewState extends State<WebMapView> {
         ) ||
         oldWidget.navigationForecastMs != widget.navigationForecastMs ||
         oldWidget.navigationFixId != widget.navigationFixId ||
+        oldWidget.navigationCorrectionMs != widget.navigationCorrectionMs ||
+        oldWidget.navigationJitterMeters != widget.navigationJitterMeters ||
         oldWidget.destinationLatitude != widget.destinationLatitude ||
         oldWidget.destinationLongitude != widget.destinationLongitude;
   }
@@ -479,6 +485,8 @@ class _WebMapViewState extends State<WebMapView> {
     'navigationForecastPath': _mapCoordinates(widget.navigationForecastPath),
     'navigationForecastMs': widget.navigationForecastMs,
     'navigationFixId': widget.navigationFixId,
+    'navigationCorrectionMs': widget.navigationCorrectionMs,
+    'navigationJitterMeters': widget.navigationJitterMeters,
     'navigationManeuvers': [
       for (final maneuver in widget.navigationManeuvers)
         {
