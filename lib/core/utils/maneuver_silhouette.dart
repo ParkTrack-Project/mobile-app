@@ -39,6 +39,38 @@ class ManeuverSilhouette {
   }) {
     final base = -direction * headLength;
     final normal = Offset(-direction.dy, direction.dx);
+    final clearance = shaftWidth / 2 + outlineWidth / 2;
+    final headBounds = Rect.fromLTRB(
+      -headLength - clearance,
+      -headWidth / 2 - clearance,
+      clearance,
+      headWidth / 2 + clearance,
+    );
+    // The input ends before the straight shaft that leads into the head.
+    // Reject earlier portions of the sweep that could intrude into the head.
+    final headCorners = [
+      headBounds.topLeft,
+      headBounds.topRight,
+      headBounds.bottomRight,
+      headBounds.bottomLeft,
+    ];
+    Offset? previous;
+    for (final point in route) {
+      final local = Offset(
+        point.dx * direction.dx + point.dy * direction.dy,
+        point.dx * normal.dx + point.dy * normal.dy,
+      );
+      if (headBounds.contains(local) ||
+          (previous != null &&
+              Rect.fromPoints(
+                previous,
+                local,
+              ).inflate(0.001).overlaps(headBounds) &&
+              _ringsTouch([previous, local], headCorners, 0))) {
+        return null;
+      }
+      previous = local;
+    }
     final centerline = <Offset>[];
     for (final point in [...route, base]) {
       if (centerline.isEmpty || (centerline.last - point).distance > 0.05) {
