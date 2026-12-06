@@ -53,8 +53,9 @@ abstract final class NavigationMapStyle {
   static const arrowOutlineWidth = routeWidth * 0.1;
   static const arrowFill = 0xffffffff;
   static const arrowTurnRadius = routeWidth * 0.32;
-  static const preferredArrowLength = routeWidth * 3.5;
-  static const maximumArrowLength = routeWidth * 4;
+  static const minimumArrowLength = routeWidth * 3.5;
+  static const preferredArrowLength = routeWidth * 4.4;
+  static const maximumArrowLength = routeWidth * 5;
   static const maneuverShowSpanMeters = 2100.0;
   static const maneuverHideSpanMeters = 2300.0;
 
@@ -556,7 +557,7 @@ class PreparedRoute {
     const head = NavigationMapStyle.arrowHeadLength;
     const radius = NavigationMapStyle.arrowTurnRadius;
     const tailRadius = NavigationMapStyle.arrowShaftWidth / 2;
-    const minimumIncoming = width * 0.4;
+    const minimumIncoming = width * 1.2 - tailRadius;
     const preferredLength = NavigationMapStyle.preferredArrowLength;
     const maximumLength = NavigationMapStyle.maximumArrowLength;
     final previousDistance = _distanceAt(previous);
@@ -580,22 +581,28 @@ class PreparedRoute {
     );
     final tangentProduct = approach.distance * exit.distance;
     if (tangentProduct < 0.01) return null;
+    final tangentDot = approach.dx * exit.dx + approach.dy * exit.dy;
+    // A retraced centerline cannot show two distinct shafts.
+    final tangentCross = approach.dx * exit.dy - approach.dy * exit.dx;
+    if (tangentDot > 0 && tangentCross.abs() < tangentProduct * 0.001) {
+      return null;
+    }
     // Zero on a straight road and one for a complete reversal.
-    final bend =
-        ((1 +
-                    (approach.dx * exit.dx + approach.dy * exit.dy) /
-                        tangentProduct) /
-                2)
-            .clamp(0.0, 1.0);
+    final bend = ((1 + tangentDot / tangentProduct) / 2).clamp(0.0, 1.0);
     final minimumStart = turn + minimumIncoming * metersPerPixel;
     if (previousDistance < minimumStart) return null;
-    final preferredIncoming = width * (1 + bend * 0.2) - tailRadius;
+    final preferredIncoming = width * (1.5 + bend * 0.1) - tailRadius;
     final preferredStart = min(
       previousDistance,
       turn + preferredIncoming * metersPerPixel,
     );
-    final supportLength = head + width * (0.32 + bend * 0.04) + radius;
-    final firstTip = turn - supportLength * metersPerPixel;
+    final supportLength = head + width * 0.5 + radius;
+    final preferredOutgoing = width * (2.25 + bend * 0.15);
+    final firstTip = max(
+      nextDistance,
+      turn - preferredOutgoing * metersPerPixel,
+    );
+    if (turn - firstTip < supportLength * metersPerPixel) return null;
     final lastTip = max(
       nextDistance,
       minimumStart - (maximumLength - tailRadius) * metersPerPixel,
@@ -641,6 +648,7 @@ class PreparedRoute {
             headLength: head,
             outlineWidth: NavigationMapStyle.arrowOutlineWidth,
             turnRadius: radius,
+            minimumLength: NavigationMapStyle.minimumArrowLength,
             maximumLength: maximumLength,
           );
           if (silhouette != null) {
