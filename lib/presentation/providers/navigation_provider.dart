@@ -171,15 +171,17 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       );
     }
 
+    String? lastLocationError;
     _sub = ref
         .read(preferredLocationServiceProvider)
         .watchCurrentPosition()
         .listen(
           _onPosition,
           onError: (Object error) {
-            if (kIsWeb) {
+            if (kIsWeb && lastLocationError != error.toString()) {
+              lastLocationError = error.toString();
               debugPrint(
-                '[ParkTrackRoute] location stream: ${error.runtimeType}',
+                '[ParkTrackRoute] location stream: $lastLocationError',
               );
             }
           },
@@ -477,10 +479,11 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _recalculating = true;
     try {
       _publishPosition(from);
-      if (kIsWeb)
+      if (kIsWeb) {
         debugPrint(
           '[ParkTrackRoute] reroute: fix is outside the driving route',
         );
+      }
       final route = await requestRoute(from, destination);
       if (generation != _navigationGeneration) return;
       if (state?.isSnapped ?? false) return;
