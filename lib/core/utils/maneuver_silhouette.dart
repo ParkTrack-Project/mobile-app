@@ -18,22 +18,14 @@ class ManeuverSilhouette {
         .overlaps(other._polygon.getBounds().shift(otherOrigin))) {
       return false;
     }
-    if (Path.combine(
-      PathOperation.intersect,
-      _polygon,
-      other._polygon.shift(otherOrigin),
-    ).computeMetrics().isNotEmpty) {
-      return true;
-    }
-
-    // Disjoint fills can still touch along their outlines. The closest pair
-    // of points on two disjoint segments includes at least one endpoint.
     final translated = [
       for (final point in other.exterior) point + otherOrigin,
     ];
-    final clearanceSquared = clearance * clearance;
-    return _touchesEdge(exterior, translated, clearanceSquared) ||
-        _touchesEdge(translated, exterior, clearanceSquared);
+    if (_polygon.contains(translated.first) ||
+        other._polygon.contains(exterior.first - otherOrigin)) {
+      return true;
+    }
+    return _ringsTouch(exterior, translated, clearance * clearance);
   }
 
   static ManeuverSilhouette? build({
@@ -63,21 +55,40 @@ class ManeuverSilhouette {
         Offset.zero,
         base + normal * (headWidth / 2),
       ], true);
-    final union = Path.combine(PathOperation.union, shaft, head);
-
     // The swept shaft can enclose a tiny island on a tight loop. Only the
     // exterior boundary of the connected union belongs in the map polygon.
     final exterior = <Offset>[];
     var largestArea = 0.0;
-    for (final contour in union.computeMetrics(forceClosed: true)) {
-      final points = _sampleContour(contour);
-      final area = _signedArea(points);
-      if (area.abs() > largestArea) {
-        largestArea = area.abs();
-        exterior
-          ..clear()
-          ..addAll(area > 0 ? points : points.reversed);
+    try {
+      final union = Path.combine(PathOperation.union, shaft, head);
+      for (final contour in union.computeMetrics(forceClosed: true)) {
+        final points = _sampleContour(contour);
+        final area = _signedArea(points);
+        if (area.abs() > largestArea) {
+          largestArea = area.abs();
+          exterior
+            ..clear()
+            ..addAll(area > 0 ? points : points.reversed);
+        }
       }
+    } catch (_) {
+      // CanvasKit can fail to combine a tightly overlapping shaft and head.
+      // Keep the turn direction and arrow outline while the map keeps updating.
+      final tail =
+          base -
+          direction *
+              (base - centerline.first).distance.clamp(1, headLength * 2);
+      final shaftEdge = normal * (shaftWidth / 2);
+      final headEdge = normal * (headWidth / 2);
+      return ManeuverSilhouette._([
+        Offset.zero,
+        base + headEdge,
+        base + shaftEdge,
+        tail + shaftEdge,
+        tail - shaftEdge,
+        base - shaftEdge,
+        base - headEdge,
+      ], outlineWidth);
     }
     if (exterior.length < 3 ||
         !exterior.any((vertex) => vertex.distance < 0.01)) {
@@ -110,21 +121,35 @@ Path _sweep(List<Offset> centerline, double radius) {
   return path;
 }
 
-bool _touchesEdge(List<Offset> vertices, List<Offset> ring, double limit) {
-  for (var i = 0; i < ring.length; i++) {
-    final start = ring[i];
-    final edge = ring[(i + 1) % ring.length] - start;
-    final lengthSquared = edge.distanceSquared;
-    if (lengthSquared == 0) continue;
-    for (final vertex in vertices) {
-      final delta = vertex - start;
-      final projection =
-          (delta.dx * edge.dx + delta.dy * edge.dy) / lengthSquared;
-      final nearest = edge * projection.clamp(0.0, 1.0);
-      if ((delta - nearest).distanceSquared <= limit) return true;
+bool _ringsTouch(List<Offset> first, List<Offset> second, double limit) {
+  for (var i = 0; i < first.length; i++) {
+    final a = first[i];
+    final ab = first[(i + 1) % first.length] - a;
+    for (var j = 0; j < second.length; j++) {
+      final c = second[j];
+      final cd = second[(j + 1) % second.length] - c;
+      final delta = c - a;
+      final cross = _cross(ab, cd);
+      if (cross != 0) {
+        final t = _cross(delta, cd) / cross;
+        final u = _cross(delta, ab) / cross;
+        if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return true;
+      }
+      // For disjoint segments, one of the closest points is an endpoint.
+      if (_distanceToSegmentSquared(delta, ab) <= limit ||
+          _distanceToSegmentSquared(-delta, cd) <= limit) {
+        return true;
+      }
     }
   }
   return false;
+}
+
+double _distanceToSegmentSquared(Offset delta, Offset edge) {
+  final lengthSquared = edge.distanceSquared;
+  if (lengthSquared == 0) return delta.distanceSquared;
+  final projection = (delta.dx * edge.dx + delta.dy * edge.dy) / lengthSquared;
+  return (delta - edge * projection.clamp(0.0, 1.0)).distanceSquared;
 }
 
 List<Offset> _smooth(List<Offset> points, double radius) {
