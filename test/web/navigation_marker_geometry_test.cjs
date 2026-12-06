@@ -32,7 +32,7 @@ test('Android packages the shared geometry at the previous GLB zoom curve', () =
     assert.equal(native.readFloatBE(offset + 4), Math.fround(length));
     offset += 8;
   }
-  for (const ms of [1000, 1333, 1666, 1999, 2332, 2532, 3032]) {
+  for (const ms of [1500, 1833, 2166, 2499, 2832, 3032, 3532]) {
     assert.equal(native.readInt32BE(offset), ms);
     offset += 4;
   }
