@@ -33,7 +33,8 @@ class YandexRoute {
         switch (type) {
           'FREE' => RouteTraffic.free,
           'LIGHT' => RouteTraffic.slow,
-          'HARD' || 'VERY_HARD' || 'BLOCKED' => RouteTraffic.heavy,
+          'HARD' => RouteTraffic.heavy,
+          'VERY_HARD' || 'BLOCKED' => RouteTraffic.severe,
           _ => RouteTraffic.unknown,
         },
     ];
