@@ -7,20 +7,22 @@ const {
   defaultVisualState,
   NavigationMarkerFlight,
   NavigationMarkerStartup,
+  startupTiming,
 } = globalThis.parkTrackMarkerGeometry;
 
-test('takeoff starts with the original front-light boundary and does not restart', () => {
+test('takeoff starts with the front-light boundary and does not restart', () => {
   const startup = new NavigationMarkerStartup();
   const flight = new NavigationMarkerFlight();
   const frame = (now) => flight.apply(
     now, startup.takeoffElapsed(now), startup.apply(now, defaultVisualState));
   assert.equal(frame(100).hoverHeight, 0);
   startup.firstVisibleFrame(1000);
-  assert.equal(frame(4031).frontLightIntensity, 0);
-  assert.equal(frame(4032).frontLightIntensity, 1);
-  assert.equal(frame(4032).hoverHeight, 0);
-  assert.equal(frame(4032 + 325).hoverHeight, defaultVisualState.hoverHeight / 2);
-  assert.equal(frame(4032 + 650).hoverHeight, defaultVisualState.hoverHeight);
+  const end = 1000 + startupTiming.end;
+  assert.equal(frame(end - 1).frontLightIntensity, 0);
+  assert.equal(frame(end).frontLightIntensity, 1);
+  assert.equal(frame(end).hoverHeight, 0);
+  assert.equal(frame(end + 325).hoverHeight, defaultVisualState.hoverHeight / 2);
+  assert.equal(frame(end + 650).hoverHeight, defaultVisualState.hoverHeight);
   assert.equal(frame(10_000), defaultVisualState);
 });
 
