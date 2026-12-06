@@ -242,7 +242,7 @@ class _WebMapViewState extends State<WebMapView> {
     if (_hasStructuralChanges(oldWidget)) {
       _updateMap();
     } else if (_hasPositionChanges(oldWidget)) {
-      _updatePosition();
+      _updatePosition(oldWidget);
     }
   }
 
@@ -426,13 +426,15 @@ class _WebMapViewState extends State<WebMapView> {
         ? 'ru_RU'
         : 'en_RU';
 
-    final position = _positionState(dark: isDark);
+    final position = _positionState();
     final state = <String, Object?>{
       'theme': isDark ? 'dark' : 'light',
       'locale': locale,
       'zones': _zoneState(),
       'route': _routeState(),
       'previewLines': _routeLineState(widget.previewLines, dark: isDark),
+      'navigationLines': _routeLineState(widget.navigationLines, dark: isDark),
+      'navigationManeuvers': _maneuverState(isDark),
       'navigationMapStyle': {
         'routeWidth': NavigationMapStyle.routeWidth,
         'routeOutlineWidth': NavigationMapStyle.routeOutlineWidth,
@@ -455,15 +457,37 @@ class _WebMapViewState extends State<WebMapView> {
     _updateYandexMap(_elementId.toJS, stateJson.toJS);
   }
 
-  void _updatePosition() {
+  void _updatePosition(WebMapView oldWidget) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final positionJson = jsonEncode(_positionState(dark: isDark));
-    if (positionJson == _lastPositionJson) return;
+    final position = _positionState();
+    final positionJson = jsonEncode(position);
+    final moved = positionJson != _lastPositionJson;
+    final linesChanged = !identical(
+      oldWidget.navigationLines,
+      widget.navigationLines,
+    );
+    final arrowsChanged = !identical(
+      oldWidget.navigationManeuvers,
+      widget.navigationManeuvers,
+    );
+    if (!moved && !linesChanged && !arrowsChanged) return;
     _lastPositionJson = positionJson;
-    _updateYandexMapPosition(_elementId.toJS, positionJson.toJS);
+    _lastStateJson = null;
+    final payload = linesChanged || arrowsChanged
+        ? jsonEncode({
+            if (moved) ...position,
+            if (linesChanged)
+              'navigationLines': _routeLineState(
+                widget.navigationLines,
+                dark: isDark,
+              ),
+            if (arrowsChanged) 'navigationManeuvers': _maneuverState(isDark),
+          })
+        : positionJson;
+    _updateYandexMapPosition(_elementId.toJS, payload.toJS);
   }
 
-  Map<String, Object?> _positionState({required bool dark}) => {
+  Map<String, Object?> _positionState() => {
     'user': widget.userLatitude != null && widget.userLongitude != null
         ? [
             widget.userLatitude,
@@ -489,12 +513,10 @@ class _WebMapViewState extends State<WebMapView> {
             widget.navigationHeadingUp,
           ]
         : null,
-    'navigationLines': _routeLineState(widget.navigationLines, dark: dark),
     'navigationMotionPath': _mapCoordinates(widget.navigationMotionPath),
     'navigationForecastPath': _mapCoordinates(widget.navigationForecastPath),
     'navigationForecastMs': widget.navigationForecastMs,
     'navigationFixId': widget.navigationFixId,
-    'navigationManeuvers': _maneuverState(dark),
     'destination':
         widget.destinationLatitude != null &&
             widget.destinationLongitude != null

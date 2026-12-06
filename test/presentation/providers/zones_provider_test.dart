@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +18,8 @@ class _FakeZonesRepository extends ZonesRepository {
     : super(ZonesApi(Dio()), OccupancyApi(Dio()), ForecastsApi(Dio()));
 
   bool fail = false;
+  Future<void>? pending;
+  final requestTokens = <CancelToken?>[];
   final requestedModes = <String>[];
   final requestedIsActive = <bool?>[];
   final cachedZone = const Zone(
@@ -36,6 +40,8 @@ class _FakeZonesRepository extends ZonesRepository {
   }) async {
     requestedModes.add('now');
     requestedIsActive.add(isActive);
+    requestTokens.add(cancelToken);
+    await pending;
     if (fail) {
       throw DioException.connectionError(
         requestOptions: RequestOptions(path: '/zones'),
@@ -71,6 +77,26 @@ class _FakeZonesRepository extends ZonesRepository {
 }
 
 void main() {
+  test('joins identical in-flight viewport and refresh requests', () async {
+    final response = Completer<void>();
+    final repository = _FakeZonesRepository()..pending = response.future;
+    final container = ProviderContainer(
+      overrides: [zonesRepositoryProvider.overrideWithValue(repository)],
+    );
+    addTearDown(container.dispose);
+    final notifier = container.read(rawZonesProvider.notifier);
+    final first = notifier.fetchZones('1,2,3,4');
+    final duplicate = notifier.fetchZones('1,2,3,4');
+    final refresh = notifier.refresh();
+    expect(repository.requestedModes, ['now']);
+    expect(repository.requestTokens.single!.isCancelled, isFalse);
+    response.complete();
+    await Future.wait([first, duplicate, refresh]);
+    final current = container.read(rawZonesProvider).requireValue;
+    await notifier.refresh();
+    expect(container.read(rawZonesProvider).requireValue, same(current));
+  });
+
   test('refreshes parking availability inside the requested interval', () {
     expect(
       zoneAutoRefreshInterval,
