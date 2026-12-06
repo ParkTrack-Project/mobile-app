@@ -73,11 +73,21 @@ enum RouteTraffic {
   free(0xff82ea0f, 0xff488108),
   slow(0xffffff41, 0xff8c8c24),
   heavy(0xfffc5414, 0xff8b2e0b),
-  jam(0xff902104, 0xff4f1202);
+  jam(0xff902104, 0xff4f1202),
+  standstill(0xff902104, 0xff4f1202);
 
   const RouteTraffic(this.argb, this._outline);
   final int argb;
   final int _outline;
+
+  static RouteTraffic fromYandexJamType(String type) => switch (type) {
+    'FREE' => free,
+    'LIGHT' => slow,
+    'HARD' => heavy,
+    'VERY_HARD' => jam,
+    'BLOCKED' => standstill,
+    _ => unknown,
+  };
 
   int colorFor({required bool dark}) => switch (this) {
     unknown when dark => 0xff648ff3,
@@ -173,6 +183,8 @@ class PreparedRoute {
   final List<RouteTraffic> _traffic;
   final List<int> _trafficRunStarts;
   final List<double>? _annotatedManeuverPositions;
+  final _maneuverGeometry = <int, _LocatedManeuver?>{};
+  double? _maneuverGeometryZoom;
   late final List<double> _arrowPositions =
       (_annotatedManeuverPositions ??
               [for (final turn in _turns) turn.pointIndex.toDouble()])
@@ -353,6 +365,10 @@ class PreparedRoute {
     Point? near,
     double radiusMeters = double.infinity,
   }) {
+    if (_maneuverGeometryZoom != zoom) {
+      _maneuverGeometryZoom = zoom;
+      _maneuverGeometry.clear();
+    }
     final arrows = <RouteManeuverArrow>[];
     final visible = <_LocatedManeuver>[];
     final first = firstUpcomingManeuverIndex(match);
@@ -365,13 +381,16 @@ class PreparedRoute {
       if (near != null && navDistanceM(near, center) > radiusMeters) {
         continue;
       }
-      final arrow = _maneuverArrow(
-        position: position,
-        previous: i == 0 ? 0 : _arrowPositions[i - 1],
-        next: i + 1 == _arrowPositions.length
-            ? points.length - 1.0
-            : _arrowPositions[i + 1],
-        zoom: zoom,
+      final arrow = _maneuverGeometry.putIfAbsent(
+        i,
+        () => _maneuverArrow(
+          position: position,
+          previous: i == 0 ? 0 : _arrowPositions[i - 1],
+          next: i + 1 == _arrowPositions.length
+              ? points.length - 1.0
+              : _arrowPositions[i + 1],
+          zoom: zoom,
+        ),
       );
       if (arrow != null &&
           !visible.any(
@@ -509,7 +528,13 @@ class PreparedRoute {
     if (turn - nextDistance < headLength) return null;
 
     final candidates = {
-      for (final adjustment in [0.0, shaftRadius, -shaftRadius])
+      for (final adjustment in [
+        0.0,
+        shaftRadius,
+        -shaftRadius,
+        shaftRadius * 2,
+        shaftRadius * 3,
+      ])
         max(nextDistance, turn - (forwardLength + adjustment) * metersPerPixel),
     };
     // Favor a head that lies on one outgoing leg. On a continuous bend the

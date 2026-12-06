@@ -58,7 +58,7 @@ function harness() {
   return { ...window.draw, entry, objects };
 }
 
-test('fades only the arrow and preserves route and polygon geometry', () => {
+test('keeps maneuver fill and outline opaque over the route', () => {
   const { entry, renderNavigationRoute } = harness();
   const state = {
     navigationMapStyle: {
@@ -85,8 +85,10 @@ test('fades only the arrow and preserves route and polygon geometry', () => {
     outlineColor: '#0e408c80',
   };
   renderNavigationRoute(entry, state);
-  assert.equal(arrow.props.style.fill, '#ffffff80');
-  assert.equal(arrow.props.style.stroke[0].color, '#0e408c80');
+  assert.equal(arrow.props.style.fill, '#ffffff');
+  assert.equal(arrow.props.style.fillOpacity, 1);
+  assert.equal(arrow.props.style.stroke[0].opacity, 1);
+  assert.equal(arrow.props.style.stroke[0].color, '#0e408c');
   assert.equal(arrow.lastUpdate.geometry, undefined);
   assert.equal(arrow.props.geometry, ring);
   assert.equal(route.lastUpdate, undefined);
