@@ -17,6 +17,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart' hide RouteMatch;
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
+import '../../../core/utils/adaptive_navigation_zoom.dart';
 import '../../providers/zones_provider.dart';
 import '../../../domain/models/route_result.dart';
 import '../../../domain/models/zone.dart';
@@ -273,6 +274,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Timer? _compassHeadingTimer;
   double? _deviceHeading;
   bool _navigationFollowing = true;
+  final _navigationZoom = AdaptiveNavigationZoom();
   bool _navigationHeadingUp = true;
   Timer? _navigationFollowTimer;
   Timer? _navigationCameraTransition;
@@ -1124,11 +1126,32 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final heading = _navigationHeadingUp ? _navigationHeading(nav) : 0.0;
     final target = nav.currentPosition;
     final margins = _navigationMargins();
+    final fixId = nav.fixId;
+    final fixAgeMicros = fixId == null
+        ? -1
+        : DateTime.now().microsecondsSinceEpoch - fixId;
+    final routeMatch = nav.routeMatch;
+    final zoom = _navigationZoom.update(
+      fixTime: fixId == null ? null : Duration(microseconds: fixId),
+      speedKmh: nav.speedKmh,
+      nextTurn: nav.nextTurn,
+      followingTurnSpacing: routeMatch == null
+          ? null
+          : nav.preparedRoute?.distanceBetweenUpcomingTurns(routeMatch),
+      viewportHeight: MediaQuery.sizeOf(context).height - margins.vertical,
+      available:
+          fixAgeMicros >= 0 &&
+          fixAgeMicros <= AdaptiveNavigationZoom.maximumFixAge.inMicroseconds &&
+          nav.isSnapped &&
+          !nav.isOffRoute &&
+          !nav.isRecalculating,
+      neutralZoom: _myLocationZoom,
+    );
     if (kIsWeb) {
       _webMapController.follow(
         target.latitude,
         target.longitude,
-        _myLocationZoom,
+        zoom,
         heading,
         top: margins.top,
         right: margins.right,
@@ -1142,7 +1165,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           CameraUpdate.newCameraPosition(
             CameraPosition(
               target: target,
-              zoom: _myLocationZoom,
+              zoom: zoom,
               azimuth: heading,
               tilt: 0,
             ),
@@ -2946,6 +2969,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     ref.listen(navigationProvider, (prev, nav) {
       if (nav == null) {
+        _navigationZoom.reset();
         if (prev == null) return;
         _navigationFollowTimer?.cancel();
         _navigationCameraTransition?.cancel();
@@ -2994,6 +3018,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           if (mounted) _moveNavigationCamera(seconds: 0.8, recenter: true);
         });
       } else if (prev.currentPosition != nav.currentPosition ||
+          prev.fixId != nav.fixId ||
           prev.heading != nav.heading ||
           prev.hasMoved != nav.hasMoved) {
         _scheduleNavigationCamera();
