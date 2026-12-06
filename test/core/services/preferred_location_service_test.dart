@@ -9,6 +9,83 @@ import 'package:mobile/core/storage/location_storage.dart';
 void main() {
   const grace = Duration(milliseconds: 40);
 
+  test(
+    'uses the same coarse fix for parking and rejects it for navigation',
+    () async {
+      final coarse = _position(1, 2, accuracy: 150, timestamp: DateTime.now());
+      final platform = _FakeLocationPlatform(
+        current: coarse,
+        stream: Stream.value(coarse),
+      );
+      final service = PreferredLocationService(
+        platform: platform,
+        storage: _FakeLocationStorage(),
+        preferAndroidNetwork: false,
+        acquisitionTimeout: const Duration(milliseconds: 80),
+      );
+      final parking = service.acquirePosition(
+        maximumAccuracy: LocationAccuracyPolicy.parking,
+      );
+      expect(
+        identical(
+          parking,
+          service.acquirePosition(
+            maximumAccuracy: LocationAccuracyPolicy.parking,
+          ),
+        ),
+        isTrue,
+      );
+      expect(await parking, coarse);
+      await expectLater(
+        service.acquirePosition(
+          maximumAccuracy: LocationAccuracyPolicy.navigationStart,
+          current: coarse,
+        ),
+        throwsA(
+          isA<InsufficientLocationAccuracy>().having(
+            (e) => e.best.accuracy,
+            'best',
+            150,
+          ),
+        ),
+      );
+      expect(platform.currentCalls, 0);
+    },
+  );
+
+  test(
+    'ignores stale cache and untrustworthy accuracy and completes at the deadline',
+    () async {
+      final old = _position(
+        1,
+        2,
+        timestamp: DateTime.now().subtract(const Duration(minutes: 2)),
+      );
+      final invalid = _position(
+        1,
+        2,
+        accuracy: double.nan,
+        timestamp: DateTime.now(),
+      );
+      final service = PreferredLocationService(
+        platform: _FakeLocationPlatform(
+          current: invalid,
+          cached: old,
+          stream: Stream.value(invalid),
+        ),
+        storage: _FakeLocationStorage(),
+        preferAndroidNetwork: false,
+        acquisitionTimeout: const Duration(milliseconds: 60),
+      );
+      await expectLater(
+        service.acquirePosition(
+          maximumAccuracy: LocationAccuracyPolicy.routePreview,
+        ),
+        throwsA(isA<PositionUpdateException>()),
+      );
+    },
+  );
+
   test('returns Android network position without calling GPS', () async {
     final platform = _FakeLocationPlatform(current: _position(2, 2));
     final networkStorage = _FakeLocationStorage();
