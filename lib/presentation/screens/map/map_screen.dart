@@ -295,6 +295,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   int get _maneuverZoomStep =>
       (_maneuverCameraZoom * _maneuverZoomStepsPerLevel).round();
   int _nativeManeuverGeometryGeneration = 0;
+  Object? _initialNativeManeuverCamera;
   bool _maneuverSpanSamplePending = false;
   bool _maneuverSpanNeedsSample = false;
   double _nativeManeuverScaleCorrection = 1;
@@ -1000,22 +1001,26 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _navigationFrameScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _navigationFrameScheduled = false;
-      if (mounted) _moveNavigationCamera(seconds: seconds);
+      if (mounted) unawaited(_moveNavigationCamera(seconds: seconds));
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  void _moveNavigationCamera({double seconds = 0.44, bool recenter = false}) {
+  Future<bool>? _moveNavigationCamera({
+    double seconds = 0.44,
+    bool recenter = false,
+  }) {
     final nav = ref.read(navigationProvider);
     if (nav == null ||
         !_navigationFollowing ||
         (!recenter && (_navigationCameraTransition?.isActive ?? false))) {
-      return;
+      return null;
     }
     final heading = _navigationHeadingUp ? _navigationHeading(nav) : 0.0;
     final target = nav.currentPosition;
     final margins = _navigationMargins();
     final tilt = _adaptiveTiltAngle(nav, margins);
+    Future<bool>? nativeMove;
     if (kIsWeb) {
       final departureDistance = nav.distanceToRouteStart;
       _webMapController.follow(
@@ -1038,18 +1043,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
         durationSeconds: seconds,
       );
     } else {
-      unawaited(
-        _mapController?.moveCamera(
-          CameraUpdate.newCameraPosition(
-            CameraPosition(
-              target: target,
-              zoom: _myLocationZoom,
-              azimuth: heading,
-              tilt: tilt,
-            ),
+      nativeMove = _mapController?.moveCamera(
+        CameraUpdate.newCameraPosition(
+          CameraPosition(
+            target: target,
+            zoom: _myLocationZoom,
+            azimuth: heading,
+            tilt: tilt,
           ),
-          animation: MapAnimation(duration: seconds),
         ),
+        animation: MapAnimation(duration: seconds),
       );
     }
     if (recenter) {
@@ -1059,6 +1062,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _scheduleNavigationCamera,
       );
     }
+    return nativeMove;
   }
 
   void _pauseNavigationFollow({required bool finished}) {
@@ -1107,7 +1111,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void _resumeNavigationFollow() {
     _navigationFollowTimer?.cancel();
     if (!_navigationFollowing) setState(() => _navigationFollowing = true);
-    _moveNavigationCamera(seconds: 0.9, recenter: true);
+    unawaited(_moveNavigationCamera(seconds: 0.9, recenter: true));
   }
 
   void _animateNavigationMarker(
@@ -1186,7 +1190,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
   );
 
   bool _showManeuvers(NavigationData? navigation, double viewportWidth) {
-    if (navigation == null) return false;
+    if (navigation == null || _initialNativeManeuverCamera != null) {
+      return false;
+    }
     final latitude = (_lastCameraTarget ?? navigation.currentPosition).latitude;
     final groundSpan =
         viewportWidth *
@@ -3052,6 +3058,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _cachedManeuverInput = null;
         _cachedManeuvers = const [];
         _maneuversVisible = false;
+        _initialNativeManeuverCamera = null;
         setState(() {
           _routePolyline = null;
           _lastRequestedRoute = null;
@@ -3102,8 +3109,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
           );
         }
         unawaited(_mapController?.toggleTrafficLayer(visible: true));
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _moveNavigationCamera(seconds: 0.8, recenter: true);
+        // The native renderer can display the preview-scale polygons briefly
+        // after the initial follow camera has zoomed in.
+        final initialCamera = !kIsWeb ? Object() : null;
+        _initialNativeManeuverCamera = initialCamera;
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (!mounted || _initialNativeManeuverCamera != initialCamera) return;
+          try {
+            await _moveNavigationCamera(seconds: 0.8, recenter: true);
+          } finally {
+            if (mounted &&
+                initialCamera != null &&
+                _initialNativeManeuverCamera == initialCamera) {
+              _initialNativeManeuverCamera = null;
+              _dynamicMapRevision.value++;
+            }
+          }
         });
       } else if (prev.currentPosition != nav.currentPosition ||
           prev.heading != nav.heading ||
