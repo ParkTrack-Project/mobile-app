@@ -14,12 +14,32 @@ class NavigationTurnCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final nav = ref.watch(navigationProvider);
     if (nav == null) return const SizedBox.shrink();
-    return _TurnCard(
+    final card = _TurnCard(
       turn: nav.nextTurn,
       isRecalculating: nav.isRecalculating,
       isOffRoute: nav.isOffRoute,
       distanceToRouteStart: nav.distanceToRouteStart,
       hasArrived: nav.hasArrived,
+    );
+    if (!nav.locationUncertain) return card;
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        card,
+        const SizedBox(height: 4),
+        Semantics(
+          liveRegion: true,
+          child: Material(
+            color: theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Text(ref.watch(l10nProvider).navigationSignalLost),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

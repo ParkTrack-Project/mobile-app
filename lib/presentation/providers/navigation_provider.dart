@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
 import '../../core/services/yandex_web_route.dart';
+import '../../core/services/preferred_location_service.dart';
 import 'app_providers.dart';
 
 class NavigationData {
@@ -17,6 +18,7 @@ class NavigationData {
   final NavTurn? nextTurn;
   final bool isOffRoute;
   final bool isRecalculating;
+  final bool locationUncertain;
   final double? distanceToRouteStart;
   final Point currentPosition;
   final double heading;
@@ -48,6 +50,7 @@ class NavigationData {
     this.nextTurn,
     this.isOffRoute = false,
     this.isRecalculating = false,
+    this.locationUncertain = false,
     this.distanceToRouteStart,
   });
 
@@ -78,6 +81,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
 
   StreamSubscription<Position>? _sub;
   Timer? _arrivalTimer;
+  Timer? _signalTimer;
   DrivingSession? _drivingSession;
   YandexWebRouteCancellation? _webRouteCancellation;
 
@@ -92,6 +96,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int _navigationGeneration = 0;
   bool _snapped = false;
   bool _recalculating = false;
+  bool _locationUncertain = false;
+  int _recoveryFixes = 0;
+  int _locationRevision = 0;
   DateTime? _retryAfter;
   Point? _lastRerouteOrigin;
   Position? _headingOrigin;
@@ -129,6 +136,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   }) async {
     final generation = ++_navigationGeneration;
     _arrivalTimer?.cancel();
+    _signalTimer?.cancel();
     _arrivalTimer = null;
     final subscription = _sub;
     _sub = null;
@@ -149,6 +157,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _speedKmh = 0;
     _forecastSpeedMps = 0;
     _recalculating = false;
+    _locationUncertain = false;
+    _recoveryFixes = 0;
     _retryAfter = null;
     _lastRerouteOrigin = null;
     _setRoute(
@@ -162,6 +172,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       requestedOrigin: requestedOrigin,
     );
     _publishPosition(initialPosition);
+    _armLocationSignalTimeout();
     if (kIsWeb) {
       debugPrint(
         '[ParkTrackRoute] start: vertices=${route.length}, '
@@ -200,6 +211,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _navigationGeneration++;
     _arrivalTimer?.cancel();
     _arrivalTimer = null;
+    _signalTimer?.cancel();
+    _signalTimer = null;
     _sub?.cancel();
     _sub = null;
     _drivingSession?.close();
@@ -285,11 +298,24 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   void _onPosition(Position position) {
     final lastFixAt = _lastFixAt;
     if ((lastFixAt != null && !position.timestamp.isAfter(lastFixAt)) ||
-        DateTime.now().difference(position.timestamp) >
-            const Duration(seconds: 15)) {
+        !LocationAccuracyPolicy.isRecent(position, DateTime.now())) {
       return;
     }
     _lastFixAt = position.timestamp;
+    if (!LocationAccuracyPolicy.isValid(position) ||
+        position.accuracy > LocationAccuracyPolicy.navigationStart) {
+      _recoveryFixes = 0;
+      _suspendLocationGuidance();
+      return;
+    }
+    if (_locationUncertain &&
+        position.accuracy > LocationAccuracyPolicy.navigationPreferred &&
+        ++_recoveryFixes < 2) {
+      return;
+    }
+    _locationUncertain = false;
+    _recoveryFixes = 0;
+    _armLocationSignalTimeout();
     final current = Point(
       latitude: position.latitude,
       longitude: position.longitude,
@@ -322,6 +348,29 @@ class NavigationNotifier extends Notifier<NavigationData?> {
             navDistanceM(lastRerouteOrigin, current) >= 40)) {
       unawaited(_recalculate(current));
     }
+  }
+
+  void _armLocationSignalTimeout() {
+    _signalTimer?.cancel();
+    _signalTimer = Timer(
+      LocationAccuracyPolicy.acquisitionTimeout,
+      _suspendLocationGuidance,
+    );
+  }
+
+  void _suspendLocationGuidance() {
+    if (_locationUncertain) return;
+    _locationUncertain = true;
+    _locationRevision++;
+    _arrivalTimer?.cancel();
+    _arrivalTimer = null;
+    _webRouteCancellation?.cancel();
+    _cursorForecast = null;
+    _cursorFixId = null;
+    _headingOrigin = null;
+    _speedKmh = 0;
+    _forecastSpeedMps = 0;
+    if (_lastPosition case final position?) _publishPosition(position);
   }
 
   void _updateCourse(Position position, Point current, double speed) {
@@ -434,6 +483,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       nextTurn: approaching ? null : prepared.nextTurn(match),
       isOffRoute: offRoute,
       isRecalculating: _recalculating,
+      locationUncertain: _locationUncertain,
       distanceToRouteStart: approaching
           ? navDistanceM(point, prepared.points.first)
           : null,
@@ -442,6 +492,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
 
   Future<void> _recalculate(Point from) async {
     final generation = _navigationGeneration;
+    final locationRevision = _locationRevision;
     final destination = _destination;
     if (destination == null) return;
     _lastRerouteOrigin = from;
@@ -454,7 +505,10 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         );
       }
       final route = await requestRoute(from, destination);
-      if (generation != _navigationGeneration) return;
+      if (generation != _navigationGeneration ||
+          locationRevision != _locationRevision) {
+        return;
+      }
       if (state?.isSnapped ?? false) return;
       if (route == null || route.points.length < 2) {
         throw StateError('The routing service did not return a driving route');
@@ -477,7 +531,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       }
     } catch (error, stackTrace) {
       // Keep the current route and wait for a new off-route fix to retry.
-      if (kIsWeb && generation == _navigationGeneration) {
+      if (kIsWeb &&
+          generation == _navigationGeneration &&
+          locationRevision == _locationRevision) {
         debugPrint('[ParkTrackRoute] reroute failed: $error\n$stackTrace');
       }
     } finally {
