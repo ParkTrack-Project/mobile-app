@@ -16,7 +16,7 @@ void main() {
   });
 
   test('keeps rendering and service contracts implemented', () {
-    expect(bridge, isNot(contains('window.ymaps.route')));
+    expect(bridge, contains('meta[name="yandex-v21-traffic-routing"]'));
     expect(bridge, isNot(contains('/services/route/2.0/')));
     expect(bridge, contains('const responses = await withTimeout('));
     expect(bridge, contains('api.route({'));
@@ -186,7 +186,7 @@ void main() {
     expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.25'));
+    expect(indexHtml, contains('yandex_maps.js?v=3.26'));
   });
 
   test('updates moving markers without rebuilding parking zones', () {
