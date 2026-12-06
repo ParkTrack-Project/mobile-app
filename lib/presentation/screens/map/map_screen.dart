@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart'
         setEquals,
         visibleForTesting;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart' hide RouteMatch;
@@ -33,6 +34,7 @@ import '../../../core/utils/adaptive_navigation_tilt.dart';
 import '../../../core/utils/navigation_deeplink.dart';
 import '../../../core/utils/navigation_visual_motion.dart';
 import '../../../core/utils/nav_math.dart';
+import '../../../core/utils/navigation_body_roll.dart';
 import '../../../core/utils/app_share.dart';
 import '../../../core/utils/error_snackbar.dart';
 import '../../../core/localization/app_localizations.dart';
@@ -289,6 +291,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Point? _navigationMarkerPoint;
   AnimationController? _navigationHeadingAnimation;
   double? _navigationHeadingTarget;
+  final _navigationRollEstimator = NavigationBodyRoll();
+  double _navigationBodyRoll = 0;
+  Timer? _navigationRollExpiry;
   List<Point> _navigationMotionPath = const [];
   List<Point> _navigationTrail = const [];
   YandexRoute? _lastRequestedRoute;
@@ -535,6 +540,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _userLocationAnimation?.dispose();
     _navigationFollowTimer?.cancel();
     _navigationCameraTransition?.cancel();
+    _navigationRollExpiry?.cancel();
     _navigationMarkerAnimation?.dispose();
     _navigationHeadingAnimation?.dispose();
     _compassAzimuth.dispose();
@@ -1116,6 +1122,48 @@ class _MapScreenState extends ConsumerState<MapScreen>
   double _navigationHeading(NavigationData nav) => nav.hasMoved
       ? nav.heading
       : _deviceHeading ?? _validUserHeading(_userPosition) ?? 0;
+
+  void _observeNavigationRoll(NavigationData? previous, NavigationData? nav) {
+    if (nav == null) _navigationRollEstimator.reset();
+    final target = nav == null
+        ? 0.0
+        : _navigationRollEstimator.observe(
+            fixMicros: nav.fixId,
+            speedKmh: nav.speedKmh,
+            headingDegrees: nav.heading,
+            route: nav.preparedRoute,
+            match: nav.routeMatch,
+            reliable: nav.hasMoved &&
+                nav.isSnapped &&
+                !nav.isOffRoute &&
+                !nav.isRecalculating,
+          );
+    _setNavigationRoll(target);
+    if (target == 0) {
+      _navigationRollExpiry?.cancel();
+      return;
+    }
+    if (nav?.fixId == previous?.fixId) return;
+    _navigationRollExpiry?.cancel();
+    _navigationRollExpiry = Timer(NavigationBodyRoll.timeout, () {
+      if (!mounted) return;
+      _navigationRollEstimator.reset();
+      if (kIsWeb) {
+        setState(() => _setNavigationRoll(0));
+      } else {
+        _setNavigationRoll(0);
+      }
+    });
+  }
+
+  void _setNavigationRoll(double target) {
+    if (target == _navigationBodyRoll) return;
+    _navigationBodyRoll = target;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    unawaited(_mapController?.setAndroidNavigationMarkerVisualState(
+      bodyRoll: target,
+    ).onError<PlatformException>((_, _) {}));
+  }
 
   EdgeInsets _navigationMargins() {
     final height = MediaQuery.sizeOf(context).height;
@@ -3066,6 +3114,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           ),
         );
       }
+      _observeNavigationRoll(prev, nav);
       if (nav == null) {
         _navigationZoom.reset();
         if (prev == null) return;
@@ -3632,6 +3681,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 navigationCorrectionMs:
                     _navigationMotionPolicy.correction.inMilliseconds,
                 navigationJitterMeters: _navigationMotionPolicy.jitterMeters,
+                navigationBodyRoll: _navigationBodyRoll,
                 activeRouteZoneId: _activeRouteZoneId,
                 userLatitude: isNavigating ? null : _userPosition?.latitude,
                 userLongitude: isNavigating ? null : _userPosition?.longitude,

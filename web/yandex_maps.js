@@ -368,6 +368,7 @@
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
+    entry.navigationBodyRoll = null;
     entry.navigationTrail = null;
     entry.navigationFeatures = new Map();
     entry.destinationMarkerObject = null;
@@ -1327,6 +1328,7 @@
     entry.navigationCoordinates = null;
     entry.navigationTarget = null;
     entry.navigationFixId = null;
+    entry.navigationBodyRoll = null;
     updateNavigationTrail(entry, [], null);
   }
 
@@ -1412,6 +1414,7 @@
       state.navigationBrakeIntensity ?? 0,
       state.navigationHeadlightReach ?? 1,
       state.navigationCorrectionMs ?? null,
+      state.navigationBodyRoll ?? null,
       navigationHeading,
       state.user
         ? [
@@ -1445,6 +1448,7 @@
       entry.navigationMarkerObject.setVisualState({
         brakeIntensity: state.navigationBrakeIntensity ?? 0,
         headlightReach: state.navigationHeadlightReach ?? 1,
+        bodyRoll: state.navigationBodyRoll ?? 0,
       });
       animateNavigationMarker(entry, coordinates, state);
     } else if (entry.navigationMarkerObject || entry.navigationMarkerStartup) {
