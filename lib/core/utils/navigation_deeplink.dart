@@ -1,8 +1,27 @@
 import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter/foundation.dart';
 
 typedef CanLaunchExternalUri = Future<bool> Function(Uri uri);
 typedef LaunchExternalUri =
     Future<bool> Function(Uri uri, LaunchMode launchMode);
+
+Future<void> openYandexNavigatorRoute(double latitude, double longitude) async {
+  _validateCoordinates(latitude, longitude);
+  if (!kIsWeb) {
+    final navigator = Uri(
+      scheme: 'yandexnavi',
+      host: 'build_route_on_map',
+      queryParameters: {
+        'lat_to': '$latitude',
+        'lon_to': '$longitude',
+        'appmetrica_tracking_id': '1178268795219767552',
+      },
+    );
+    if (await launchUrl(navigator, mode: LaunchMode.externalApplication))
+      return;
+  }
+  await openYandexMapsRoute(latitude, longitude);
+}
 
 Uri buildYandexMapsRouteUri(double latitude, double longitude) {
   _validateCoordinates(latitude, longitude);

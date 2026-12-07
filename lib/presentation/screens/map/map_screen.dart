@@ -1701,9 +1701,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  Future<void> _openExternalMap(double latitude, double longitude) async {
+  Future<void> _openExternalMap(
+    double latitude,
+    double longitude, {
+    bool navigator = false,
+  }) async {
     try {
-      await openYandexMapsRoute(latitude, longitude);
+      if (navigator) {
+        await openYandexNavigatorRoute(latitude, longitude);
+      } else {
+        await openYandexMapsRoute(latitude, longitude);
+      }
     } catch (error, stackTrace) {
       if (!mounted) return;
       showErrorSnackBar(
@@ -4339,6 +4347,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             onNavigate: () => _openExternalMap(
                               destination.latitude,
                               destination.longitude,
+                              navigator: true,
                             ),
                             onNavigateInApp: () =>
                                 _buildRouteForDestination(destination),
@@ -4572,7 +4581,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
 // ───────────────────────────────────────────────────────────────────────────
 
-class _DestinationCard extends ConsumerWidget {
+class _DestinationCard extends ConsumerStatefulWidget {
   const _DestinationCard({
     required this.destination,
     required this.onShare,
@@ -4590,16 +4599,41 @@ class _DestinationCard extends ConsumerWidget {
   final VoidCallback onClear;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_DestinationCard> createState() => _DestinationCardState();
+}
+
+class _DestinationCardState extends ConsumerState<_DestinationCard> {
+  bool _pressed = false;
+  bool _copied = false;
+  Timer? _copyFeedback;
+
+  void _press(bool pressed) {
+    if (_pressed != pressed) setState(() => _pressed = pressed);
+  }
+
+  @override
+  void dispose() {
+    _copyFeedback?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final s = ref.watch(l10nProvider);
     final theme = Theme.of(context);
-    final name = destination.name;
-    final address = destination.address?.trim();
+    final original = widget.destination.name;
+    final name = original?.trim().isNotEmpty == true ? original : null;
+    final address = widget.destination.address?.trim();
 
     Future<void> copyName() async {
-      if (name == null || name.trim().isEmpty) return;
+      if (name == null) return;
       await Clipboard.setData(ClipboardData(text: name));
-      if (!context.mounted) return;
+      if (!mounted) return;
+      _copyFeedback?.cancel();
+      setState(() => _copied = true);
+      _copyFeedback = Timer(const Duration(milliseconds: 450), () {
+        setState(() => _copied = false);
+      });
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -4621,95 +4655,199 @@ class _DestinationCard extends ConsumerWidget {
           elevation: 4,
           borderRadius: BorderRadius.circular(22),
           clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 12, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onLongPress: name == null ? null : copyName,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                name ?? s.selectedPlace,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleLarge?.copyWith(
-                                  fontWeight: FontWeight.w700,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * .72,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Listener(
+                              onPointerDown: name == null
+                                  ? null
+                                  : (_) => _press(true),
+                              onPointerUp: (_) => _press(false),
+                              onPointerCancel: (_) => _press(false),
+                              child: GestureDetector(
+                                onLongPress: name == null ? null : copyName,
+                                behavior: HitTestBehavior.opaque,
+                                child: AnimatedContainer(
+                                  duration:
+                                      _pressed ||
+                                          MediaQuery.disableAnimationsOf(
+                                            context,
+                                          )
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 150),
+                                  margin: const EdgeInsets.only(top: 4),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 4,
+                                    horizontal: 3,
+                                  ),
+                                  color: _pressed || _copied
+                                      ? theme.colorScheme.onSurface.withValues(
+                                          alpha: .10,
+                                        )
+                                      : Colors.transparent,
+                                  child: _PlaceTitle(name ?? s.selectedPlace),
                                 ),
                               ),
-                              if (address != null && address.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 4),
-                                  child: Text(
-                                    address,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                    ),
+                            ),
+                            if (address != null && address.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 3,
+                                  top: 2,
+                                  bottom: 8,
+                                ),
+                                child: Text(
+                                  address,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
                                   ),
                                 ),
-                            ],
+                              ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: s.close,
+                        onPressed: widget.onClear,
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final style = ButtonStyle(
+                        minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+                        padding: const WidgetStatePropertyAll(
+                          EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
+                      );
+                      final parking = FilledButton.icon(
+                        style: style,
+                        onPressed: widget.onFindParking,
+                        icon: const Icon(Icons.local_parking),
+                        label: Text(
+                          s.placeFindParking,
+                          textAlign: TextAlign.center,
+                        ),
+                      );
+                      final route = OutlinedButton.icon(
+                        style: style,
+                        onPressed: widget.onNavigateInApp,
+                        icon: const Icon(Icons.alt_route),
+                        label: Text(s.placeRoute, textAlign: TextAlign.center),
+                      );
+                      if (constraints.maxWidth <
+                          270 * MediaQuery.textScalerOf(context).scale(1)) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [parking, const SizedBox(height: 6), route],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(flex: 3, child: parking),
+                          const SizedBox(width: 8),
+                          Expanded(flex: 2, child: route),
+                        ],
+                      );
+                    },
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton(
+                            onPressed: widget.onNavigate,
+                            child: Text(
+                              kIsWeb
+                                  ? s.openInYandexMaps
+                                  : s.openInYandexNavigator,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      tooltip: s.close,
-                      onPressed: onClear,
-                      icon: const Icon(Icons.close),
-                    ),
-                  ],
-                ),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: onNavigateInApp,
-                      icon: const Icon(Icons.alt_route),
-                      label: Text(s.placeRoute),
-                    ),
-                    IconButton.filledTonal(
-                      tooltip: s.searchParkingNear,
-                      onPressed: onFindParking,
-                      icon: const Icon(Icons.local_parking),
-                    ),
-                    IconButton(
-                      tooltip: s.openInYandexMaps,
-                      onPressed: onNavigate,
-                      icon: const Icon(Icons.open_in_new),
-                    ),
-                    IconButton(
-                      key: const Key('destination_share'),
-                      tooltip: s.share,
-                      onPressed: onShare,
-                      icon: const Icon(Icons.share_outlined),
-                    ),
-                    if (name != null && name.trim().isNotEmpty)
                       IconButton(
-                        tooltip: s.copy,
-                        onPressed: copyName,
-                        icon: const Icon(Icons.copy_outlined),
+                        key: const Key('destination_share'),
+                        tooltip: s.share,
+                        onPressed: widget.onShare,
+                        icon: const Icon(Icons.share_outlined),
                       ),
-                  ],
-                ),
-              ],
+                      if (name != null)
+                        IconButton(
+                          tooltip: s.copy,
+                          onPressed: copyName,
+                          icon: const Icon(Icons.copy_outlined),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _PlaceTitle extends StatelessWidget {
+  const _PlaceTitle(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(
+      context,
+    ).textTheme.titleLarge!.copyWith(fontWeight: FontWeight.w700);
+    final direction = Directionality.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final preferredSize = style.fontSize!;
+        final minimumSize = math.min(preferredSize, 17.0);
+        final painter = TextPainter(
+          textDirection: direction,
+          textScaler: scaler,
+          maxLines: 3,
+          locale: Localizations.localeOf(context),
+        );
+        var size = preferredSize;
+        while (size > minimumSize) {
+          painter.text = TextSpan(
+            text: title,
+            style: style.copyWith(fontSize: size),
+          );
+          painter.layout(maxWidth: constraints.maxWidth);
+          if (!painter.didExceedMaxLines) break;
+          size = math.max(minimumSize, size - 1);
+        }
+        painter.dispose();
+        return Text(
+          title,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: style.copyWith(fontSize: size),
+        );
+      },
     );
   }
 }
