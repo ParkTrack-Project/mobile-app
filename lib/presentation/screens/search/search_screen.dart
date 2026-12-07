@@ -332,45 +332,47 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ),
         ),
         body: showHistory
-            ? ListView.builder(
-                itemCount: history.length + 1,
-                itemBuilder: (context, index) {
-                  final notifier = ref.read(searchHistoryProvider.notifier);
-                  if (index == 0) {
-                    return Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: TextButton(
-                        onPressed: notifier.clear,
-                        child: Text(s.clearSearchHistory),
+            ? TextFieldTapRegion(
+                child: ListView.builder(
+                  itemCount: history.length + 1,
+                  itemBuilder: (context, index) {
+                    final notifier = ref.read(searchHistoryProvider.notifier);
+                    if (index == 0) {
+                      return Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: TextButton(
+                          onPressed: notifier.clear,
+                          child: Text(s.clearSearchHistory),
+                        ),
+                      );
+                    }
+                    final entry = history[index - 1];
+                    return ListTile(
+                      dense: true,
+                      leading: Icon(
+                        entry.isPlace ? Icons.place_outlined : Icons.history,
                       ),
+                      title: Text(
+                        entry.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: entry.address == null
+                          ? null
+                          : Text(
+                              entry.address!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                      trailing: IconButton(
+                        tooltip: s.removeSearchHistoryEntry,
+                        onPressed: () => notifier.remove(entry.key),
+                        icon: const Icon(Icons.close, size: 20),
+                      ),
+                      onTap: () => _reopen(entry),
                     );
-                  }
-                  final entry = history[index - 1];
-                  return ListTile(
-                    dense: true,
-                    leading: Icon(
-                      entry.isPlace ? Icons.place_outlined : Icons.history,
-                    ),
-                    title: Text(
-                      entry.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: entry.address == null
-                        ? null
-                        : Text(
-                            entry.address!,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                    trailing: IconButton(
-                      tooltip: s.removeSearchHistoryEntry,
-                      onPressed: () => notifier.remove(entry.key),
-                      icon: const Icon(Icons.close, size: 20),
-                    ),
-                    onTap: () => _reopen(entry),
-                  );
-                },
+                  },
+                ),
               )
             : _loading
             ? const Center(child: CircularProgressIndicator())
