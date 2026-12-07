@@ -56,9 +56,10 @@ The active alternatives panel requests from a fresh accepted position to the exi
 
 ### Manual review validation
 
-- The integrated checkout passed static analysis, 299 Flutter tests, 34 Node tests, the generated Android marker resource check, and the standalone Java flight test. A production JavaScript Web build and ARM64 Android debug APK built successfully. The first Android package attempt ran out of disk space during packaging. The retry used an ARM64-only debug build after clearing generated build intermediates.
-- Chrome rendered the real Yandex basemap with synthetic authentication and browser positioning. A recorded OSRM response returned one 1.2 km route with a provider duration of 104 seconds. The captured route panel displayed 2 min and 1.2 km with selected geometry and maneuver arrows.
-- Physical-device route switching while moving, positioning under real interference, licensed Web traffic, iOS rendering, mobile assistive technology and controlled performance measurements remain manual checks.
+- Static analysis and the full 300-test Flutter run passed. A subsequent focused run passed all five alternative-route tests, including the new narrow-layout test in both themes. All 34 Node tests, the generated Android marker resource check, and the standalone Java flight test passed. The production JavaScript Web build and ARM64 Android debug APK built successfully. The initial Android package attempt ran out of disk space. The ARM64 retry succeeded after clearing generated build intermediates.
+- Chrome rendered the real Yandex basemap with synthetic authentication and browser positioning. A recorded OSRM response displayed one 1.2 km route with a provider duration of 104 seconds. A second provider response supplied two routes. The browser displayed both, started guidance, opened alternatives during guidance, and confirmed the other route at a simulated stationary position. The maneuver changed from a right turn in 1 km to a left turn in 30 m. The scripted browser run observed two routing responses and no uncaught exceptions.
+- The Android APK installed and opened the login screen on the emulator. The emulator displayed a System UI responsiveness dialog, which limited further Android UI checks. Physical-device route switching while moving, positioning under real interference, licensed Web traffic, iOS rendering, mobile assistive technology and controlled performance measurements remain manual checks.
+- Local Chrome captures are in `.artifacts/parktrack-review-settings-light.png`, `.artifacts/parktrack-review-alternatives-web.png`, `.artifacts/parktrack-review-active-options-web.png` and `.artifacts/parktrack-review-route-switched-web.png`.
 
 ## Previous validation before the manual review
 

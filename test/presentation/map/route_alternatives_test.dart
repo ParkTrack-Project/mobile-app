@@ -1,6 +1,9 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/core/services/yandex_web_route.dart';
 import 'package:mobile/presentation/screens/map/route_alternatives.dart';
+import 'package:mobile/presentation/screens/map/widgets/route_selection_panel.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 Point point(double lat, double lon) => Point(latitude: lat, longitude: lon);
@@ -20,6 +23,54 @@ YandexRoute route(double offset, double seconds, {bool dense = false}) {
 }
 
 void main() {
+  testWidgets(
+    'route cards align in both themes and remain scrollable on narrow screens',
+    (tester) async {
+      final options = routeOptions([
+        route(0, 100),
+        route(.003, 150),
+        route(-.003, 95),
+      ]);
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      for (final brightness in Brightness.values) {
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: ThemeData(brightness: brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: const TextScaler.linear(1.35)),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: RouteSelectionPanel(
+                    options: options,
+                    selected: options.first,
+                    onSelect: (_) {},
+                    onClose: () {},
+                    onStart: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final cards = find.byType(Card);
+        expect(cards, findsNWidgets(3));
+        expect(
+          tester.getSize(cards.first).height,
+          tester.getSize(cards.last).height,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
   test(
     'single option is recommended and duplicates with denser vertices are removed',
     () {
