@@ -896,6 +896,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (current == null) return true;
     return position.timestamp.isAfter(current.timestamp) ||
         (freshness == UserLocationFreshness.current &&
+            !identical(position, current) &&
+            ref.read(preferredLocationServiceProvider).isAccepted(position)) ||
+        (freshness == UserLocationFreshness.current &&
             _userLocationFreshness == UserLocationFreshness.stale &&
             position.timestamp == current.timestamp);
   }
@@ -2366,7 +2369,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
     });
     await ref
         .read(routingProvider.notifier)
-        .searchParking(originLat: origin.latitude, originLon: origin.longitude);
+        .searchParking(
+          originLat: origin.latitude,
+          originLon: origin.longitude,
+          retry: _findParking,
+        );
   }
 
   List<Zone> _mergeResultZones(List<Zone> zones) {
@@ -2806,6 +2813,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
               routeDurationSeconds: geometry?.durationSeconds,
               routeGeometryFallback: () =>
                   _requestRouteGeometry(origin, centroid(zone.geometry)),
+              retry: () => _buildRouteForZone(
+                zoneId,
+                candidate: candidate,
+                knownZone: zone,
+              ),
             );
       } catch (error) {
         if (!mounted) return;
