@@ -140,6 +140,7 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
   Future<void> searchParking({
     required double originLat,
     required double originLon,
+    Future<void> Function()? retry,
   }) async {
     final generation = ++_requestGeneration;
     _cancelToken?.cancel('Superseded by a newer routing request');
@@ -181,7 +182,9 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
       _publishFailure(
         e,
         fallback: AppFailureKind.network,
-        retry: () => searchParking(originLat: originLat, originLon: originLon),
+        retry:
+            retry ??
+            () => searchParking(originLat: originLat, originLon: originLon),
       );
     }
   }
@@ -194,6 +197,7 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
     int? routeDistanceMeters,
     int? routeDurationSeconds,
     Future<RouteGeometry?> Function()? routeGeometryFallback,
+    Future<void> Function()? retry,
   }) async {
     final generation = ++_requestGeneration;
     _cancelToken?.cancel('Superseded by a newer routing request');
@@ -261,15 +265,17 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
       _publishFailure(
         e,
         fallback: AppFailureKind.routeLoad,
-        retry: () => buildRoute(
-          originLat: originLat,
-          originLon: originLon,
-          selectedZoneId: selectedZoneId,
-          routePolyline: routePolyline,
-          routeDistanceMeters: routeDistanceMeters,
-          routeDurationSeconds: routeDurationSeconds,
-          routeGeometryFallback: routeGeometryFallback,
-        ),
+        retry:
+            retry ??
+            () => buildRoute(
+              originLat: originLat,
+              originLon: originLon,
+              selectedZoneId: selectedZoneId,
+              routePolyline: routePolyline,
+              routeDistanceMeters: routeDistanceMeters,
+              routeDurationSeconds: routeDurationSeconds,
+              routeGeometryFallback: routeGeometryFallback,
+            ),
       );
     }
   }

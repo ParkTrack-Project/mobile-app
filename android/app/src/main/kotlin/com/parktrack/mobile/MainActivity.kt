@@ -36,6 +36,7 @@ class MainActivity : FlutterActivity() {
     private var lastHeadingEmittedAt = 0L
     private var networkLocationManager: LocationManager? = null
     private var networkLocationListener: LocationListener? = null
+    private var gpsLocationListener: LocationListener? = null
 
     private val headingListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
@@ -128,6 +129,19 @@ class MainActivity : FlutterActivity() {
             }
         })
 
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.parktrack.mobile/gps_location",
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                startGpsLocationUpdates(events)
+            }
+
+            override fun onCancel(arguments: Any?) {
+                stopGpsLocationUpdates()
+            }
+        })
+
         headingSensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         headingSensor = headingSensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             ?: headingSensorManager?.getDefaultSensor(
@@ -160,6 +174,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         stopNetworkLocationUpdates()
+        stopGpsLocationUpdates()
         stopHeadingUpdates()
         super.onDestroy()
     }
@@ -267,6 +282,52 @@ class MainActivity : FlutterActivity() {
         }
         networkLocationListener = null
         networkLocationManager = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startGpsLocationUpdates(events: EventChannel.EventSink) {
+        stopGpsLocationUpdates()
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            events.error("PERMISSION_DENIED", "Fine location permission is unavailable", null)
+            return
+        }
+        val manager = getSystemService(LocationManager::class.java)
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                if (location.provider == LocationManager.GPS_PROVIDER) {
+                    locationLog("stream source=gps result=${location.describeForLog()}")
+                    events.success(location.toChannelMap())
+                }
+            }
+        }
+        gpsLocationListener = listener
+        try {
+            manager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER,
+                NETWORK_UPDATE_INTERVAL_MS,
+                0f,
+                listener,
+                Looper.getMainLooper(),
+            )
+        } catch (_: SecurityException) {
+            stopGpsLocationUpdates()
+            events.error("PERMISSION_DENIED", "Fine location permission is unavailable", null)
+        } catch (_: IllegalArgumentException) {
+            stopGpsLocationUpdates()
+            events.error("GPS_PROVIDER_UNAVAILABLE", "GPS provider is unavailable", null)
+        }
+    }
+
+    private fun stopGpsLocationUpdates() {
+        val listener = gpsLocationListener ?: return
+        gpsLocationListener = null
+        try {
+            getSystemService(LocationManager::class.java).removeUpdates(listener)
+        } catch (_: SecurityException) {
+            // Permission may have changed since the request was registered.
+        }
     }
 
     private fun stopHeadingUpdates() {
