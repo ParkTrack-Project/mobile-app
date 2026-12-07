@@ -208,6 +208,7 @@ public class YandexMapController implements
               navigationMarker.setPosition(null, 0);
             } else {
               Map<String, Object> position = call.arguments();
+              navigationMarker.setLightsEnabled(!Boolean.FALSE.equals(position.get("lightsEnabled")));
               navigationMarker.setPosition(Utils.pointFromJson(position), call.<Double>argument("heading").floatValue());
             }
           }

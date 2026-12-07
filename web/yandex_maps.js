@@ -1715,6 +1715,7 @@
     const navigationHeading = state.navigation?.[2] ?? entry.deviceHeading ?? 0;
     const positionSignature = JSON.stringify([
       state.navigation || null,
+      state.navigationMarkerLights !== false,
       state.navigationFixId ?? null,
       state.navigationCorrectionMs ?? null,
       navigationHeading,
@@ -1741,12 +1742,13 @@
           const start = navigationEntry || coordinates;
           entry.navigationMarkerObject = window.parkTrackNavigationMarker.createOverlay(
             renderingApi, entry.map, entry.element, entry.navigationMarkerStartup,
-            error => failNavigationMarker(entry, error));
+            error => failNavigationMarker(entry, error), state.navigationMarkerLights !== false);
           entry.navigationMarkerStartup = entry.navigationMarkerObject.startup;
           entry.navigationMarkerObject.setHeading(navigationHeading);
           setNavigationCoordinates(entry, start);
           entry.navigationTarget = start;
         }
+        entry.navigationMarkerObject.setLightsEnabled(state.navigationMarkerLights !== false);
         entry.navigationMarkerObject.setHeading(navigationHeading);
         animateNavigationMarker(entry, coordinates, state, Boolean(navigationEntry));
       } catch (error) {
@@ -1934,7 +1936,7 @@
 
     renderSafely(entry, 'routes', () => renderRoutes(entry, state));
     renderSafely(entry, 'positions', () => renderPositions(entry, state));
-    updateTraffic(entry, Boolean(state.navigation || state.route?.length >= 2 || state.previewLines?.length));
+    updateTraffic(entry, state.trafficVisible === true);
   }
 
   async function initializeMap(entry) {
@@ -2109,8 +2111,6 @@
         renderSafely(entry, 'routes', () => renderNavigationRoute(entry, entry.latestState));
       }
       renderSafely(entry, 'positions', () => renderPositions(entry, entry.latestState));
-      updateTraffic(entry, Boolean(entry.latestState.navigation ||
-        entry.latestState.route?.length >= 2 || entry.latestState.previewLines?.length));
     },
     move(id, lat, lon, zoom) {
       const entry = entries.get(id);

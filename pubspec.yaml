@@ -63,6 +63,9 @@ flutter:
     - assets/destination_marker.png
     - assets/destination_marker.svg
     - assets/navigation_marker.glb
+    - assets/navigation_marker_unlit.glb
+    - assets/navigation_marker_preview_lit.png
+    - assets/navigation_marker_preview_unlit.png
 
 flutter_launcher_icons:
   android: true
