@@ -4809,7 +4809,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   ),
                 ),
               ),
-            if (viewportHeight >= 290)
+            if (viewportHeight >= 290 || isNavigating)
               Positioned(
                 key: const ValueKey('wifi_location_hint'),
                 top: isNavigating ? _navigationHeaderHeight + 17 : 76,
@@ -4828,7 +4828,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       return WifiLocationHint(
                         visible: true,
                         checkWifi: _usesManagedAndroidLocation,
-                        hasUsableFix: fresh,
+                        hasUsableFix:
+                            fresh && navState?.locationUncertain != true,
                         locating:
                             isNavigating || _routeBuilding || _navBuilding,
                         suspicious:
