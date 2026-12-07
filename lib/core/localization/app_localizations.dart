@@ -24,6 +24,9 @@ class AppStrings {
   String get unreliablePosition => identical(this, ru)
       ? 'Данные геолокации могут быть недостоверными'
       : 'Location readings may be unreliable';
+  String get networkPositionUnavailable => identical(this, ru)
+      ? 'Сетевое позиционирование недоступно'
+      : 'Network positioning unavailable';
   String get temporaryLocationUnavailable => identical(this, ru)
       ? 'Местоположение временно недоступно'
       : 'Location temporarily unavailable';
