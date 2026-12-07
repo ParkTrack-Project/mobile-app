@@ -33,58 +33,18 @@ class ZonesRepository {
     bool? isActive,
     CancelToken? cancelToken,
   }) async {
-    final atStr = at.toUtc().toIso8601String();
-    final zonesFuture = _zonesApi.getZones(
+    final items = await _occupancyApi.getOccupancyMap(
       bbox: bbox,
-      view: 'map',
+      at: at.toUtc().toIso8601String(),
       isActive: isActive,
       cancelToken: cancelToken,
     );
-    List<Map<String, dynamic>> items;
-    try {
-      items = await _occupancyApi.getOccupancyMap(
-        bbox: bbox,
-        at: atStr,
-        isActive: isActive,
-        cancelToken: cancelToken,
-      );
-    } on DioException catch (error) {
-      if (CancelToken.isCancel(error)) rethrow;
-      items = [];
-    } catch (_) {
-      items = [];
-    }
-
-    final occupancyMap = <int, Map<String, dynamic>>{};
-    for (final item in items) {
-      final rawId = item['zone_id'];
-      final id = rawId is int ? rawId : int.tryParse(rawId?.toString() ?? '');
-      if (id != null) occupancyMap[id] = item;
-    }
-
-    final zoneDtos = await zonesFuture;
-    return zoneDtos.map((dto) {
-      final occ = occupancyMap[dto.zoneId];
-      if (occ == null) return _mapZone(dto).copyWith(hasForecast: false);
-      return Zone(
-        zoneId: dto.zoneId,
-        zoneType: _parseZoneType(dto.zoneType),
-        capacity: occ['capacity'] as int? ?? dto.capacity,
-        freeCount: occ['free_count'] as int? ?? dto.freeCount,
-        confidence: (occ['confidence'] as num?)?.toDouble() ?? dto.confidence,
-        confidenceLevel:
-            occ['confidence_level'] as String? ?? dto.confidenceLevel,
-        pay: dto.pay,
-        geometry: _parseGeometry(dto.geometry),
-        isActive: occ['is_active'] as bool? ?? dto.isActive,
-        locationType: _parseLocationType(
-          occ['location_type'] as String? ?? dto.locationType,
-        ),
-        isPrivate: dto.isPrivate,
-        isAccessible: occ['is_accessible'] as bool? ?? dto.isAccessible,
-        occupancyUpdatedAt: occ['observed_at'] != null
-            ? DateTime.tryParse(occ['observed_at'] as String)
-            : null,
+    return items.map((item) {
+      return _mapZone(
+        ZoneMapItemDto.fromJson({
+          ...item,
+          'occupancy_updated_at': item['observed_at'],
+        }),
       );
     }).toList();
   }
@@ -99,6 +59,7 @@ class ZonesRepository {
     final zonesFuture = _zonesApi.getZones(
       bbox: bbox,
       view: 'map',
+      freshOnly: false,
       isActive: isActive,
       cancelToken: cancelToken,
     );

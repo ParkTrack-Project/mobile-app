@@ -38,6 +38,7 @@ void main() {
 
     expect(zones.singleWhere((zone) => zone.zoneId == 101).freeCount, 3);
     expect(zones.singleWhere((zone) => zone.zoneId == 101).hasForecast, isTrue);
+    expect(requests.map((request) => request.uri.path), ['/occupancy']);
   });
 
   test('maps forecasts and marks missing selected-time data', () async {
@@ -50,6 +51,10 @@ void main() {
     final missing = zones.singleWhere((zone) => zone.zoneId == 102);
     expect(missing.hasForecast, isFalse);
     expect(missing.selectedTimeFreeCount, isNull);
+    final catalogRequest = requests.singleWhere(
+      (request) => request.uri.path == '/zones',
+    );
+    expect(catalogRequest.uri.queryParameters['fresh_only'], 'false');
   });
 
   test('propagates the optional active filter to every map request', () async {
@@ -59,10 +64,7 @@ void main() {
       isActive: true,
     );
 
-    expect(requests.map((request) => request.uri.path).toSet(), {
-      '/zones',
-      '/occupancy',
-    });
+    expect(requests.map((request) => request.uri.path).toSet(), {'/occupancy'});
     expect(
       requests.every(
         (request) => request.uri.queryParameters['is_active'] == 'true',
