@@ -8,6 +8,22 @@ class AppStrings {
       identical(this, ru) ? 'Найти парковку' : 'Find parking';
   String get openInYandexNavigator =>
       identical(this, ru) ? 'В Яндекс Навигатор' : 'Open in Yandex Navigator';
+  String get routeOptions =>
+      identical(this, ru) ? 'Варианты маршрута' : 'Route options';
+  String get startRouteOption =>
+      identical(this, ru) ? 'Поехали' : 'Start navigation';
+  String get recommendedRoute =>
+      identical(this, ru) ? 'Рекомендуемый маршрут' : 'Recommended route';
+  String get currentRoute =>
+      identical(this, ru) ? 'Текущий маршрут' : 'Current route';
+  String get routeTollRoads =>
+      identical(this, ru) ? 'Платные дороги' : 'Toll roads';
+  String get routeFerries => identical(this, ru) ? 'Паромы' : 'Ferries';
+  String get routeUnpaved =>
+      identical(this, ru) ? 'Грунтовые дороги' : 'Unpaved roads';
+  String get routeOptionsExpired => identical(this, ru)
+      ? 'Маршруты обновлены для текущего местоположения'
+      : 'Routes updated for your current location';
   String get navigationSettings =>
       identical(this, ru) ? 'Навигация' : 'Navigation';
   String get trafficOnMap =>

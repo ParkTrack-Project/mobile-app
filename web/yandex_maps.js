@@ -147,7 +147,7 @@
     };
   }
 
-  async function routeViaOsrm(fLat, fLon, tLat, tLon, signal) {
+  async function routeViaOsrm(fLat, fLon, tLat, tLon, signal, multiple = false) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), osrmRouteTimeoutMs);
     const abort = () => controller.abort();
@@ -159,7 +159,7 @@
         `${encodeURIComponent(tLon)},${encodeURIComponent(tLat)}`;
       const response = await fetch(
         `https://router.project-osrm.org/route/v1/driving/${coordinates}` +
-          '?overview=full&geometries=geojson&steps=true',
+          '?overview=full&geometries=geojson&steps=true' + (multiple ? '&alternatives=3' : ''),
         { signal: controller.signal }
       );
       let payload;
@@ -182,22 +182,41 @@
         const code = typeof payload?.code === 'string' ? payload.code : 'missing_code';
         throw new Error(`osrm_http_${response.status}_${code}`);
       }
-      const points = drivingLine(route?.geometry, 'osrm');
-      return {
-        points,
-        roadStart: lngLatPoint(departure?.location),
-        duration: Number(route.duration) || 0,
-        distance: Number(route.distance) || 0,
-        firstUTurnIndex: osrmFirstUTurnIndex(legs?.[0]?.steps, points),
-        outgoingStreetNames: osrmOutgoingStreetNames(legs, points),
-        maneuverPositions: osrmManeuverPositions(legs, points),
-        routeLaneSigns: osrmRouteLaneSigns(legs, points),
-        signalTopology: osrmSignalTopology(legs, points),
+      const convert = (option) => {
+        const points = drivingLine(option?.geometry, 'osrm');
+        const optionLegs = Array.isArray(option?.legs) ? option.legs : [];
+        return {
+          points,
+          roadStart: lngLatPoint(departure?.location),
+          duration: Number(option.duration) || 0,
+          distance: Number(option.distance) || 0,
+          firstUTurnIndex: osrmFirstUTurnIndex(optionLegs[0]?.steps, points),
+          outgoingStreetNames: osrmOutgoingStreetNames(optionLegs, points),
+          maneuverPositions: osrmManeuverPositions(optionLegs, points),
+          routeLaneSigns: osrmRouteLaneSigns(optionLegs, points),
+          signalTopology: osrmSignalTopology(optionLegs, points),
+        };
       };
+      if (!multiple) return convert(route);
+      const routes = validRouteOptions(payload.routes, convert);
+      if (!routes.length) return convert(route);
+      return { routes };
     } finally {
       clearTimeout(timeout);
       signal?.removeEventListener('abort', abort);
     }
+  }
+
+  function validRouteOptions(responses, convert) {
+    const routes = [];
+    for (const response of Array.isArray(responses) ? responses : []) {
+      try {
+        routes.push(convert(response));
+      } catch (_) {
+        // A malformed alternative can be omitted while valid results remain.
+      }
+    }
+    return routes;
   }
 
   function osrmFirstUTurnIndex(steps, points) {
@@ -581,6 +600,7 @@
     entry.zoneMarkerObjects = [];
     entry.zoneFeatures = new Map();
     entry.routeObjects = [];
+    entry.alternativeFeatures = new Map();
     entry.positionObjects = [];
     entry.userAccuracyObject = null;
     entry.userMarkerObject = null;
@@ -1857,6 +1877,34 @@
   function renderRoutes(entry, state) {
     const mapStyle = state.navigationMapStyle;
     if (!mapStyle) return;
+    const alternatives = entry.alternativeFeatures ??= new Map();
+    const shown = new Set();
+    for (const [id, coordinates] of state.alternatives || []) {
+      shown.add(id);
+      const style = {
+        zIndex: 24,
+        stroke: [{ color: state.alternativeColor, width: 5 }],
+      };
+      const existing = alternatives.get(id);
+      if (existing) {
+        if (existing.color !== state.alternativeColor) {
+          updateMapObject(existing.object, {style});
+          existing.color = state.alternativeColor;
+        }
+      } else {
+        const object = new renderingApi.YMapFeature({
+          geometry: { type: 'LineString', coordinates },
+          style,
+        });
+        entry.map.addChild(object);
+        alternatives.set(id, { object, color: state.alternativeColor });
+      }
+    }
+    for (const [id, feature] of alternatives) {
+      if (shown.has(id)) continue;
+      removeMapObject(entry, feature.object);
+      alternatives.delete(id);
+    }
     if (state.route?.length >= 2 || state.previewLines?.length) {
       window.parkTrackNavigationMarker?.prepare?.(entry.element);
     }
@@ -1949,11 +1997,11 @@
           setNavigationCoordinates(entry, start);
           entry.navigationTarget = start;
         }
-        entry.navigationMarkerObject.setLightsEnabled(state.navigationMarkerLights !== false);
+        entry.navigationMarkerObject.setLightsEnabled?.(state.navigationMarkerLights !== false);
         entry.navigationMarkerObject.setHeading(navigationHeading);
         entry.navigationMarkerObject.setVisualState?.({
-          brakeIntensity: state.navigationBrakeIntensity ?? 0,
-          headlightReach: state.navigationHeadlightReach ?? 1,
+          brakeIntensity: state.navigationMarkerLights === false ? 0 : state.navigationBrakeIntensity ?? 0,
+          headlightReach: state.navigationMarkerLights === false ? 1 : state.navigationHeadlightReach ?? 1,
           bodyRoll: state.navigationBodyRoll ?? 0,
         });
         entry.navigationMarkerObject.setManeuverSignal?.(
@@ -2191,9 +2239,9 @@
             renderSafely(entry, 'routes', () => renderRoutes(entry, entry.latestState));
           }
         },
-        onClick: () => {
+        onClick: (_, event) => {
           if (performance.now() - (entry.zoneTapAt || 0) > 80) {
-            entry.onMapTap();
+            entry.onMapTap(event?.coordinates?.[0] ?? null, event?.coordinates?.[1] ?? null);
           }
         },
       }));
@@ -2447,7 +2495,7 @@
         entries.delete(id);
       }
     },
-    async route(fLat, fLon, tLat, tLon, signal) {
+    async route(fLat, fLon, tLat, tLon, signal, multiple = false) {
       if (!lngLatPoint([fLon, fLat]) || !lngLatPoint([tLon, tLat])) {
         return JSON.stringify({ error: 'invalid_route_coordinates' });
       }
@@ -2476,27 +2524,31 @@
             'ymaps3_route_timeout',
             signal
           );
-          const response = Array.isArray(responses) ? responses[0] : null;
-          const feature =
-            response && typeof response.toRoute === 'function'
-              ? response.toRoute()
-              : null;
-          const points = drivingLine(feature?.geometry, 'ymaps3');
-          const properties = feature.properties || {};
-          console.debug('[ParkTrackRoute] Yandex v3 response', { vertices: points.length });
-          return JSON.stringify({
-            points,
-            roadStart: points[0],
-            duration: Number(properties.duration) || 0,
-            distance: Number(properties.length) || 0,
-          });
+          const convert = (response) => {
+            const feature = response?.toRoute?.();
+            const points = drivingLine(feature?.geometry, 'ymaps3');
+            const properties = feature.properties || {};
+            return {
+              points,
+              roadStart: points[0],
+              duration: Number(properties.duration) || 0,
+              distance: Number(properties.length) || 0,
+              hasTolls: properties.flags?.hasTolls === true,
+            };
+          };
+          if (!multiple) {
+            return JSON.stringify(convert(Array.isArray(responses) ? responses[0] : null));
+          }
+          const routes = validRouteOptions(responses, convert);
+          if (!routes.length) throw new Error('ymaps3_invalid_geometry');
+          return JSON.stringify({ routes });
         } catch (error) {
           if (signal?.aborted) return '{}';
           console.warn('Yandex Maps v3 routing failed; trying OSRM.');
         }
       }
       try {
-        return JSON.stringify(await routeViaOsrm(fLat, fLon, tLat, tLon, signal));
+        return JSON.stringify(await routeViaOsrm(fLat, fLon, tLat, tLon, signal, multiple));
       } catch (error) {
         if (signal?.aborted) return '{}';
         const category = error.name === 'AbortError' ? 'routing_timeout'

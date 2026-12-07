@@ -298,6 +298,10 @@ class PreparedRoute {
     return best;
   }
 
+  /// Full search for infrequent interactions where there is no position hint.
+  RouteMatch matchAnywhere(Point point) =>
+      isValid ? _matchRange(point, 0, points.length - 2) : match(point);
+
   double remainingDistance(RouteMatch match) {
     if (!isValid || match.segment >= _segmentLengths.length) return 0;
     final segmentRemainder =

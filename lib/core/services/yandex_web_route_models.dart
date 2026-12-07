@@ -5,6 +5,27 @@ import '../network/api_exception.dart';
 
 class YandexRoute {
   static YandexRoute fromDrivingResult(DrivingSessionResult result) {
+    _checkDrivingResult(result);
+    final converted = YandexRoute.fromMapKit(result.routes!.first);
+    if (!converted.hasValidGeometry) {
+      throw const FormatException('Invalid driving geometry');
+    }
+    return converted;
+  }
+
+  static List<YandexRoute> alternativesFromDrivingResult(
+    DrivingSessionResult result,
+  ) {
+    _checkDrivingResult(result);
+    final routes = result.routes!
+        .map(YandexRoute.fromMapKit)
+        .where((route) => route.hasValidGeometry)
+        .toList(growable: false);
+    if (routes.isEmpty) throw const FormatException('Invalid driving geometry');
+    return routes;
+  }
+
+  static void _checkDrivingResult(DrivingSessionResult result) {
     if (result.error == 'Network error') {
       throw const AppFailure(AppFailureKind.network);
     }
@@ -12,23 +33,21 @@ class YandexRoute {
       throw const AppFailure(AppFailureKind.serviceUnavailable);
     }
     if (result.error != null) throw const AppFailure(AppFailureKind.routeLoad);
-    final route = result.routes?.firstOrNull;
-    if (route == null) throw const AppFailure(AppFailureKind.routeNoRoad);
-    final converted = YandexRoute.fromMapKit(route);
-    final points = converted.points;
-    if (points.length < 2 ||
-        points.every((point) => point == points.first) ||
-        points.any(
-          (point) =>
-              !point.latitude.isFinite ||
-              !point.longitude.isFinite ||
-              point.latitude.abs() > 90 ||
-              point.longitude.abs() > 180,
-        )) {
-      throw const FormatException('Invalid driving geometry');
+    if (result.routes?.isNotEmpty != true) {
+      throw const AppFailure(AppFailureKind.routeNoRoad);
     }
-    return converted;
   }
+
+  bool get hasValidGeometry =>
+      points.length >= 2 &&
+      points.any((point) => point != points.first) &&
+      points.every(
+        (point) =>
+            point.latitude.isFinite &&
+            point.longitude.isFinite &&
+            point.latitude.abs() <= 90 &&
+            point.longitude.abs() <= 180,
+      );
 
   const YandexRoute({
     required this.points,
@@ -43,12 +62,18 @@ class YandexRoute {
     this.signalTopology = const [],
     this.requestedOrigin,
     this.maneuverPositions = const [],
+    this.hasTolls = false,
+    this.hasFerries = false,
+    this.hasUnpavedRoads = false,
   });
 
   final List<Point> points;
   final double durationSeconds;
   final double distanceMeters;
   final List<RouteTraffic> traffic;
+  final bool hasTolls;
+  final bool hasFerries;
+  final bool hasUnpavedRoads;
 
   /// Input to a Web router whose snapped departure agrees with the geometry.
   final Point? requestedOrigin;
@@ -102,7 +127,10 @@ class YandexRoute {
     final laneSigns = parseLaneSigns(route.routeLaneSigns);
     return YandexRoute(
       points: points,
-      durationSeconds: route.metadata.weight.timeWithTraffic.value ?? 0,
+      durationSeconds:
+          route.metadata.weight.timeWithTraffic.value ??
+          route.metadata.weight.time.value ??
+          0,
       distanceMeters: route.metadata.weight.distance.value ?? 0,
       firstUTurnIndex: firstUTurnIndex,
       firstUTurnRight: firstUTurnIndex == null ? null : route.firstUTurnRight,
@@ -122,6 +150,9 @@ class YandexRoute {
                 ),
             ]),
       traffic: traffic,
+      hasTolls: route.hasTolls,
+      hasFerries: route.hasFerries,
+      hasUnpavedRoads: route.hasUnpavedRoads,
       maneuverPositions: originalPoints == null
           ? route.maneuverPositions
           : [

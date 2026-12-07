@@ -73,6 +73,9 @@ public class YandexDrivingSession: NSObject {
 
       var response: [String: Any] = [
         "polyline": Utils.polylineToJson(route.geometry),
+        "hasTolls": route.metadata.flags.hasTolls,
+        "hasFerries": route.metadata.flags.hasFerries,
+        "hasUnpavedRoads": route.metadata.flags.hasUnpavedRoads,
         "jamTypes": route.jamSegments.map { jamTypeName($0.jamType) },
         "maneuverPositions": maneuverPositions(route),
         "metadata": [

@@ -209,6 +209,13 @@ class PreferredLocationService {
 
   bool isAccepted(Position position) => identical(_accepted, position);
 
+  Position? get recentAcceptedPosition {
+    final fix = _accepted;
+    return fix != null && LocationAccuracyPolicy.isRecent(fix, DateTime.now())
+        ? fix
+        : null;
+  }
+
   Future<Position> acquirePosition({
     required double maximumAccuracy,
     Position? current,
