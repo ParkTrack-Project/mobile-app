@@ -21,7 +21,7 @@ class NavigationTurnCard extends ConsumerWidget {
     );
     final strings = ref.watch(l10nProvider);
     final status = nav.locationUncertain
-        ? strings.navigationSignalLost
+        ? null
         : nav.isRecalculating
         ? strings.recalculating
         : nav.rerouteFailed
