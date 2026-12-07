@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
+  String get continueNavigation =>
+      identical(this, ru) ? 'Продолжить' : 'Continue';
   String get routeNoRoad => identical(this, ru)
       ? 'Не найдено подходящей дороги для маршрута'
       : 'No drivable road found for this route';
