@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
+  String get placeRoute => identical(this, ru) ? 'Маршрут' : 'Route';
   String get routeNoRoad => identical(this, ru)
       ? 'Не найдено подходящей дороги для маршрута'
       : 'No drivable road found for this route';

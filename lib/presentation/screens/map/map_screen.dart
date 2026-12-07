@@ -12,7 +12,8 @@ import 'package:flutter/foundation.dart'
         setEquals,
         visibleForTesting;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart' hide RouteMatch;
@@ -4575,99 +4576,123 @@ class _DestinationCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(l10nProvider);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.12),
-            blurRadius: 12,
-            offset: const Offset(0, 2),
+    final theme = Theme.of(context);
+    final name = destination.name;
+    final address = destination.address?.trim();
+
+    Future<void> copyName() async {
+      if (name == null || name.trim().isEmpty) return;
+      await Clipboard.setData(ClipboardData(text: name));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(s.copiedToClipboard),
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.place, size: 16, color: AppColors.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  destination.name ?? s.selectedPlace,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
+        );
+    }
+
+    return Align(
+      alignment: Alignment.bottomCenter,
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Material(
+          color: theme.colorScheme.surface,
+          elevation: 4,
+          borderRadius: BorderRadius.circular(22),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 12, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onLongPress: name == null ? null : copyName,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                name ?? s.selectedPlace,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleLarge?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (address != null && address.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(
+                                    address,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: s.close,
+                      onPressed: onClear,
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
                 ),
-              ),
-              IconButton(
-                key: const Key('destination_share'),
-                tooltip: s.share,
-                onPressed: onShare,
-                icon: const Icon(Icons.share_outlined, size: 20),
-              ),
-              GestureDetector(
-                onTap: onClear,
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Icon(
-                    Icons.close,
-                    size: 18,
-                    color: Theme.of(context).hintColor,
-                  ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: onNavigateInApp,
+                      icon: const Icon(Icons.alt_route),
+                      label: Text(s.placeRoute),
+                    ),
+                    IconButton.filledTonal(
+                      tooltip: s.searchParkingNear,
+                      onPressed: onFindParking,
+                      icon: const Icon(Icons.local_parking),
+                    ),
+                    IconButton(
+                      tooltip: s.openInYandexMaps,
+                      onPressed: onNavigate,
+                      icon: const Icon(Icons.open_in_new),
+                    ),
+                    IconButton(
+                      key: const Key('destination_share'),
+                      tooltip: s.share,
+                      onPressed: onShare,
+                      icon: const Icon(Icons.share_outlined),
+                    ),
+                    if (name != null && name.trim().isNotEmpty)
+                      IconButton(
+                        tooltip: s.copy,
+                        onPressed: copyName,
+                        icon: const Icon(Icons.copy_outlined),
+                      ),
+                  ],
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          FilledButton.icon(
-            onPressed: onFindParking,
-            icon: const Icon(Icons.local_parking, size: 16),
-            label: Text(s.searchParkingNear),
-            style: FilledButton.styleFrom(
-              textStyle: const TextStyle(fontSize: 13),
-              padding: const EdgeInsets.symmetric(vertical: 10),
+              ],
             ),
           ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: onNavigateInApp,
-                  icon: const Icon(Icons.navigation_rounded, size: 16),
-                  label: Text(s.goAction),
-                  style: FilledButton.styleFrom(
-                    textStyle: const TextStyle(fontSize: 13),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton.tonalIcon(
-                  onPressed: onNavigate,
-                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                  label: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(s.openInYandexMaps),
-                  ),
-                  style: FilledButton.styleFrom(
-                    textStyle: const TextStyle(fontSize: 13),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
