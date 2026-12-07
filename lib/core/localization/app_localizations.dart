@@ -4,6 +4,8 @@ import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
   String get placeRoute => identical(this, ru) ? 'Маршрут' : 'Route';
+  String get startNavigationAction =>
+      identical(this, ru) ? 'Начать навигацию' : 'Start navigation';
   String get routeNoRoad => identical(this, ru)
       ? 'Не найдено подходящей дороги для маршрута'
       : 'No drivable road found for this route';
