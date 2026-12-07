@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/navigation_deeplink.dart';
 import '../../../../domain/models/route_result.dart';
 import '../../../../core/localization/app_localizations.dart';
@@ -106,7 +107,6 @@ class _RoutePreviewSheetState extends ConsumerState<RoutePreviewSheet> {
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(l10nProvider);
-    final theme = Theme.of(context);
     final selectedCandidates = widget.route.candidates.where(
       (candidate) => candidate.zoneId == widget.route.selectedZoneId,
     );
@@ -128,94 +128,105 @@ class _RoutePreviewSheetState extends ConsumerState<RoutePreviewSheet> {
       now: _arrivalCalculatedAt,
     );
     return Material(
-      color: theme.colorScheme.surface,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      clipBehavior: Clip.antiAlias,
-      elevation: 4,
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              10,
-              20,
-              12 + MediaQuery.paddingOf(context).bottom,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        s.routeReady,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: s.close,
-                      onPressed: widget.onClose,
-                      icon: const Icon(Icons.close),
-                    ),
-                  ],
+      color: Colors.transparent,
+      child: Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            10,
+            20,
+            12 + MediaQuery.paddingOf(context).bottom,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey[300],
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
-                Wrap(
-                  spacing: 16,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (routeDuration != null)
-                      Text(
-                        formatNavDuration(routeDuration, s),
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      s.routeReady,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
                       ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: s.close,
+                    onPressed: widget.onClose,
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (arrivalText != null)
+                _RouteFact(
+                  icon: Icons.schedule,
+                  label: s.arrival,
+                  value: arrivalText,
+                ),
+              if (routeDistance != null || routeDuration != null)
+                _RouteFact(
+                  icon: Icons.directions_car_outlined,
+                  label: s.fromYou,
+                  value: [
                     if (routeDistance != null)
-                      Text(
-                        formatPreviewDistance(routeDistance, s),
-                        style: theme.textTheme.titleMedium,
-                      ),
-                    if (arrivalText != null)
-                      Semantics(
-                        label: s.arrival,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.schedule, size: 17),
-                            const SizedBox(width: 5),
-                            Text(arrivalText),
-                          ],
-                        ),
-                      ),
-                  ],
+                      formatPreviewDistance(routeDistance, s),
+                    if (routeDuration != null)
+                      formatNavDuration(routeDuration, s),
+                  ].join(' • '),
                 ),
-                if (destinationDistance != null)
-                  _RouteFact(
-                    icon: Icons.directions_walk,
-                    label: s.toDestination,
-                    value: [
-                      formatPreviewDistance(destinationDistance, s),
-                      ?formatParkingWalkingDuration(destinationDistance, s),
-                    ].join(' • '),
-                  ),
-                const SizedBox(height: 12),
-                if (widget.onNavigateInApp != null)
-                  FilledButton.icon(
-                    onPressed: widget.onNavigateInApp,
-                    icon: const Icon(Icons.navigation_rounded),
-                    label: Text(s.startNavigationAction),
-                  ),
-                const SizedBox(height: 8),
-                FilledButton.tonalIcon(
-                  onPressed: _launching ? null : _launchNavigator,
-                  icon: const Icon(Icons.open_in_new),
-                  label: Text(_launching ? s.searching : s.openInYandexMaps),
+              if (destinationDistance != null)
+                _RouteFact(
+                  icon: Icons.directions_walk,
+                  label: s.toDestination,
+                  value: [
+                    formatPreviewDistance(destinationDistance, s),
+                    ?formatParkingWalkingDuration(destinationDistance, s),
+                  ].join(' • '),
                 ),
-              ],
-            ),
+              const SizedBox(height: 12),
+              if (widget.onNavigateInApp != null)
+                FilledButton.icon(
+                  onPressed: () {
+                    widget.onNavigateInApp!();
+                  },
+                  icon: const Icon(Icons.navigation_rounded),
+                  label: Text(s.goAction),
+                ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: widget.onNavigateInApp != null
+                      ? Theme.of(context).colorScheme.surface
+                      : null,
+                  foregroundColor: widget.onNavigateInApp != null
+                      ? AppColors.primary
+                      : null,
+                  side: widget.onNavigateInApp != null
+                      ? const BorderSide(color: AppColors.primary)
+                      : null,
+                ),
+                onPressed: _launching ? null : _launchNavigator,
+                icon: const Icon(Icons.open_in_new),
+                label: Text(_launching ? s.searching : s.openInYandexMaps),
+              ),
+            ],
           ),
         ),
       ),
@@ -244,7 +255,7 @@ class _RouteFact extends StatelessWidget {
           Icon(icon, size: 18, color: colors.primary),
           const SizedBox(width: 8),
           Text(
-            label,
+            '$label:',
             style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
           ),
           const SizedBox(width: 5),

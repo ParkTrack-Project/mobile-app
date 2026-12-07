@@ -70,11 +70,11 @@ void main() {
     );
 
     expect(find.text('Route Ready'), findsOneWidget);
-    expect(find.text('Start navigation'), findsOneWidget);
+    expect(find.text('Go'), findsOneWidget);
     expect(find.text('Yandex Maps'), findsOneWidget);
-    expect(find.bySemanticsLabel(RegExp(r'^Arrival')), findsOneWidget);
-    expect(find.text('1.4 km'), findsOneWidget);
-    expect(find.text('6 min'), findsOneWidget);
+    expect(find.text('Arrival:'), findsOneWidget);
+    expect(find.text('from you:'), findsOneWidget);
+    expect(find.text('1.4 km • 6 min'), findsOneWidget);
     expect(find.byIcon(Icons.navigation_rounded), findsOneWidget);
     expect(find.byIcon(Icons.share_outlined), findsNothing);
     expect(
@@ -85,7 +85,7 @@ void main() {
       findsNothing,
     );
 
-    await tester.tap(find.text('Start navigation'));
+    await tester.tap(find.text('Go'));
     expect(goPressed, isTrue);
     expect(find.text('Reset'), findsNothing);
     await tester.tap(find.byTooltip('Close'));
