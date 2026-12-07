@@ -89,16 +89,19 @@ class RouteSelectionPanel extends ConsumerWidget {
                               .clamp(minimum, double.infinity);
                       return SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (var index = 0; index < count; index++) ...[
-                              if (index > 0) const SizedBox(width: 8),
-                              SizedBox(
-                                width: width,
-                                child: _option(context, s, options[index]),
-                              ),
+                        child: IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var index = 0; index < count; index++) ...[
+                                if (index > 0) const SizedBox(width: 8),
+                                SizedBox(
+                                  width: width,
+                                  child: _option(context, s, options[index]),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       );
                     },
