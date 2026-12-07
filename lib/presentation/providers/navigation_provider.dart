@@ -309,7 +309,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
 
   void _onPosition(Position position) {
     final lastFixAt = _lastFixAt;
-    if ((lastFixAt != null && !position.timestamp.isAfter(lastFixAt)) ||
+    if ((lastFixAt != null &&
+            !position.timestamp.isAfter(lastFixAt) &&
+            !ref.read(preferredLocationServiceProvider).isAccepted(position)) ||
         !LocationAccuracyPolicy.isRecent(position, DateTime.now())) {
       return;
     }
@@ -613,6 +615,12 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           toLatitude: to.latitude,
           toLongitude: to.longitude,
           cancellation: cancellation,
+        ).timeout(
+          const Duration(seconds: 15),
+          onTimeout: () {
+            cancellation.cancel();
+            throw TimeoutException('Web rerouting timed out');
+          },
         );
       } finally {
         if (identical(_webRouteCancellation, cancellation)) {
