@@ -3654,8 +3654,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _activeOptions = List.unmodifiable([
           for (final option in _activeOptions) option.guided ? current : option,
         ]);
-        if (_selectedActiveOption?.guided == true)
+        if (_selectedActiveOption?.guided == true) {
           _selectedActiveOption = current;
+        }
       }
       if (!kIsWeb && !_navigationVisualSuspended) {
         _animateNavigationHeading(_navigationHeading(nav));
@@ -5194,8 +5195,8 @@ class _DestinationCardState extends ConsumerState<_DestinationCard> {
     Future<void> copyName() async {
       if (name == null) return;
       await Clipboard.setData(ClipboardData(text: name));
-      if (!mounted) return;
       _copyFeedback?.cancel();
+      if (!context.mounted) return;
       setState(() => _copied = true);
       _copyFeedback = Timer(const Duration(milliseconds: 450), () {
         setState(() => _copied = false);

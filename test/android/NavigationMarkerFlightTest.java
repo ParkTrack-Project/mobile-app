@@ -19,6 +19,9 @@ public final class NavigationMarkerFlightTest {
     if (!flight.finished(at(1800))) throw new AssertionError("landing didn't finish");
     flight.cancel();
     if (flight.finished(at(3000))) throw new AssertionError("disposed landing remained active");
+    if (!flight.land(at(3000), 650, false)) throw new AssertionError("unlit landing did not start");
+    if (flight.finished(at(3599))) throw new AssertionError("unlit landing ended early");
+    if (!flight.finished(at(3600))) throw new AssertionError("unlit landing waited for rear lights");
   }
 
   private static long at(int milliseconds) {

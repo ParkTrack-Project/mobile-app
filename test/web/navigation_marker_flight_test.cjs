@@ -53,3 +53,19 @@ test('landing interrupts takeoff smoothly and shuts down lights in order', () =>
   flight.cancel();
   assert.equal(flight.finished(2000), false);
 });
+
+test('unlit flight uses elevation immediately and releases the marker at touchdown', () => {
+  const flight = new NavigationMarkerFlight();
+  const unlit = {
+    ...defaultVisualState, frontLightIntensity: 0, internalLightIntensity: 0,
+    rearLightLeftIntensity: 0, rearLightRightIntensity: 0,
+  };
+  const airborne = flight.apply(325, 325, unlit);
+  assert.equal(airborne.hoverHeight, unlit.hoverHeight / 2);
+  assert.equal(airborne.frontLightIntensity, 0);
+  assert.equal(airborne.rearLightLeftIntensity, 0);
+  assert(flight.land(1000, 325, false));
+  assert.equal(flight.finished(1599), false);
+  assert.equal(flight.finished(1600), true);
+  assert.equal(flight.apply(1600, 925, unlit).hoverHeight, 0);
+});

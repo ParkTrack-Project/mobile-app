@@ -55,6 +55,26 @@ const lines = [
   ['#f03b44', '#9a242b', [[0.001, 0], [0.002, 0]]],
 ];
 
+test('shared geometry stays beneath the selected line and unrelated features are reused', () => {
+  const entry = createEntry();
+  const alternative = [42, [[0, 0], [0.001, 0], [0.002, 0.001]]];
+  const untouched = [43, [[0, 0], [0.001, 0], [0.002, -0.001]]];
+  const state = {
+    navigationMapStyle: routeStyle, previewLines: lines,
+    alternatives: [alternative, untouched], alternativeColor: '#818b90',
+  };
+  window.render(entry, state);
+  const selected = entry.routeObjects[0];
+  const gray = entry.alternativeFeatures.get(42).object;
+  const retained = entry.alternativeFeatures.get(43).object;
+  assert(gray.props.style.zIndex < selected.props.style.zIndex);
+  assert.equal(gray.props.style.stroke[0].color, '#818b90');
+  window.render(entry, { ...state, alternatives: [untouched], previewLines: lines.slice(0, 1) });
+  assert(!entry.objects.has(gray));
+  assert.equal(entry.routeObjects[0], selected);
+  assert.equal(entry.alternativeFeatures.get(43).object, retained);
+});
+
 test('renders one joined route with matching five-pixel traffic transitions', () => {
   const entry = createEntry();
   const state = { navigationMapStyle: routeStyle, navigationLines: lines };
