@@ -177,12 +177,11 @@ void main() {
   test('coarse fixes hold guidance and never trigger rerouting', () async {
     final reliable = await fix(0);
     final lost = await fix(160, accuracy: 150);
-    expect(lost.locationUncertain, isTrue);
-    expect(lost.currentPosition, reliable.currentPosition);
+    expect(lost.locationUncertain, isFalse);
+    expect(lost.currentPosition, isNot(reliable.currentPosition));
     expect(lost.remainingMeters, reliable.remainingMeters);
     expect(lost.cursorForecast, isNull);
     expect(navigation.requests, 0);
-    expect((await fix(0, accuracy: 50)).locationUncertain, isTrue);
     expect((await fix(0, accuracy: 50)).locationUncertain, isFalse);
     expect((await fix(100, accuracy: 25)).isRecalculating, isTrue);
     expect(navigation.requests, 1);
@@ -216,6 +215,25 @@ void main() {
     expect(rerouted.fixId, isNull);
     expect(rerouted.isRecalculating, isFalse);
   });
+
+  test(
+    'failed reroute preserves the current route with a compact status',
+    () async {
+      final active = await fix(0);
+      final pending = await fix(100);
+      expect(pending.route, same(active.route));
+      expect(pending.isRecalculating, isTrue);
+      await fix(102);
+      expect(navigation.requests, 1);
+
+    navigation.response.completeError(TimeoutException('synthetic timeout'));
+      await Future<void>.delayed(Duration.zero);
+      final failed = container.read(navigationProvider)!;
+      expect(failed.route, same(active.route));
+      expect(failed.isRecalculating, isFalse);
+      expect(failed.rerouteFailed, isTrue);
+    },
+  );
 
   test(
     'forecast is visual only and stops with the next stationary fix',

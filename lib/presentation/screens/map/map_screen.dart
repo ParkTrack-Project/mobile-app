@@ -29,6 +29,7 @@ import '../../providers/navigation_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/time_selector_provider.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/network/api_exception.dart';
 import '../../../core/utils/navigation_deeplink.dart';
 import '../../../core/utils/nav_math.dart';
 import '../../../core/utils/app_share.dart';
@@ -301,6 +302,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   double _currentAzimuth = 0;
   double _currentTilt = 0;
   bool _showCompass = false;
+  bool _trafficVisible = false;
+  bool _trafficReady = false;
+  bool _trafficUpdating = false;
+  bool? _locationSettingsDisabled;
   MyLocationCameraMode _myLocationCameraMode = MyLocationCameraMode.free;
   double? _queuedZoomTarget;
   double? _followingZoomTarget;
@@ -665,6 +670,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
       onError: (Object error) {
         if (!mounted || generation != _locationTrackingGeneration) return;
         _markUserPositionStale();
+        if (error is PermissionDeniedException ||
+            error is LocationServiceDisabledException) {
+          setState(() {
+            _locationSettingsDisabled =
+                error is LocationServiceDisabledException;
+          });
+        }
         unawaited(_userPositionSubscription?.cancel());
         _userPositionSubscription = null;
         if (error is PermissionDeniedException) return;
@@ -769,6 +781,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _userLocationFreshness != freshness;
     _userPosition = position;
     _userLocationFreshness = freshness;
+    if (freshness == UserLocationFreshness.current &&
+        _locationSettingsDisabled != null) {
+      setState(() => _locationSettingsDisabled = null);
+    }
     final isNavigating = ref.read(navigationProvider) != null;
     if (isNavigating) {
       _displayedUserPoint = point;
@@ -791,12 +807,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
             'reason=live_android_fix opacity=${userLocationMarkerOpacity(freshness)}',
           );
         }
-      } else {
-        _userLocationStaleTimer = Timer(
-          _userLocationFreshnessDuration,
-          _markUserPositionStale,
-        );
       }
+      _userLocationStaleTimer = Timer(
+        _userLocationFreshnessDuration,
+        _markUserPositionStale,
+      );
     }
   }
 
@@ -885,7 +900,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         'reason=timer_or_provider_error opacity=${userLocationMarkerOpacity(UserLocationFreshness.stale)}',
       );
     }
-    _userLocationFreshness = UserLocationFreshness.stale;
+    setState(() => _userLocationFreshness = UserLocationFreshness.stale);
     _dynamicMapRevision.value++;
   }
 
@@ -1908,24 +1923,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final s = ref.read(l10nProvider);
       if (error is PermissionDeniedException) {
         _markUserPositionStale();
-        _showLocationDeniedDialog();
+        setState(() => _locationSettingsDisabled = false);
       } else if (error is LocationServiceDisabledException) {
         _markUserPositionStale();
-        _showLocationDeniedDialog(servicesDisabled: true);
+        setState(() => _locationSettingsDisabled = true);
       } else {
-        if (error is InsufficientLocationAccuracy) {
-          _applyUserPosition(
-            error.best,
-            freshness: UserLocationFreshness.current,
-          );
-        } else {
-          _markUserPositionStale();
-        }
+        _markUserPositionStale();
         showErrorSnackBar(
           context,
-          error is InsufficientLocationAccuracy
-              ? s.insufficientLocationAccuracy
-              : s.currentLocationUnavailable,
+          s.currentLocationUnavailable,
           s: s,
           onRetry: onRetry,
         );
@@ -2197,42 +2203,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     await _changeZoom(
       -_holdZoomStep,
       durationSeconds: _holdZoomDurationSeconds,
-    );
-  }
-
-  void _showLocationDeniedDialog({bool servicesDisabled = false}) {
-    final s = ref.read(l10nProvider);
-    showDialog(
-      context: context,
-      builder: (_) => PointerInterceptor(
-        intercepting: kIsWeb,
-        child: AlertDialog(
-          title: Text(
-            servicesDisabled
-                ? s.locationServicesDisabled
-                : s.locationPermissionDenied,
-          ),
-          content: servicesDisabled ? null : Text(s.locationPermissionReason),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(s.cancel),
-            ),
-            if (!kIsWeb)
-              FilledButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  if (servicesDisabled) {
-                    Geolocator.openLocationSettings();
-                  } else {
-                    Geolocator.openAppSettings();
-                  }
-                },
-                child: Text(s.settings),
-              ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -2536,12 +2506,32 @@ class _MapScreenState extends ConsumerState<MapScreen>
     Point target, {
     bool enrichment = false,
   }) async {
+    if (validRoutePoints([origin, target]).length != 2) {
+      throw const FormatException('Invalid routing coordinates');
+    }
+    if (kDebugMode && !enrichment) {
+      final source = ref.read(preferredLocationServiceProvider).acceptedSource;
+      final fix = _userPosition;
+      debugPrint(
+        '[ParkTrackRoute] initial start source=$source '
+        'accuracyM=${fix?.accuracy.round()} '
+        'ageMs=${fix == null ? null : DateTime.now().difference(fix.timestamp).inMilliseconds}',
+      );
+    }
     if (kIsWeb) {
+      final cancellation = YandexWebRouteCancellation();
       return requestYandexWebRoute(
         fromLatitude: origin.latitude,
         fromLongitude: origin.longitude,
         toLatitude: target.latitude,
         toLongitude: target.longitude,
+        cancellation: cancellation,
+      ).timeout(
+        const Duration(seconds: 25),
+        onTimeout: () {
+          cancellation.cancel();
+          throw TimeoutException('Web routing timed out');
+        },
       );
     }
     if (!enrichment) await _drivingSession?.close();
@@ -2563,13 +2553,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final response = await request.result.timeout(
         const Duration(seconds: 10),
       );
-      final route = response.routes?.firstOrNull;
-      if (route == null || route.geometry.length < 2) return null;
-      return YandexRoute.fromMapKit(route);
+      return YandexRoute.fromDrivingResult(response);
     } finally {
-      await request.session.close();
       if (identical(_drivingSession, request.session)) {
         _drivingSession = null;
+      }
+      if (!request.session.isClosed) {
+        try {
+          await request.session.close().timeout(const Duration(seconds: 1));
+        } catch (_) {
+          // Session cleanup is independent of the route response.
+        }
       }
     }
   }
@@ -2651,7 +2645,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     RouteCandidate? candidate,
     Zone? knownZone,
   }) async {
-    if (mounted) setState(() => _routeBuilding = true);
+    if (!mounted || _routeBuilding) return;
+    setState(() => _routeBuilding = true);
     try {
       final origin = await _routingOrigin(
         onRetry: () => _buildRouteForZone(
@@ -2686,9 +2681,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     parkingPolylineLengthMeters(candidatePolyline) ?? 0,
                 durationSeconds: candidate?.durationFromOriginSeconds ?? 0,
               )
-            : kIsWeb
-            ? null
-            : await _requestRouteGeometry(origin, centroid(zone.geometry));
+            : null;
         if (!mounted) return;
         await ref
             .read(routingProvider.notifier)
@@ -2699,20 +2692,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
               routePolyline: geometry?.points,
               routeDistanceMeters: geometry?.distanceMeters,
               routeDurationSeconds: geometry?.durationSeconds,
-              routeGeometryFallback: kIsWeb && geometry == null
-                  ? () => _requestRouteGeometry(origin, centroid(zone.geometry))
-                  : null,
+              routeGeometryFallback: () =>
+                  _requestRouteGeometry(origin, centroid(zone.geometry)),
             );
-      } catch (error, stackTrace) {
+      } catch (error) {
         if (!mounted) return;
         ref.read(parkingSearchProvider.notifier).backToResults();
-        showErrorSnackBar(
-          context,
-          ref.read(l10nProvider).errorCreatingRoute,
-          error: error,
-          stackTrace: stackTrace,
-          s: ref.read(l10nProvider),
-          onRetry: () =>
+        _showRouteFailure(
+          error,
+          () =>
               _buildRouteForZone(zoneId, candidate: candidate, knownZone: zone),
         );
       }
@@ -2741,16 +2729,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
         throw StateError('The routing services returned no driving route');
       }
       ref.read(routingProvider.notifier).showDestinationRoutePreview(geometry);
-    } catch (error, stackTrace) {
+    } catch (error) {
       if (!mounted) return;
-      showErrorSnackBar(
-        context,
-        ref.read(l10nProvider).errorCreatingRoute,
-        error: error,
-        stackTrace: stackTrace,
-        s: ref.read(l10nProvider),
-        onRetry: () => _buildRouteForDestination(destination),
-      );
+      _showRouteFailure(error, () => _buildRouteForDestination(destination));
     } finally {
       if (mounted) setState(() => _routeBuilding = false);
     }
@@ -2773,7 +2754,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       );
       if (!mounted ||
           fix == null ||
-          (kIsWeb && !identical(ref.read(routingProvider), previewAtStart))) {
+          !identical(ref.read(routingProvider), previewAtStart)) {
         return;
       }
       final origin = Point(latitude: fix.latitude, longitude: fix.longitude);
@@ -2791,8 +2772,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
       if (route == null || route.length < 2) {
         final geometry = await _requestRouteGeometry(origin, target);
-        if (!mounted ||
-            (kIsWeb && !identical(ref.read(routingProvider), previewAtStart))) {
+        if (!mounted || !identical(ref.read(routingProvider), previewAtStart)) {
           return;
         }
         if (geometry == null) {
@@ -2823,6 +2803,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         firstUTurnRight: metadata?.firstUTurnRight,
         initialPosition: origin,
         initialFixAt: fix.timestamp,
+        initialAccuracy: fix.accuracy,
         requestedOrigin: metadata?.requestedOrigin,
         totalSeconds: totalSeconds,
         totalMeters: totalMeters,
@@ -2844,15 +2825,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
           );
         }
       }
-    } catch (e, st) {
-      if (mounted) {
-        showErrorSnackBar(
-          context,
-          ref.read(l10nProvider).errorCreatingRoute,
-          error: e,
-          stackTrace: st,
-          s: ref.read(l10nProvider),
-          onRetry: () =>
+    } catch (e) {
+      if (mounted && ref.read(navigationProvider) == null) {
+        _showRouteFailure(
+          e,
+          () =>
               _startInAppNavigation(zoneId: zoneId, toLat: toLat, toLon: toLon),
         );
       }
@@ -2861,6 +2838,23 @@ class _MapScreenState extends ConsumerState<MapScreen>
         setState(() => _navBuilding = false);
       }
     }
+  }
+
+  void _showRouteFailure(Object error, VoidCallback retry) {
+    final strings = ref.read(l10nProvider);
+    final failure = AppFailure.from(error, fallback: AppFailureKind.routeLoad);
+    if (kDebugMode) {
+      debugPrint(
+        '[ParkTrackRoute] initial failure type=${error.runtimeType} '
+        'category=${failure.kind.name} status=${failure.statusCode}',
+      );
+    }
+    showErrorSnackBar(
+      context,
+      failure.localizedMessage(strings),
+      s: strings,
+      onRetry: retry,
+    );
   }
 
   Future<void> _loadNavigationTraffic(
@@ -2896,6 +2890,42 @@ class _MapScreenState extends ConsumerState<MapScreen>
       );
     } catch (_) {
       // The chosen route remains usable when traffic data is unavailable.
+    }
+  }
+
+  Future<void> _restoreTrafficLayer(YandexMapController controller) async {
+    try {
+      final visible = await ref
+          .read(settingsStorageProvider)
+          .getTrafficLayerVisible();
+      if (!mounted || _mapController != controller) return;
+      await controller.toggleTrafficLayer(visible: visible);
+      if (!mounted || _mapController != controller) return;
+      setState(() {
+        _trafficVisible = visible;
+        _trafficReady = true;
+      });
+    } catch (_) {
+      // Traffic can be unavailable in the installed SDK.
+    }
+  }
+
+  Future<void> _toggleTrafficLayer() async {
+    final controller = _mapController;
+    if (controller == null || _trafficUpdating) return;
+    _trafficUpdating = true;
+    final visible = !_trafficVisible;
+    try {
+      final storage = ref.read(settingsStorageProvider);
+      await controller.toggleTrafficLayer(visible: visible);
+      if (mounted) setState(() => _trafficVisible = visible);
+      await storage.saveTrafficLayerVisible(visible);
+    } catch (_) {
+      if (mounted && _trafficVisible != visible) {
+        setState(() => _trafficReady = false);
+      }
+    } finally {
+      _trafficUpdating = false;
     }
   }
 
@@ -3040,7 +3070,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
             Point(latitude: position.latitude, longitude: position.longitude),
           );
         }
-        unawaited(_mapController?.toggleTrafficLayer(visible: false));
         return;
       }
       if (!kIsWeb) _animateNavigationHeading(_navigationHeading(nav));
@@ -3071,7 +3100,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
             longitude: position.longitude,
           );
         }
-        unawaited(_mapController?.toggleTrafficLayer(visible: true));
         // The native renderer can display the preview-scale polygons briefly
         // after the initial follow camera has zoomed in.
         final initialCamera = !kIsWeb ? Object() : null;
@@ -3120,13 +3148,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     ref.listen(routingFailureProvider, (_, event) {
       if (event == null) return;
-      showErrorSnackBar(
-        context,
-        ref.read(l10nProvider).errorCreatingRoute,
-        error: event.failure,
-        s: ref.read(l10nProvider),
-        onRetry: event.retry,
-      );
+      _showRouteFailure(event.failure, event.retry);
     });
 
     ref.listen(destinationProvider, (_, dest) {
@@ -3144,7 +3166,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
       await next.when(
         idle: () async {
           ref.read(navigationProvider.notifier).stop();
-          await _mapController?.toggleTrafficLayer(visible: false);
           if (!mounted || ref.read(routingProvider) != next) return;
           setState(() {
             _routePolyline = null;
@@ -3644,6 +3665,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 focusRect: nativeFocusRect,
                 onMapCreated: (controller) async {
                   _mapController = controller;
+                  unawaited(_restoreTrafficLayer(controller));
                   const fallback = Point(
                     latitude: 61.789114,
                     longitude: 34.359757,
@@ -4031,6 +4053,23 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  if (_trafficReady) ...[
+                                    _RoundMapControl(
+                                      tooltip: _trafficVisible
+                                          ? s.hideTraffic
+                                          : s.showTraffic,
+                                      onTap: _toggleTrafficLayer,
+                                      child: Icon(
+                                        _trafficVisible
+                                            ? Icons.traffic
+                                            : Icons.traffic_outlined,
+                                        color: _trafficVisible
+                                            ? AppColors.primary
+                                            : null,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
                                   if (isNavigating) ...[
                                     _RoundMapControl(
                                       tooltip: isDark
@@ -4212,12 +4251,46 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   ),
                 ),
               ),
-            if (_usesManagedAndroidLocation && viewportHeight >= 290)
+            if (viewportHeight >= 290)
               Positioned(
                 key: const ValueKey('wifi_location_hint'),
                 top: isNavigating ? _navigationHeaderHeight + 17 : 76,
                 right: isNavigating ? 12 : 72,
-                child: WifiLocationHint(visible: !_navBuilding),
+                child: PointerInterceptor(
+                  intercepting: kIsWeb,
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: ref
+                        .read(preferredLocationServiceProvider)
+                        .unreliableFallback,
+                    builder: (context, suspect, _) {
+                      final settingsDisabled = _locationSettingsDisabled;
+                      final fresh =
+                          _userLocationFreshness ==
+                          UserLocationFreshness.current;
+                      final coarse =
+                          fresh &&
+                          (_userPosition?.accuracy ?? 0) >
+                              LocationAccuracyPolicy.navigationStart;
+                      return WifiLocationHint(
+                        visible: !_navBuilding,
+                        checkWifi: _usesManagedAndroidLocation,
+                        stale: !fresh && !isNavigating,
+                        status: switch (settingsDisabled) {
+                          true => s.locationServicesDisabled,
+                          false => s.locationPermissionDenied,
+                          null when suspect => s.unreliablePosition,
+                          null when coarse => s.lowLocationAccuracy,
+                          _ => null,
+                        },
+                        openSettings: !kIsWeb && settingsDisabled != null
+                            ? (settingsDisabled
+                                  ? Geolocator.openLocationSettings
+                                  : Geolocator.openAppSettings)
+                            : null,
+                      );
+                    },
+                  ),
+                ),
               ),
             if (isNavigating)
               Positioned(

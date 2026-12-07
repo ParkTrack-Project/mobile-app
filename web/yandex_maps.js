@@ -2143,7 +2143,7 @@
           return JSON.stringify(await routeViaYandexV21([fLat, fLon], [tLat, tLon], signal));
         } catch (error) {
           if (signal?.aborted) return '{}';
-          console.warn('Yandex Maps v2.1 traffic routing failed, using configured fallback:', error);
+          console.warn('Yandex Maps v2.1 traffic routing failed; trying the configured fallback.');
         }
       }
       if (routerApiKey()) {
@@ -2179,15 +2179,18 @@
           });
         } catch (error) {
           if (signal?.aborted) return '{}';
-          console.warn('Yandex Maps v3 route failed, using OSRM:', error);
+          console.warn('Yandex Maps v3 routing failed; trying OSRM.');
         }
       }
       try {
         return JSON.stringify(await routeViaOsrm(fLat, fLon, tLat, tLon, signal));
       } catch (error) {
         if (signal?.aborted) return '{}';
-        console.error('OSRM route failed:', error);
-        return JSON.stringify({ error: error.message || 'osrm_route_failed' });
+        const category = error.name === 'AbortError' ? 'routing_timeout'
+          : error instanceof TypeError ? 'routing_network'
+          : /^osrm_http_\d{3}_[A-Za-z_]+$/.test(error.message) ? error.message
+          : 'osrm_route_failed';
+        return JSON.stringify({ error: category });
       }
     },
     async suggest(text, s, w, n, e) {
