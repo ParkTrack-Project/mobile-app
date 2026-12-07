@@ -138,6 +138,8 @@ class WebMapView extends StatefulWidget {
     this.navigationHeading,
     this.navigationHeadingUp = false,
     this.navigationLines = const [],
+    this.navigationLeadLines = const [],
+    this.navigationFollowing = false,
     this.navigationManeuvers = const [],
     this.navigationMotionPath = const [],
     this.navigationForecastPath = const [],
@@ -175,6 +177,8 @@ class WebMapView extends StatefulWidget {
   final double? navigationHeading;
   final bool navigationHeadingUp;
   final List<NavigationRouteLine> navigationLines;
+  final List<NavigationRouteLine> navigationLeadLines;
+  final bool navigationFollowing;
   final List<RouteManeuverArrow> navigationManeuvers;
   final List<Point> navigationMotionPath;
   final List<Point> navigationForecastPath;
@@ -283,7 +287,9 @@ class _WebMapViewState extends State<WebMapView> {
         oldWidget.navigationLongitude != widget.navigationLongitude ||
         oldWidget.navigationHeading != widget.navigationHeading ||
         oldWidget.navigationHeadingUp != widget.navigationHeadingUp ||
+        oldWidget.navigationFollowing != widget.navigationFollowing ||
         !identical(oldWidget.navigationLines, widget.navigationLines) ||
+        !identical(oldWidget.navigationLeadLines, widget.navigationLeadLines) ||
         !identical(oldWidget.navigationManeuvers, widget.navigationManeuvers) ||
         !identical(
           oldWidget.navigationMotionPath,
@@ -455,6 +461,10 @@ class _WebMapViewState extends State<WebMapView> {
       'route': _routeState(),
       'previewLines': _routeLineState(widget.previewLines, dark: isDark),
       'navigationLines': _routeLineState(widget.navigationLines, dark: isDark),
+      'navigationLeadLines': _routeLineState(
+        widget.navigationLeadLines,
+        dark: isDark,
+      ),
       'navigationManeuvers': _maneuverState(isDark),
       'navigationMapStyle': {
         'routeWidth': NavigationMapStyle.routeWidth,
@@ -491,10 +501,14 @@ class _WebMapViewState extends State<WebMapView> {
       oldWidget.navigationManeuvers,
       widget.navigationManeuvers,
     );
-    if (!moved && !linesChanged && !arrowsChanged) return;
+    final leadChanged = !identical(
+      oldWidget.navigationLeadLines,
+      widget.navigationLeadLines,
+    );
+    if (!moved && !linesChanged && !arrowsChanged && !leadChanged) return;
     _lastPositionJson = positionJson;
     _lastStateJson = null;
-    final payload = linesChanged || arrowsChanged
+    final payload = linesChanged || arrowsChanged || leadChanged
         ? jsonEncode({
             if (moved) ...position,
             if (linesChanged)
@@ -503,6 +517,11 @@ class _WebMapViewState extends State<WebMapView> {
                 dark: isDark,
               ),
             if (arrowsChanged) 'navigationManeuvers': _maneuverState(isDark),
+            if (leadChanged)
+              'navigationLeadLines': _routeLineState(
+                widget.navigationLeadLines,
+                dark: isDark,
+              ),
           })
         : positionJson;
     _updateYandexMapPosition(_elementId.toJS, payload.toJS);
@@ -547,6 +566,7 @@ class _WebMapViewState extends State<WebMapView> {
       final signal? => [signal.key, signal.side],
       _ => null,
     },
+    'navigationFollowing': widget.navigationFollowing,
     'destination':
         widget.destinationLatitude != null &&
             widget.destinationLongitude != null

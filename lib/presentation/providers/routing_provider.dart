@@ -6,6 +6,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/network/api_exception.dart';
 import '../../domain/models/route_result.dart';
+import '../screens/map/route_camera.dart';
 import 'app_providers.dart';
 import 'filters_provider.dart';
 import 'parking_search_provider.dart';
@@ -29,6 +30,7 @@ class Destination with _$Destination {
     required double latitude,
     required double longitude,
     String? name,
+    String? address,
   }) = _Destination;
 }
 
@@ -221,29 +223,34 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
       );
       if (generation != _requestGeneration || cancelToken.isCancelled) return;
       RouteGeometry? fallbackGeometry;
-      final primaryPolyline = routePolyline ?? route.routePolyline;
+      final primaryPolyline =
+          _usablePolyline(routePolyline) ??
+          _usablePolyline(route.routePolyline);
       if ((primaryPolyline == null || primaryPolyline.length < 2) &&
           routeGeometryFallback != null) {
-        fallbackGeometry = await routeGeometryFallback();
+        fallbackGeometry = await _boundedRequest(
+          routeGeometryFallback(),
+          cancelToken,
+        );
         if (generation != _requestGeneration || cancelToken.isCancelled) {
           return;
         }
       }
       final resolvedPolyline =
-          routePolyline ?? route.routePolyline ?? fallbackGeometry?.points;
+          primaryPolyline ?? _usablePolyline(fallbackGeometry?.points);
       if (resolvedPolyline == null || resolvedPolyline.length < 2) {
         throw StateError('The routing services returned no driving route');
       }
       route = route.copyWith(
         routePolyline: resolvedPolyline,
         routeDistanceMeters:
+            fallbackGeometry?.distanceMeters ??
             routeDistanceMeters ??
-            route.routeDistanceMeters ??
-            fallbackGeometry?.distanceMeters,
+            route.routeDistanceMeters,
         routeDurationSeconds:
+            fallbackGeometry?.durationSeconds ??
             routeDurationSeconds ??
-            route.routeDurationSeconds ??
-            fallbackGeometry?.durationSeconds,
+            route.routeDurationSeconds,
       );
       state = RoutingState.routePreview(route);
       _stableState = state;
@@ -265,6 +272,16 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
         ),
       );
     }
+  }
+
+  List<Point>? _usablePolyline(List<Point>? points) {
+    if (points == null || points.length < 2) return null;
+    final valid = validRoutePoints(points);
+    if (valid.length != points.length ||
+        valid.every((point) => point == valid.first)) {
+      return null;
+    }
+    return points;
   }
 
   void showDestinationRoutePreview(RouteGeometry geometry) {

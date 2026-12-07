@@ -1,8 +1,35 @@
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../utils/nav_math.dart';
 import '../utils/navigation_lanes.dart';
+import '../network/api_exception.dart';
 
 class YandexRoute {
+  static YandexRoute fromDrivingResult(DrivingSessionResult result) {
+    if (result.error == 'Network error') {
+      throw const AppFailure(AppFailureKind.network);
+    }
+    if (result.error == 'Remote server error') {
+      throw const AppFailure(AppFailureKind.serviceUnavailable);
+    }
+    if (result.error != null) throw const AppFailure(AppFailureKind.routeLoad);
+    final route = result.routes?.firstOrNull;
+    if (route == null) throw const AppFailure(AppFailureKind.routeNoRoad);
+    final converted = YandexRoute.fromMapKit(route);
+    final points = converted.points;
+    if (points.length < 2 ||
+        points.every((point) => point == points.first) ||
+        points.any(
+          (point) =>
+              !point.latitude.isFinite ||
+              !point.longitude.isFinite ||
+              point.latitude.abs() > 90 ||
+              point.longitude.abs() > 180,
+        )) {
+      throw const FormatException('Invalid driving geometry');
+    }
+    return converted;
+  }
+
   const YandexRoute({
     required this.points,
     required this.durationSeconds,

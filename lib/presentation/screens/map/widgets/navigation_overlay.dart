@@ -17,8 +17,6 @@ class NavigationTurnCard extends ConsumerWidget {
     if (nav == null) return const SizedBox.shrink();
     final card = _TurnCard(
       turn: nav.nextTurn,
-      isRecalculating: nav.isRecalculating,
-      isOffRoute: nav.isOffRoute,
       distanceToRouteStart: nav.distanceToRouteStart,
       hasArrived: nav.hasArrived,
     );
@@ -27,7 +25,17 @@ class NavigationTurnCard extends ConsumerWidget {
         !nav.hasArrived &&
         !nav.isOffRoute &&
         !nav.isRecalculating;
-    if (!nav.locationUncertain && !showLanes) return card;
+    final strings = ref.watch(l10nProvider);
+    final status = nav.locationUncertain
+        ? strings.navigationSignalLost
+        : nav.isRecalculating
+        ? strings.recalculating
+        : nav.rerouteFailed
+        ? strings.rerouteFailed
+        : nav.isOffRoute
+        ? strings.offRoute
+        : null;
+    if ((status == null && !showLanes) || nav.hasArrived) return card;
     final theme = Theme.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -35,7 +43,7 @@ class NavigationTurnCard extends ConsumerWidget {
       children: [
         card,
         const SizedBox(height: 4),
-        if (nav.locationUncertain)
+        if (status != null)
           Semantics(
             liveRegion: true,
             child: Material(
@@ -46,16 +54,16 @@ class NavigationTurnCard extends ConsumerWidget {
                   horizontal: 10,
                   vertical: 5,
                 ),
-                child: Text(ref.watch(l10nProvider).navigationSignalLost),
+                child: Text(status),
               ),
             ),
           )
-        else
+        else if (showLanes)
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: NavigationLaneStrip(
               lanes: nav.laneGuidance,
-              strings: ref.watch(l10nProvider),
+              strings: strings,
             ),
           ),
       ],
@@ -129,38 +137,27 @@ class NavigationSpeed extends ConsumerWidget {
 class _TurnCard extends ConsumerWidget {
   const _TurnCard({
     required this.turn,
-    required this.isRecalculating,
-    required this.isOffRoute,
     required this.distanceToRouteStart,
     required this.hasArrived,
   });
 
   final NavTurn? turn;
-  final bool isRecalculating;
-  final bool isOffRoute;
   final double? distanceToRouteStart;
   final bool hasArrived;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(l10nProvider);
-    final recalculating = !hasArrived && isRecalculating;
-    final routeUnavailable = !hasArrived && isOffRoute;
-    final warning = recalculating || routeUnavailable;
     final approachDistance = distanceToRouteStart;
     final direction = hasArrived
         ? TurnDirection.arrive
         : turn?.direction ?? TurnDirection.straight;
-    final label = recalculating
-        ? s.recalculating
-        : routeUnavailable
-        ? s.errorCreatingRoute
-        : approachDistance != null
+    final label = approachDistance != null
         ? s.approachRouteStart
         : _turnLabel(direction, s);
     final currentTurn = turn;
     final meters = approachDistance ?? currentTurn?.distanceMeters;
-    final distance = hasArrived || warning || meters == null
+    final distance = hasArrived || meters == null
         ? null
         : formatNavDistance(meters, s);
     final streetName = distance == null ? null : currentTurn?.streetName;
@@ -170,7 +167,7 @@ class _TurnCard extends ConsumerWidget {
       value: distance,
       excludeSemantics: true,
       child: Material(
-        color: warning ? Colors.orange.shade800 : AppColors.primary,
+        color: AppColors.primary,
         borderRadius: BorderRadius.circular(18),
         elevation: 3,
         child: Padding(
@@ -181,9 +178,7 @@ class _TurnCard extends ConsumerWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Icon(
-                warning
-                    ? Icons.warning_rounded
-                    : approachDistance != null
+                approachDistance != null
                     ? Icons.near_me_outlined
                     : _turnIcon(
                         direction,
@@ -224,9 +219,7 @@ class _TurnCard extends ConsumerWidget {
                       ),
                   ],
                 ),
-              if (warning ||
-                  approachDistance != null ||
-                  direction == TurnDirection.arrive)
+              if (approachDistance != null || direction == TurnDirection.arrive)
                 Text(
                   label,
                   style: const TextStyle(

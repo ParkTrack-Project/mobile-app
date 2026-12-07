@@ -7,9 +7,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/localization/app_localizations.dart';
 
 class WifiLocationHint extends ConsumerStatefulWidget {
-  const WifiLocationHint({super.key, required this.visible});
+  const WifiLocationHint({
+    super.key,
+    required this.visible,
+    this.checkWifi = true,
+    this.status,
+    this.openSettings,
+    this.statusIcon = Icons.location_searching,
+    this.stale = false,
+    this.cooldown = const Duration(minutes: 3),
+  });
 
   final bool visible;
+  final bool checkWifi;
+  final String? status;
+  final VoidCallback? openSettings;
+  final IconData statusIcon;
+  final bool stale;
+  final Duration cooldown;
 
   @override
   ConsumerState<WifiLocationHint> createState() => _WifiLocationHintState();
@@ -18,13 +33,11 @@ class WifiLocationHint extends ConsumerStatefulWidget {
 class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
     with WidgetsBindingObserver {
   static const _location = MethodChannel('com.parktrack.mobile/location');
-  static const _reminderInterval = Duration(minutes: 3);
-
+  final _dismissed = <String, DateTime>{};
   Timer? _initialCheck;
-  Timer? _reminder;
-  Timer? _dismiss;
-  DateTime? _lastPrompt;
-  bool _show = false;
+  Timer? _poll;
+  bool _wifiDisabled = false;
+  bool _showStale = false;
   bool _checking = false;
 
   @override
@@ -32,57 +45,48 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _initialCheck = Timer(const Duration(seconds: 12), () {
-      unawaited(_check());
-      _reminder = Timer.periodic(_reminderInterval, (_) => _check());
+      setState(() => _showStale = true);
+      unawaited(_refresh());
+      _poll = Timer.periodic(const Duration(seconds: 10), (_) => _refresh());
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _lastPrompt != null) {
-      unawaited(_check());
-    }
+    if (state == AppLifecycleState.resumed) unawaited(_refresh());
   }
 
-  Future<void> _check() async {
+  Future<void> _refresh() async {
     if (_checking ||
         !widget.visible ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
       return;
     }
     _checking = true;
+    var disabled = false;
     try {
-      final enabled = await _location.invokeMethod<bool>('isWifiEnabled');
-      if (!mounted) return;
-      if (enabled != false) {
-        _hide();
-        return;
+      if (widget.checkWifi) {
+        disabled = await _location.invokeMethod<bool>('isWifiEnabled') == false;
       }
-      final now = DateTime.now();
-      final lastPrompt = _lastPrompt;
-      if (lastPrompt != null &&
-          now.difference(lastPrompt) < _reminderInterval) {
-        return;
-      }
-      _lastPrompt = now;
-      setState(() => _show = true);
-      _dismiss?.cancel();
-      _dismiss = Timer(const Duration(seconds: 9), _hide);
     } on PlatformException {
-      _hide();
+      // Wi-Fi state is optional.
     } on MissingPluginException {
-      _hide();
+      // The native settings bridge is only supported on Android.
     } finally {
       _checking = false;
     }
-  }
-
-  void _hide() {
-    if (mounted && _show) setState(() => _show = false);
+    if (!mounted) return;
+    final now = DateTime.now();
+    if (disabled != _wifiDisabled ||
+        _dismissed.values.any((time) => !now.isBefore(time))) {
+      setState(() {
+        _wifiDisabled = disabled;
+        _dismissed.removeWhere((_, time) => !now.isBefore(time));
+      });
+    }
   }
 
   Future<void> _openWifiSettings() async {
-    _hide();
     try {
       await _location.invokeMethod<void>('openWifiSettings');
     } on PlatformException {
@@ -96,21 +100,58 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _initialCheck?.cancel();
-    _reminder?.cancel();
-    _dismiss?.cancel();
+    _poll?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_show || !widget.visible) return const SizedBox.shrink();
+    if (!widget.visible) return const SizedBox.shrink();
     final s = ref.watch(l10nProvider);
-    return Tooltip(
-      message: s.wifiLocationHint,
-      child: ActionChip(
-        avatar: const Icon(Icons.wifi_off_rounded, size: 16),
-        label: Text(s.enableWifi),
-        onPressed: _openWifiSettings,
+    final theme = Theme.of(context);
+    final showWifi = widget.status == null && _wifiDisabled;
+    final text =
+        widget.status ??
+        (showWifi
+            ? s.wifiLocationHint
+            : widget.stale && _showStale
+            ? s.temporaryLocationUnavailable
+            : null);
+    if (text == null || _dismissed.containsKey(text)) {
+      return const SizedBox.shrink();
+    }
+    final openSettings = showWifi ? _openWifiSettings : widget.openSettings;
+    return Material(
+      color: theme.colorScheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(12),
+      elevation: 2,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 260),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(width: 10),
+            Icon(
+              showWifi ? Icons.wifi_off_rounded : widget.statusIcon,
+              size: 18,
+            ),
+            const SizedBox(width: 8),
+            Flexible(child: Text(text, style: theme.textTheme.bodySmall)),
+            if (openSettings != null)
+              IconButton(
+                onPressed: openSettings,
+                tooltip: showWifi ? s.enableWifi : s.settings,
+                icon: const Icon(Icons.settings_outlined, size: 18),
+              ),
+            IconButton(
+              onPressed: () => setState(() {
+                _dismissed[text] = DateTime.now().add(widget.cooldown);
+              }),
+              tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+              icon: const Icon(Icons.close, size: 18),
+            ),
+          ],
+        ),
       ),
     );
   }

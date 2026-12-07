@@ -1548,24 +1548,54 @@
     return { points: [projected, ...path.slice(closestSegment + 1)], distance: bestDistance };
   }
 
-  function updateNavigationTrail(entry, remaining, color) {
-    if (!color || remaining.length < 2) {
-      removeMapObject(entry, entry.navigationTrail);
-      entry.navigationTrail = null;
-      return;
-    }
-    const props = navigationTrailLineProperties(remaining, color, entry.theme === 'dark');
-    if (entry.navigationTrail) {
-      updateMapObject(entry.navigationTrail, props);
-    } else {
-      entry.navigationTrail = new renderingApi.YMapFeature(props);
-      entry.map.addChild(entry.navigationTrail);
-    }
-  }
 
   function setNavigationCoordinates(entry, coordinates) {
     entry.navigationCoordinates = coordinates;
     entry.navigationMarkerObject?.setPosition(coordinates);
+    if (entry.latestState) renderSafely(entry, 'route lead', () =>
+      updateNavigationTrail(entry, coordinates));
+  }
+
+  function updateNavigationTrail(entry, cursor) {
+    const state = entry.latestState;
+    const lines = state?.navigationLeadLines || [];
+    let best = null;
+    let run = -1;
+    if (cursor) {
+      for (let i = 0; i < lines.length; i++) {
+        const projection = confirmedPathFrom(cursor, lines[i][2]);
+        if (best == null || projection.distance < best.distance) {
+          best = projection;
+          run = i;
+        }
+      }
+    }
+    if (!best || best.distance * 111195 > 6 || !state.navigationMapStyle) {
+      if (entry.navigationTrail) removeMapObject(entry, entry.navigationTrail);
+      entry.navigationTrail = null;
+      return;
+    }
+    const [color, outline] = lines[run];
+    const points = best.points;
+    points[0] = cursor;
+    const start = points[0], end = points[points.length - 1];
+    const clipped = [
+      ...(points.length > 2 || start[0] !== end[0] || start[1] !== end[1]
+        ? [[color, outline, points]] : []),
+      ...lines.slice(run + 1),
+    ];
+    if (!clipped.length) {
+      if (entry.navigationTrail) removeMapObject(entry, entry.navigationTrail);
+      entry.navigationTrail = null;
+      return;
+    }
+    const props = navigationLineProperties(
+      clipped, routeZoomBucket(entry.map.zoom), state.navigationMapStyle, 30);
+    if (entry.navigationTrail) updateMapObject(entry.navigationTrail, props);
+    else {
+      entry.navigationTrail = new renderingApi.YMapFeature(props);
+      entry.map.addChild(entry.navigationTrail);
+    }
   }
 
   function stopNavigationMotion(entry) {
@@ -1587,7 +1617,6 @@
     entry.navigationFixId = fixId;
     entry.navigationCorrectionMs = correctionDuration;
     entry.navigationJitterMeters = state.navigationJitterMeters ?? 0;
-    updateNavigationTrail(entry, [], null);
     if ((!handoff && fixId == null) || correctionDuration <= 0 || globalThis.document?.hidden) {
       setNavigationCoordinates(entry, target);
       return;
@@ -1595,7 +1624,10 @@
 
     const start = entry.navigationCoordinates;
     if (!handoff && entry.navigationJitterMeters > 0 &&
-        navigationAnimationPath([start, target]).length * 111195 < entry.navigationJitterMeters) return;
+        navigationAnimationPath([start, target]).length * 111195 < entry.navigationJitterMeters) {
+      if (entry.latestState) setNavigationCoordinates(entry, start);
+      return;
+    }
     const routePath = state.navigationMotionPath || [];
     const onRoute = targetChanged && routePath.length >= 2;
     const forecastPoints = state.navigationForecastPath || [];
@@ -1617,7 +1649,6 @@
     const confirmedPoints = onRoute && !continuesForecast
       ? confirmedPathFrom(start, routePath).points
       : null;
-    const confirmed = confirmedPoints ? navigationAnimationPath(confirmedPoints) : null;
     const correction = navigationAnimationPath(
       confirmedPoints ? [start, ...confirmedPoints.slice(1)] : [start, target]
     );
@@ -1642,17 +1673,31 @@
     const tick = (now) => {
       const elapsed = Math.max(0, now - started);
       setNavigationCoordinates(entry, positionAt(now));
-      if (elapsed < correctionMs) {
-        const progress = elapsed / correctionMs;
-        if (confirmed?.length > 0) {
-          updateNavigationTrail(
-            entry,
-            animationPathAt(confirmed, progress),
-            entry.navigationTrailColor
-          );
-        }
-      } else if (entry.navigationTrail) {
-        updateNavigationTrail(entry, [], null);
+      const next = positionAt(now + 30);
+      const current = entry.navigationCoordinates;
+      const dx = longitudeDelta(next[0], current[0]) * Math.cos(current[1] * Math.PI / 180);
+      const dy = next[1] - current[1];
+      if (state.navigationLeadLines?.length && state.navigationJitterMeters === 0 &&
+          Math.hypot(dx, dy) > 0.0000001) {
+        const bearing = Math.atan2(dx, dy) * 180 / Math.PI;
+        entry.visualNavigationBearing = (bearing + 360) % 360;
+        entry.navigationMarkerObject?.setHeading?.(entry.visualNavigationBearing);
+      }
+      if (state.navigationFollowing && entry.latestState?.navigationFollowing &&
+          !entry.userGestureActive && entry.navigationFollowCamera &&
+          now >= entry.navigationFollowUntil &&
+          now - (entry.lastNavigationFollowFrame ?? -Infinity) >= 30) {
+        entry.lastNavigationFollowFrame = now;
+        const { zoom, tilt, azimuth } = entry.navigationFollowCamera;
+        entry.map.update({
+          location: { center: current, zoom, duration: 0 },
+          camera: {
+            azimuth: state.navigation[3] && entry.visualNavigationBearing != null
+              ? cameraAzimuth(entry.visualNavigationBearing) : azimuth,
+            tilt,
+            duration: 0,
+          },
+        });
       }
       entry.navigationAnimationFrame = elapsed < correctionMs + forecastMs
         ? requestAnimationFrame(tick)
@@ -1664,6 +1709,7 @@
 
   function clearNavigationMarker(entry, land = false) {
     stopNavigationMotion(entry);
+    updateNavigationTrail(entry, null);
     const marker = entry.navigationMarkerObject;
     const landingOrigin = entry.navigationCoordinates;
     if (land && marker?.beginLanding?.(() => {
@@ -1686,7 +1732,8 @@
     entry.navigationTarget = null;
     entry.navigationFixId = null;
     entry.navigationBodyRoll = null;
-    renderSafely(entry, 'routes', () => updateNavigationTrail(entry, [], null));
+    entry.visualNavigationBearing = null;
+    entry.navigationFollowCamera = null;
   }
 
   function renderSafely(entry, component, renderComponent) {
@@ -1776,7 +1823,6 @@
     };
 
     const lines = state.navigationLines || [];
-    entry.navigationTrailColor = lines[0]?.[0];
     if (lines.length) {
       const zoom = lines.length > 1 ? routeZoomBucket(entry.map.zoom) : null;
       updateFeature(
@@ -1805,6 +1851,7 @@
         features.delete(key);
       }
     }
+    if (entry.navigationCoordinates) updateNavigationTrail(entry, entry.navigationCoordinates);
   }
 
   function renderRoutes(entry, state) {
@@ -2209,7 +2256,6 @@
         if (!document.hidden || !entry.navigationMarkerObject || !entry.navigationTarget) return;
         stopNavigationMotion(entry);
         setNavigationCoordinates(entry, entry.navigationTarget);
-        updateNavigationTrail(entry, [], null);
       };
       document.addEventListener('visibilitychange', entry.suspendNavigationMotion);
 
@@ -2265,7 +2311,8 @@
       const positions = JSON.parse(state);
       entry.latestStateJson = null;
       Object.assign(entry.latestState ??= {}, positions);
-      if ('navigationLines' in positions || 'navigationManeuvers' in positions) {
+      if ('navigationLines' in positions || 'navigationLeadLines' in positions ||
+          'navigationManeuvers' in positions) {
         renderSafely(entry, 'routes', () => renderNavigationRoute(entry, entry.latestState));
       }
       renderSafely(entry, 'positions', () => renderPositions(entry, entry.latestState));
@@ -2355,10 +2402,15 @@
         const held = entry.navigationMarkerObject && entry.navigationJitterMeters > 0
           ? entry.navigationCoordinates : null;
         const center = entry.navigationAnimationPositionAt?.(performance.now() + duration) || held || [lon, lat];
+        const camera = { azimuth: cameraAzimuth(azimuth), tilt };
+        entry.navigationFollowCamera = { zoom, ...camera };
+        const initial = !entry.navigationFollowUntil || duration >= 500;
+        if (initial) entry.navigationFollowUntil = performance.now() + duration;
+        if (!initial && entry.navigationAnimationFrame != null) return;
         entry.map.update({
           margin: [top || 0, right || 0, bottom || 0, left || 0],
           location: { center, zoom, duration },
-          camera: { azimuth: cameraAzimuth(azimuth), tilt, duration },
+          camera: { ...camera, duration },
         });
       }
     },
@@ -2404,7 +2456,7 @@
           return JSON.stringify(await routeViaYandexV21([fLat, fLon], [tLat, tLon], signal));
         } catch (error) {
           if (signal?.aborted) return '{}';
-          console.warn('Yandex Maps v2.1 traffic routing failed, using configured fallback:', error);
+          console.warn('Yandex Maps v2.1 traffic routing failed; trying the configured fallback.');
         }
       }
       if (routerApiKey()) {
@@ -2440,15 +2492,18 @@
           });
         } catch (error) {
           if (signal?.aborted) return '{}';
-          console.warn('Yandex Maps v3 route failed, using OSRM:', error);
+          console.warn('Yandex Maps v3 routing failed; trying OSRM.');
         }
       }
       try {
         return JSON.stringify(await routeViaOsrm(fLat, fLon, tLat, tLon, signal));
       } catch (error) {
         if (signal?.aborted) return '{}';
-        console.error('OSRM route failed:', error);
-        return JSON.stringify({ error: error.message || 'osrm_route_failed' });
+        const category = error.name === 'AbortError' ? 'routing_timeout'
+          : error instanceof TypeError ? 'routing_network'
+          : /^osrm_http_\d{3}_[A-Za-z_]+$/.test(error.message) ? error.message
+          : 'osrm_route_failed';
+        return JSON.stringify({ error: category });
       }
     },
     async suggest(text, s, w, n, e) {
