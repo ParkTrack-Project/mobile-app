@@ -33,6 +33,8 @@
       uniform float uScale, uNorthSign;
       uniform vec2 uPitch, uRoll;
       uniform float uAttached, uRadius;
+      uniform float uBodyScale, uGroundLightScale;
+      uniform mediump vec3 uViewDirection;
       uniform mediump float uHover, uKind;
       varying vec2 vUv;
       varying vec3 vNormal, vLocal;
@@ -47,11 +49,15 @@
         vNormal = aNormal;
         if (uAttached > 0.5) {
           p.y -= ${config.clearance};
+          float topDown = smoothstep(.45, .95, abs(uViewDirection.y));
+          p *= mix(1.0, uBodyScale, mix(.55, 1.0, topDown));
           p = tilt(p);
           p.y += uHover;
           vNormal = tilt(aNormal);
         } else if (uKind == 1.0) {
           p.xz += aUv * (uRadius - 1.0);
+        } else if (uKind == 2.0 || uKind == 3.0) {
+          p.xz *= uGroundLightScale;
         }
         vec3 offset = vec3(c*p.x - s*p.z, uNorthSign*(-s*p.x - c*p.z), p.y);
         gl_Position = uViewProjection * vec4(vec3(uAnchor, 0.0) + uScale*offset, 1.0);
@@ -154,6 +160,7 @@
       this.uniforms = Object.fromEntries([
         'uViewProjection', 'uAnchor', 'uHeading', 'uNorthSign', 'uScale', 'uCrop',
         'uViewDirection', 'uPitch', 'uRoll', 'uAttached', 'uHover', 'uKind', 'uRadius',
+        'uBodyScale', 'uGroundLightScale',
         'uStrength', 'uSoftness', 'uRearIntensity', 'uTurnSignalIntensity', 'uInternalIntensity',
       ].map((name) => [name, gl.getUniformLocation(this.program, name)]));
       this.attributes = ['aPosition', 'aNormal', 'aUv'].map((name) =>
@@ -221,6 +228,8 @@
       gl.uniform2f(u.uPitch, Math.cos(state.bodyPitch), Math.sin(state.bodyPitch));
       gl.uniform2f(u.uRoll, Math.cos(state.bodyRoll), Math.sin(state.bodyRoll));
       gl.uniform1f(u.uHover, state.hoverHeight);
+      gl.uniform1f(u.uBodyScale, state.bodyScale);
+      gl.uniform1f(u.uGroundLightScale, state.groundLightScale);
       gl.uniform1f(u.uRadius, state.shadowRadius);
       gl.uniform1f(u.uSoftness, state.shadowSoftness);
       gl.uniform2f(u.uRearIntensity, state.rearLightLeftIntensity, state.rearLightRightIntensity);

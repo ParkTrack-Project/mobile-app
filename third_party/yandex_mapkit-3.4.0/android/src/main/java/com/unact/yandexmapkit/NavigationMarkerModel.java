@@ -41,7 +41,7 @@ final class NavigationMarkerModel {
   static final class VisualState {
     final float[] values;
     final float hover, radius, softness, shadowOpacity, pitch, roll, front, internal, rearLeft, rearRight,
-        turnLeft, turnRight;
+        turnLeft, turnRight, bodyScale, groundLightScale;
 
     VisualState(NavigationMarkerModel model, VisualState previous, Map<?, ?> update) {
       values = new float[model.controls.length];
@@ -54,6 +54,8 @@ final class NavigationMarkerModel {
             : previous == null ? control.initial : previous.values[i];
       }
       hover = value(model, "hoverHeight");
+      bodyScale = value(model, "bodyScale");
+      groundLightScale = value(model, "groundLightScale");
       radius = value(model, "shadowRadius");
       softness = value(model, "shadowSoftness");
       shadowOpacity = value(model, "shadowOpacity");

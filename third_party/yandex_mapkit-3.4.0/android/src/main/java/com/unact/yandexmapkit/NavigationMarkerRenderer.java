@@ -59,7 +59,7 @@ final class NavigationMarkerRenderer {
   private int program;
   private int position, normal, uv;
   private int projection, heading, viewDirection, pitch, roll, hover, kind, radius, strength,
-      softness, internalIntensity, rearIntensity, turnIntensity, attached;
+      softness, internalIntensity, rearIntensity, turnIntensity, attached, bodyScale, groundLightScale;
 
   NavigationMarkerRenderer(SurfaceTexture texture, int size, NavigationMarkerModel model) {
     this.texture = texture;
@@ -162,6 +162,8 @@ final class NavigationMarkerRenderer {
     pitch = uniform("uPitch");
     roll = uniform("uRoll");
     hover = uniform("uHover");
+    bodyScale = uniform("uBodyScale");
+    groundLightScale = uniform("uGroundLightScale");
     kind = uniform("uKind");
     radius = uniform("uRadius");
     strength = uniform("uStrength");
@@ -242,6 +244,8 @@ final class NavigationMarkerRenderer {
     rotation(pitch, state.pitch);
     rotation(roll, state.roll);
     glUniform1f(hover, state.hover);
+    glUniform1f(bodyScale, state.bodyScale);
+    glUniform1f(groundLightScale, state.groundLightScale);
     glUniform1f(radius, state.radius);
     glUniform1f(softness, state.softness);
     glUniform1f(internalIntensity, state.internal);
