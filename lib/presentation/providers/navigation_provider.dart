@@ -102,6 +102,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int _navigationGeneration = 0;
   bool _snapped = false;
   bool _recalculating = false;
+  Object? _manualRouteRequest;
   bool _locationUncertain = false;
   double _positionAccuracy = 0;
   RouteMatch? _confirmedMatch;
@@ -218,6 +219,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
 
   void _disposeResources() {
     _navigationGeneration++;
+    _manualRouteRequest = null;
     _arrivalTimer?.cancel();
     _arrivalTimer = null;
     _signalTimer?.cancel();
@@ -233,6 +235,49 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _departureApproach = null;
     _maneuverPositions = const [];
     _cursorForecast = null;
+  }
+
+  Point? get destination => _destination;
+
+  Object? beginAlternativeRequest() {
+    if (state == null || _recalculating || _manualRouteRequest != null) {
+      return null;
+    }
+    return _manualRouteRequest = Object();
+  }
+
+  void finishAlternativeRequest(Object token) {
+    if (identical(_manualRouteRequest, token)) _manualRouteRequest = null;
+  }
+
+  bool replaceGuidedRoute(YandexRoute route, Position fix) {
+    if (state == null ||
+        _locationUncertain ||
+        _recalculating ||
+        !route.hasValidGeometry ||
+        !identical(
+          ref.read(preferredLocationServiceProvider).recentAcceptedPosition,
+          fix,
+        )) {
+      return false;
+    }
+    _arrivalTimer?.cancel();
+    _arrivalTimer = null;
+    _rerouteFailed = false;
+    _retryAfter = null;
+    _lastRerouteOrigin = null;
+    _setRoute(
+      route.points,
+      route.durationSeconds,
+      route.distanceMeters,
+      route.traffic,
+      firstUTurnIndex: route.firstUTurnIndex,
+      firstUTurnRight: route.firstUTurnRight,
+      maneuverPositions: route.maneuverPositions,
+      requestedOrigin: route.requestedOrigin,
+    );
+    _publishPosition(Point(latitude: fix.latitude, longitude: fix.longitude));
+    return true;
   }
 
   void _setRoute(
@@ -529,7 +574,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   }
 
   Future<void> _recalculate(Point from) async {
-    if (_recalculating || _locationUncertain) return;
+    if (_recalculating || _locationUncertain || _manualRouteRequest != null) {
+      return;
+    }
     final generation = _navigationGeneration;
     final locationRevision = _locationRevision;
     final destination = _destination;

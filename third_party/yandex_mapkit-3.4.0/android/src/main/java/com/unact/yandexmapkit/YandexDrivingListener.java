@@ -6,6 +6,7 @@ import com.yandex.mapkit.directions.driving.Action;
 import com.yandex.mapkit.directions.driving.DrivingRoute;
 import com.yandex.mapkit.directions.driving.DrivingSection;
 import com.yandex.mapkit.directions.driving.DrivingSession;
+import com.yandex.mapkit.directions.driving.Flags;
 import com.yandex.mapkit.directions.driving.Weight;
 import com.yandex.mapkit.geometry.PolylinePosition;
 import com.yandex.mapkit.navigation.JamSegment;
@@ -40,6 +41,10 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
       Map<String, Object> resultRoute = new HashMap<>();
       resultRoute.put("polyline", Utils.polylineToJson(route.getGeometry()));
       resultRoute.put("metadata", resultMetadata);
+      Flags flags = route.getMetadata().getFlags();
+      resultRoute.put("hasTolls", flags.getHasTolls());
+      resultRoute.put("hasFerries", flags.getHasFerries());
+      resultRoute.put("hasUnpavedRoads", flags.getHasUnpavedRoads());
       List<String> jamTypes = new ArrayList<>();
       for (JamSegment segment : route.getJamSegments()) {
         jamTypes.add(segment.getJamType().name());

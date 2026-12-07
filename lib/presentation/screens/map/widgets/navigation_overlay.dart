@@ -53,15 +53,24 @@ class NavigationTurnCard extends ConsumerWidget {
 }
 
 class NavigationBottomBar extends ConsumerWidget {
-  const NavigationBottomBar({super.key, required this.onFinish});
+  const NavigationBottomBar({
+    super.key,
+    required this.onFinish,
+    this.onAlternatives,
+  });
 
   final VoidCallback onFinish;
+  final VoidCallback? onAlternatives;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final nav = ref.watch(navigationProvider);
     if (nav == null) return const SizedBox.shrink();
-    return _NavBottomBar(nav: nav, onFinish: onFinish);
+    return _NavBottomBar(
+      nav: nav,
+      onFinish: onFinish,
+      onAlternatives: onAlternatives,
+    );
   }
 }
 
@@ -222,10 +231,15 @@ class _TurnCard extends ConsumerWidget {
 // ─── Bottom stats bar ──────────────────────────────────────────────────────
 
 class _NavBottomBar extends ConsumerWidget {
-  const _NavBottomBar({required this.nav, required this.onFinish});
+  const _NavBottomBar({
+    required this.nav,
+    required this.onFinish,
+    this.onAlternatives,
+  });
 
   final NavigationData nav;
   final VoidCallback onFinish;
+  final VoidCallback? onAlternatives;
 
   Future<void> _confirmFinish(BuildContext context, AppStrings s) async {
     final confirmed = await showDialog<bool>(
@@ -322,6 +336,14 @@ class _NavBottomBar extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
           child: Row(
             children: [
+              if (onAlternatives != null) ...[
+                IconButton(
+                  onPressed: onAlternatives,
+                  tooltip: s.routeOptions,
+                  icon: const Icon(Icons.alt_route),
+                ),
+                const SizedBox(width: 4),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

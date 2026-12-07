@@ -16,6 +16,7 @@ external JSPromise<JSString> _requestRoute(
   JSNumber toLatitude,
   JSNumber toLongitude,
   web.AbortSignal? signal,
+  JSBoolean multiple,
 );
 
 class YandexWebRouteCancellation {
@@ -30,6 +31,37 @@ Future<YandexRoute?> requestYandexWebRoute({
   required double toLatitude,
   required double toLongitude,
   YandexWebRouteCancellation? cancellation,
+}) async => (await _requestWebRoutes(
+  fromLatitude: fromLatitude,
+  fromLongitude: fromLongitude,
+  toLatitude: toLatitude,
+  toLongitude: toLongitude,
+  cancellation: cancellation,
+  multiple: false,
+)).firstOrNull;
+
+Future<List<YandexRoute>> requestYandexWebRoutes({
+  required double fromLatitude,
+  required double fromLongitude,
+  required double toLatitude,
+  required double toLongitude,
+  YandexWebRouteCancellation? cancellation,
+}) => _requestWebRoutes(
+  fromLatitude: fromLatitude,
+  fromLongitude: fromLongitude,
+  toLatitude: toLatitude,
+  toLongitude: toLongitude,
+  cancellation: cancellation,
+  multiple: true,
+);
+
+Future<List<YandexRoute>> _requestWebRoutes({
+  required double fromLatitude,
+  required double fromLongitude,
+  required double toLatitude,
+  required double toLongitude,
+  required bool multiple,
+  YandexWebRouteCancellation? cancellation,
 }) async {
   final response = await _requestRoute(
     fromLatitude.toJS,
@@ -37,6 +69,7 @@ Future<YandexRoute?> requestYandexWebRoute({
     toLatitude.toJS,
     toLongitude.toJS,
     cancellation?._controller.signal,
+    multiple.toJS,
   ).toDart;
   final value = jsonDecode(response.toDart) as Map<String, dynamic>;
   if (value['error'] case final String error) {
@@ -60,10 +93,17 @@ Future<YandexRoute?> requestYandexWebRoute({
       statusCode: status == null ? null : int.parse(status),
     );
   }
+  if (cancellation?._controller.signal.aborted == true) return const [];
+  final origin = Point(latitude: fromLatitude, longitude: fromLongitude);
+  final options = value['routes'] as List? ?? [value];
+  return [
+    for (final option in options.cast<Map<String, dynamic>>())
+      _decodeRoute(option, origin),
+  ];
+}
+
+YandexRoute _decodeRoute(Map<String, dynamic> value, Point origin) {
   final rawPoints = value['points'] as List<dynamic>? ?? const [];
-  if (rawPoints.isEmpty && cancellation?._controller.signal.aborted == true) {
-    return null;
-  }
   final points = rawPoints.map(_point).toList(growable: false);
   if (points.length < 2 ||
       points.any((point) => point == null) ||
@@ -78,10 +118,11 @@ Future<YandexRoute?> requestYandexWebRoute({
     points: geometry,
     requestedOrigin:
         roadStart != null && navDistanceM(roadStart, geometry.first) <= 5
-        ? Point(latitude: fromLatitude, longitude: fromLongitude)
+        ? origin
         : null,
     durationSeconds: _nonNegative(value['duration']),
     distanceMeters: _nonNegative(value['distance']),
+    hasTolls: value['hasTolls'] == true,
     maneuverPositions: [
       if (maneuvers is List)
         for (final position in maneuvers.whereType<num>())

@@ -15,6 +15,9 @@ class DrivingRoute extends Equatable {
 
   /// Section starts with actionable annotations, as edge index plus offset.
   final List<double> maneuverPositions;
+  final bool hasTolls;
+  final bool hasFerries;
+  final bool hasUnpavedRoads;
 
   /// Geometry edge index of the first driving maneuver, if it is a U-turn.
   final int? firstUTurnIndex;
@@ -33,6 +36,9 @@ class DrivingRoute extends Equatable {
     this.firstUTurnIndex,
     this.firstUTurnSegmentOffset,
     this.firstUTurnRight,
+    this.hasTolls,
+    this.hasFerries,
+    this.hasUnpavedRoads,
   );
 
   factory DrivingRoute._fromJson(Map<dynamic, dynamic> json) {
@@ -48,6 +54,9 @@ class DrivingRoute extends Equatable {
       json['firstUTurnIndex'] as int?,
       (json['firstUTurnSegmentOffset'] as num?)?.toDouble() ?? 0,
       json['firstUTurnRight'] as bool?,
+      json['hasTolls'] == true,
+      json['hasFerries'] == true,
+      json['hasUnpavedRoads'] == true,
     );
   }
 
@@ -60,6 +69,9 @@ class DrivingRoute extends Equatable {
         firstUTurnIndex,
         firstUTurnSegmentOffset,
         firstUTurnRight,
+        hasTolls,
+        hasFerries,
+        hasUnpavedRoads,
       ];
 
   @override

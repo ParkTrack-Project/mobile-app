@@ -228,3 +228,28 @@ test('keeps the OSRM road departure and rejects unsuccessful or invalid payloads
     geometry: { ...geometry, coordinates: [...geometry.coordinates, [null, 61.7]] },
   }] }).then(r => r.error), 'osrm_invalid_geometry');
 });
+
+test('asks OSRM for real alternatives in one request and drops invalid geometry', async () => {
+  const first = [[34, 61], [34.5, 61]];
+  const second = [[34, 61], [34.25, 61.2], [34.5, 61]];
+  let requests = 0;
+  const bridge = loadBridge({
+    AbortController, setTimeout, clearTimeout,
+    fetch: async url => {
+      requests++;
+      assert.match(url, /[?&]alternatives=3/);
+      return { ok: true, json: async () => ({
+        code: 'Ok',
+        routes: [
+          { geometry: { type: 'LineString', coordinates: first }, duration: 300, distance: 27000 },
+          { geometry: null },
+          { geometry: { type: 'LineString', coordinates: second }, duration: 420, distance: 45000 },
+        ],
+      }) };
+    },
+  });
+  const result = JSON.parse(await bridge.parkTrackYandexMaps.route(61, 34, 61, 34.5, null, true));
+  assert.equal(requests, 1);
+  assert.deepEqual(result.routes.map(route => route.duration), [300, 420]);
+  assert.deepEqual(result.routes[1].points, [[61, 34], [61.2, 34.25], [61, 34.5]]);
+});
