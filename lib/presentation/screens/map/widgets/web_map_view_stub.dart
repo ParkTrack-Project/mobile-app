@@ -9,6 +9,8 @@ class WebMapView extends StatelessWidget {
   const WebMapView({
     super.key,
     required this.controller,
+    this.trafficVisible = false,
+    this.navigationMarkerLights = true,
     required this.zones,
     required this.candidateIds,
     this.selectedZoneId,
@@ -48,6 +50,8 @@ class WebMapView extends StatelessWidget {
   });
 
   final WebMapController controller;
+  final bool trafficVisible;
+  final bool navigationMarkerLights;
   final List<Zone> zones;
   final Set<int> candidateIds;
   final int? selectedZoneId;

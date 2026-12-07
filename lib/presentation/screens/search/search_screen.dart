@@ -9,6 +9,7 @@ import '../../../core/localization/app_localizations.dart';
 import 'place_search_models.dart';
 import 'place_search_service.dart';
 import 'search_history.dart';
+import '../../widgets/content_skeleton.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key, this.initialQuery});
@@ -338,11 +339,34 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   itemBuilder: (context, index) {
                     final notifier = ref.read(searchHistoryProvider.notifier);
                     if (index == 0) {
-                      return Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: TextButton(
-                          onPressed: notifier.clear,
-                          child: Text(s.clearSearchHistory),
+                      return ListTile(
+                        title: Text(s.recentSearches),
+                        trailing: IconButton(
+                          tooltip: s.clearSearchHistory,
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () async {
+                            final clear = await showDialog<bool>(
+                              context: context,
+                              builder: (context) => AlertDialog(
+                                title: Text(s.clearSearchHistory),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(context, false),
+                                    child: Text(s.cancel),
+                                  ),
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(context, true),
+                                    child: Text(s.clearSearchHistory),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (!mounted) return;
+                            if (clear == true) notifier.clear();
+                            if (mounted) _focusNode.requestFocus();
+                          },
                         ),
                       );
                     }
@@ -375,7 +399,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 ),
               )
             : _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? ResultsSkeleton(label: s.searching)
             : _suggestions.isEmpty
             ? _EmptyState(hasQuery: _controller.text.isNotEmpty)
             : ListView.builder(

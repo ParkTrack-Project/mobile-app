@@ -5,6 +5,15 @@
   const { config, defaultVisualState, visualState, model, markerLength,
     NavigationMarkerStartup, NavigationMarkerFlight } =
     globalThis.parkTrackMarkerGeometry;
+  const lightsOff = Object.freeze({
+    frontLightIntensity: 0,
+    internalLightIntensity: 0,
+    rearLightLeftIntensity: 0,
+    rearLightRightIntensity: 0,
+    turnSignalLeftIntensity: 0,
+    turnSignalRightIntensity: 0,
+    brakeIntensity: 0,
+  });
 
   class NavigationMarkerRoll {
     static angleLimit = Math.PI / 30;
@@ -627,10 +636,16 @@
     renderer.canvas.remove();
   }
 
-  function createOverlay(api, map, container, startup, onError) {
+  function createOverlay(api, map, container, startup, onError, lightsEnabled = true) {
     startup ??= new NavigationMarkerStartup();
     const flight = new NavigationMarkerFlight();
     const bodyRoll = new NavigationMarkerRoll();
+    let skipStartupLights = !lightsEnabled;
+    let independentTakeoffAt = null;
+    let pausedAt = null;
+    const elapsedTakeoff = (now) => skipStartupLights
+      ? independentTakeoffAt === null ? -1 : now - independentTakeoffAt
+      : startup.takeoffElapsed(now);
     const { projection } = map;
     const period = 2 * (projection.toWorldCoordinates([90, 0]).x -
       projection.toWorldCoordinates([-90, 0]).x);
@@ -668,6 +683,7 @@
     };
     let landingCompleted;
     const maneuverSignal = new ManeuverSignalLighting();
+    let unlitVisual = visualState(visual, lightsOff);
     const turnMs = 150;
 
     function displayedHeading(now) {
@@ -728,7 +744,8 @@
         if (error) throw error;
         if (!coverage) return;
         if (unlitFrameSubmitted && startup.waitingForVisibility) {
-          startup.firstVisibleFrame(now);
+          if (skipStartupLights) independentTakeoffAt ??= now;
+          else startup.firstVisibleFrame(now);
         }
         const bounds = canvas.getBoundingClientRect();
         const ratio = window.devicePixelRatio || 1;
@@ -758,20 +775,21 @@
         if (!matrix) return;
         const scale = markerLength(zoom) * 2 ** (sampleZoom - zoom) / sampleLength;
         const angle = displayedHeading(now) * Math.PI / 180;
-        const takeoffElapsed = startup.takeoffElapsed(now);
-        const brakeChanging = now < brakeStarted + brakeTransitionMs;
-        const reachChanging = now < reachStarted + reachTransitionMs;
+        const takeoffElapsed = elapsedTakeoff(now);
+        const brakeChanging = lightsEnabled && now < brakeStarted + brakeTransitionMs;
+        const reachChanging = lightsEnabled && now < reachStarted + reachTransitionMs;
         const controls = brakeChanging || reachChanging ?
           { ...visual, brakeIntensity: brakeAt(now), headlightReach: reachAt(now) } : visual;
-        const startupLighting = flight.landing ? { ...controls, brakeIntensity: 0 } :
-          startup.apply(now, controls);
-        const startupOwnsLighting = !flight.landing && startupLighting !== controls;
-        const lightVisual = maneuverSignal.apply(now, startupLighting,
-          flight.landing || startupOwnsLighting);
+        const startupLighting = !lightsEnabled ? unlitVisual :
+          flight.landing ? { ...controls, brakeIntensity: 0 } :
+          skipStartupLights ? controls : startup.apply(now, controls);
+        const startupOwnsLighting = !skipStartupLights && !flight.landing && startupLighting !== controls;
+        const lightVisual = lightsEnabled ? maneuverSignal.apply(now, startupLighting,
+          flight.landing || startupOwnsLighting) : unlitVisual;
         mesh.state = flight.apply(now, takeoffElapsed, lightVisual);
         mesh.displayedBodyRoll = bodyRoll.angle(now);
         coverage.draw(null, width, height, mesh, matrix, 0, 0, scale, angle, 1);
-        if (startup.waitingForVisibility &&
+        if (startup.waitingForVisibility && (!skipStartupLights || independentTakeoffAt === null) &&
             bodyIsVisible(matrix, 0, 0, scale, angle, 1, width, height, mesh.state.hoverHeight)) {
           canvas.style.visibility = '';
           unlitFrameSubmitted = true;
@@ -779,11 +797,11 @@
           // present the unlit frame. Never start from the drawing callback.
           requestRender();
         }
-        const next = flight.landing ? Infinity : startupOwnsLighting
+        const next = !lightsEnabled || flight.landing ? Infinity : startupOwnsLighting
           ? startup.nextVisualChange(now) : maneuverSignal.nextVisualChange(now);
         if (now < started + turnMs || next === now || flight.running(now, takeoffElapsed) ||
             bodyRoll.running(now) || ((brakeChanging || reachChanging) &&
-              !startup.running && !startup.waitingForVisibility)) requestRender();
+              (skipStartupLights || (!startup.running && !startup.waitingForVisibility)))) requestRender();
         else if (Number.isFinite(next)) timer = setTimeout(requestRender, Math.max(0, next - now));
       } catch (error) {
         onError(error);
@@ -798,6 +816,7 @@
     const visibilityChanged = () => {
       const now = performance.now();
       if (document.hidden) {
+        pausedAt = now;
         if (flight.landing) finishLanding();
         startup.pause(now);
         if (startup.waitingForVisibility) unlitFrameSubmitted = false;
@@ -805,6 +824,8 @@
         frame = null;
         clearTimeout(timer);
       } else {
+        if (pausedAt !== null && independentTakeoffAt !== null) independentTakeoffAt += now - pausedAt;
+        pausedAt = null;
         startup.resume(now);
         requestRender();
       }
@@ -848,15 +869,27 @@
           reachStarted = now;
         }
         if (Number.isFinite(update.bodyRoll)) bodyRoll.retarget(visual.bodyRoll, performance.now());
+        unlitVisual = visualState(visual, lightsOff);
+        requestRender();
+      },
+      setLightsEnabled(enabled) {
+        if (lightsEnabled === enabled) return;
+        lightsEnabled = enabled;
+        const now = performance.now();
+        if (!skipStartupLights && !startup.waitingForVisibility) {
+          independentTakeoffAt = now - Math.max(0, startup.takeoffElapsed(now));
+        }
+        skipStartupLights = true;
+        if (!enabled) maneuverSignal.update(now, null, null);
         requestRender();
       },
       setManeuverSignal(command, fix) {
-        if (maneuverSignal.update(performance.now(), command, fix)) requestRender();
+        if (lightsEnabled && maneuverSignal.update(performance.now(), command, fix)) requestRender();
       },
       beginLanding(completed) {
-        if (!point || document.hidden || startup.running) return false;
+        if (!point || document.hidden || (!skipStartupLights && startup.running)) return false;
         const now = performance.now();
-        if (!flight.land(now, startup.takeoffElapsed(now))) return false;
+        if (!flight.land(now, elapsedTakeoff(now), lightsEnabled)) return false;
         landingCompleted = completed;
         maneuverSignal.update(now, null, null);
         requestRender();

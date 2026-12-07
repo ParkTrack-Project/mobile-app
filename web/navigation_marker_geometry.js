@@ -126,15 +126,17 @@
   class NavigationMarkerFlight {
     #landingAt = null;
     #landingHeight = 0;
+    #fadeDuration = flightTiming.rearFade;
 
     get landing() {
       return this.#landingAt !== null;
     }
 
-    land(now, takeoffElapsed) {
+    land(now, takeoffElapsed, lightsEnabled = true) {
       if (this.landing || takeoffElapsed < 0) return false;
       this.#landingHeight = flightEase(takeoffElapsed / flightTiming.takeoff);
       this.#landingAt = now;
+      this.#fadeDuration = lightsEnabled ? flightTiming.rearFade : 0;
       return true;
     }
 
@@ -143,7 +145,7 @@
     }
 
     finished(now) {
-      return this.landing && now - this.#landingAt >= flightTiming.landing + flightTiming.rearFade;
+      return this.landing && now - this.#landingAt >= flightTiming.landing + this.#fadeDuration;
     }
 
     running(now, takeoffElapsed) {
