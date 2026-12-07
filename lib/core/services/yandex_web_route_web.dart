@@ -50,7 +50,9 @@ Future<YandexRoute?> requestYandexWebRoute({
     if (error == 'routing_network') {
       throw const AppFailure(AppFailureKind.network);
     }
-    if (error.startsWith('invalid_') || error.endsWith('_invalid_json')) {
+    if (error.startsWith('invalid_') ||
+        error.endsWith('_invalid_json') ||
+        error == 'osrm_invalid_geometry') {
       throw const FormatException('Invalid web routing data');
     }
     final status = RegExp(r'^osrm_http_(\d{3})_').firstMatch(error)?.group(1);

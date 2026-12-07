@@ -2501,7 +2501,8 @@
         if (signal?.aborted) return '{}';
         const category = error.name === 'AbortError' ? 'routing_timeout'
           : error instanceof TypeError ? 'routing_network'
-          : /^osrm_http_\d{3}_[A-Za-z_]+$/.test(error.message) ? error.message
+          : error.message === 'osrm_invalid_geometry' ||
+            /^osrm_http_\d{3}_[A-Za-z_]+$/.test(error.message) ? error.message
           : 'osrm_route_failed';
         return JSON.stringify({ error: category });
       }
