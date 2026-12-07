@@ -29,11 +29,15 @@ class WebMapView extends StatelessWidget {
     this.navigationHeading,
     this.navigationHeadingUp = false,
     this.navigationLines = const [],
+    this.navigationLeadLines = const [],
+    this.navigationFollowing = false,
     this.navigationManeuvers = const [],
     this.navigationMotionPath = const [],
     this.navigationForecastPath = const [],
     this.navigationForecastMs = 0,
     this.navigationFixId,
+    this.navigationCorrectionMs = 280,
+    this.navigationJitterMeters = 0,
     this.onDeviceHeading,
     this.destinationLatitude,
     this.destinationLongitude,
@@ -60,11 +64,15 @@ class WebMapView extends StatelessWidget {
   final double? navigationHeading;
   final bool navigationHeadingUp;
   final List<NavigationRouteLine> navigationLines;
+  final List<NavigationRouteLine> navigationLeadLines;
+  final bool navigationFollowing;
   final List<RouteManeuverArrow> navigationManeuvers;
   final List<Point> navigationMotionPath;
   final List<Point> navigationForecastPath;
   final int navigationForecastMs;
   final int? navigationFixId;
+  final int navigationCorrectionMs;
+  final double navigationJitterMeters;
   final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
   final double? destinationLongitude;

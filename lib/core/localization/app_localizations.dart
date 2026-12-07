@@ -3,6 +3,30 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
+  String get routeNoRoad => identical(this, ru)
+      ? 'Не найдено подходящей дороги для маршрута'
+      : 'No drivable road found for this route';
+  String get showTraffic =>
+      identical(this, ru) ? 'Показать пробки' : 'Show traffic';
+  String get hideTraffic =>
+      identical(this, ru) ? 'Скрыть пробки' : 'Hide traffic';
+  String get clearSearchHistory =>
+      identical(this, ru) ? 'Очистить историю поиска' : 'Clear search history';
+  String get removeSearchHistoryEntry =>
+      identical(this, ru) ? 'Удалить из истории' : 'Remove from history';
+  String get offRoute => identical(this, ru) ? 'Вы вне маршрута' : 'Off route';
+  String get rerouteFailed => identical(this, ru)
+      ? 'Не удалось обновить маршрут'
+      : 'Could not update the route';
+  String get lowLocationAccuracy => identical(this, ru)
+      ? 'Низкая точность геолокации'
+      : 'Low location accuracy';
+  String get unreliablePosition => identical(this, ru)
+      ? 'Данные геолокации могут быть недостоверными'
+      : 'Location readings may be unreliable';
+  String get temporaryLocationUnavailable => identical(this, ru)
+      ? 'Местоположение временно недоступно'
+      : 'Location temporarily unavailable';
   String get insufficientLocationAccuracy => identical(this, ru)
       ? 'Недостаточная точность геолокации. Попробуйте ещё раз.'
       : 'Location accuracy is too low. Please try again.';

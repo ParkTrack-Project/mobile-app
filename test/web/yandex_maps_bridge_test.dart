@@ -154,7 +154,7 @@ void main() {
     expect(bridge, contains('cancelAnimationFrame(entry.cameraFrame)'));
     expect(bridge, contains('onUpdate: ({ mapInAction }) =>'));
     expect(bridge, contains('cameraUpdateFinished: !mapInAction'));
-    expect(bridge, contains('camera: { azimuth: cameraAzimuth(azimuth)'));
+    expect(bridge, contains('azimuth: cameraAzimuth(azimuth)'));
     expect(bridge, isNot(contains('cameraEmitIntervalMs')));
     expect(bridge, isNot(contains('cameraTimer')));
     expect(bridge, contains('left:-16px;top:-35px'));

@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:math' show max, min;
-import 'package:flutter/foundation.dart' show debugPrint, kIsWeb, protected;
+import 'package:flutter/foundation.dart'
+    show debugPrint, kDebugMode, kIsWeb, protected;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
 import '../../core/services/yandex_web_route.dart';
 import '../../core/services/preferred_location_service.dart';
+import '../../core/network/api_exception.dart';
 import 'app_providers.dart';
 
 class NavigationData {
@@ -18,6 +20,7 @@ class NavigationData {
   final NavTurn? nextTurn;
   final bool isOffRoute;
   final bool isRecalculating;
+  final bool rerouteFailed;
   final bool locationUncertain;
   final double? distanceToRouteStart;
   final Point currentPosition;
@@ -50,6 +53,7 @@ class NavigationData {
     this.nextTurn,
     this.isOffRoute = false,
     this.isRecalculating = false,
+    this.rerouteFailed = false,
     this.locationUncertain = false,
     this.distanceToRouteStart,
   });
@@ -77,7 +81,9 @@ class NavigationData {
 }
 
 class NavigationNotifier extends Notifier<NavigationData?> {
-  static const _offRouteMeters = 60.0;
+  static const _snapEnterMeters = 10.0;
+  static const _snapExitMeters = 20.0;
+  static const _offRouteMeters = 30.0;
 
   StreamSubscription<Position>? _sub;
   Timer? _arrivalTimer;
@@ -97,7 +103,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   bool _snapped = false;
   bool _recalculating = false;
   bool _locationUncertain = false;
-  int _recoveryFixes = 0;
+  double _positionAccuracy = 0;
+  RouteMatch? _confirmedMatch;
+  bool _rerouteFailed = false;
   int _locationRevision = 0;
   DateTime? _retryAfter;
   Point? _lastRerouteOrigin;
@@ -128,6 +136,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     bool? firstUTurnRight,
     required Point initialPosition,
     DateTime? initialFixAt,
+    double initialAccuracy = 0,
     Point? requestedOrigin,
     required double totalSeconds,
     required double totalMeters,
@@ -152,13 +161,16 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _zoneId = zoneId;
     _headingOrigin = null;
     _course = null;
+    _snapped = true;
     _lastPosition = initialPosition;
     _lastFixAt = initialFixAt;
     _speedKmh = 0;
     _forecastSpeedMps = 0;
     _recalculating = false;
     _locationUncertain = false;
-    _recoveryFixes = 0;
+    _positionAccuracy = initialAccuracy;
+    _confirmedMatch = null;
+    _rerouteFailed = false;
     _retryAfter = null;
     _lastRerouteOrigin = null;
     _setRoute(
@@ -197,9 +209,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
             }
           },
         );
-    if (initialFixAt != null && state?.isOffRoute == true) {
-      unawaited(_recalculate(initialPosition));
-    }
   }
 
   void stop() {
@@ -248,6 +257,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     );
     _route = prepared.points;
     _preparedRoute = prepared;
+    _confirmedMatch = null;
     _departureApproach =
         requestedOrigin != null &&
             prepared.isValid &&
@@ -257,7 +267,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _totalMeters = meters > 0 ? meters : prepared.totalDistance;
     _totalSeconds = seconds > 0 ? seconds : _totalMeters / 10;
     _segmentIndex = 0;
-    _snapped = true;
     _cursorForecast = null;
     _cursorFixId = null;
   }
@@ -304,20 +313,10 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         !LocationAccuracyPolicy.isRecent(position, DateTime.now())) {
       return;
     }
+    if (!LocationAccuracyPolicy.isValid(position)) return;
     _lastFixAt = position.timestamp;
-    if (!LocationAccuracyPolicy.isValid(position) ||
-        position.accuracy > LocationAccuracyPolicy.navigationStart) {
-      _recoveryFixes = 0;
-      _suspendLocationGuidance();
-      return;
-    }
-    if (_locationUncertain &&
-        position.accuracy > LocationAccuracyPolicy.navigationPreferred &&
-        ++_recoveryFixes < 2) {
-      return;
-    }
+    _positionAccuracy = position.accuracy;
     _locationUncertain = false;
-    _recoveryFixes = 0;
     _armLocationSignalTimeout();
     final current = Point(
       latitude: position.latitude,
@@ -362,6 +361,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (nav.isSnapped && !_recalculating) {
       _lastRerouteOrigin = null;
       _retryAfter = null;
+      _rerouteFailed = false;
     }
     if (nav.isOffRoute &&
         !_recalculating &&
@@ -439,7 +439,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (prepared == null || !prepared.isValid) return;
     final observedMatch = prepared.match(point, hintSegment: _segmentIndex);
     final offset = observedMatch.distanceFromRoute;
-    _snapped = _snapped ? offset <= 40 : offset <= 30;
+    final coarse = _positionAccuracy > LocationAccuracyPolicy.navigationStart;
+    _snapped =
+        !coarse && offset <= (_snapped ? _snapExitMeters : _snapEnterMeters);
     final approach = _departureApproach;
     if (approach != null &&
         (_snapped ||
@@ -449,11 +451,20 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final approaching = _departureApproach != null;
     // The departure corridor only classifies fixes before the driver joins.
     // Keep the GPS marker honest and leave the driving route untrimmed.
-    final match = approaching
+    final match = coarse
+        ? _confirmedMatch ?? prepared.match(prepared.points.first)
+        : approaching
         ? prepared.match(prepared.points.first)
         : observedMatch;
+    if (!coarse && (_snapped || approaching || _confirmedMatch == null)) {
+      _confirmedMatch = match;
+    }
     _segmentIndex = match.segment;
-    final offRoute = !approaching && offset > _offRouteMeters;
+    final offRoute =
+        !approaching &&
+        offset >
+            (coarse ? _positionAccuracy + _offRouteMeters : _offRouteMeters);
+    if (_snapped && !_recalculating) _rerouteFailed = false;
     if (kIsWeb &&
         (!fromFix ||
             state?.isSnapped != _snapped ||
@@ -501,10 +512,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       hasMoved: _course != null,
       isSnapped: _snapped,
       isNearDestination:
-          !approaching && navDistanceM(point, prepared.points.last) < 30,
+          !coarse &&
+          !approaching &&
+          navDistanceM(point, prepared.points.last) < 30,
       nextTurn: approaching ? null : prepared.nextTurn(match),
       isOffRoute: offRoute,
       isRecalculating: _recalculating,
+      rerouteFailed: _rerouteFailed,
       locationUncertain: _locationUncertain,
       distanceToRouteStart: approaching
           ? navDistanceM(point, prepared.points.first)
@@ -513,27 +527,38 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   }
 
   Future<void> _recalculate(Point from) async {
+    if (_recalculating || _locationUncertain) return;
     final generation = _navigationGeneration;
     final locationRevision = _locationRevision;
     final destination = _destination;
     if (destination == null) return;
     _lastRerouteOrigin = from;
     _recalculating = true;
+    _rerouteFailed = false;
     try {
       _publishPosition(from);
-      if (kIsWeb) {
+      if (kDebugMode) {
+        final source = ref
+            .read(preferredLocationServiceProvider)
+            .acceptedSource;
+        final fix = _lastFixAt;
         debugPrint(
-          '[ParkTrackRoute] reroute: fix is outside the driving route',
+          '[ParkTrackRoute] reroute start trigger=off_route source=$source '
+          'accuracyM=${_positionAccuracy.round()} '
+          'ageMs=${fix == null ? null : DateTime.now().difference(fix).inMilliseconds}',
         );
       }
-      final route = await requestRoute(from, destination);
+      final route = await requestRoute(
+        from,
+        destination,
+      ).timeout(const Duration(seconds: 16));
       if (generation != _navigationGeneration ||
           locationRevision != _locationRevision) {
         return;
       }
-      if (state?.isSnapped ?? false) return;
-      if (route == null || route.points.length < 2) {
-        throw StateError('The routing service did not return a driving route');
+      if (state?.isOffRoute != true) return;
+      if (route == null || !PreparedRoute(route.points).isValid) {
+        throw const FormatException('Invalid reroute geometry');
       }
       _setRoute(
         route.points,
@@ -551,12 +576,21 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           'maneuvers=${route.maneuverPositions.length}, trafficEdges=${route.traffic.length}',
         );
       }
-    } catch (error, stackTrace) {
-      // Keep the current route and wait for a new off-route fix to retry.
-      if (kIsWeb &&
-          generation == _navigationGeneration &&
-          locationRevision == _locationRevision) {
-        debugPrint('[ParkTrackRoute] reroute failed: $error\n$stackTrace');
+    } catch (error) {
+      if (generation == _navigationGeneration &&
+          locationRevision == _locationRevision &&
+          state?.isOffRoute == true) {
+        _rerouteFailed = true;
+        if (kDebugMode) {
+          final failure = AppFailure.from(
+            error,
+            fallback: AppFailureKind.routeLoad,
+          );
+          debugPrint(
+            '[ParkTrackRoute] reroute failed type=${error.runtimeType} '
+            'category=${failure.kind.name} status=${failure.statusCode} route=preserved',
+          );
+        }
       }
     } finally {
       if (generation == _navigationGeneration) {
@@ -596,13 +630,15 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _drivingSession = request.session;
     try {
       final result = await request.result.timeout(const Duration(seconds: 15));
-      final route = result.routes?.firstOrNull;
-      if (route == null) return null;
-      return YandexRoute.fromMapKit(route);
+      return YandexRoute.fromDrivingResult(result);
     } finally {
       if (identical(_drivingSession, request.session)) {
         _drivingSession = null;
-        await request.session.close();
+        try {
+          await request.session.close().timeout(const Duration(seconds: 1));
+        } catch (_) {
+          // Closing the completed native session cannot change the result.
+        }
       }
     }
   }

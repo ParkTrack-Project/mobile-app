@@ -401,8 +401,7 @@ class MainActivity : FlutterActivity() {
             isFromMockProvider
         }
         val ageMs = System.currentTimeMillis() - time
-        return "lat=${"%.6f".format(latitude)} lon=${"%.6f".format(longitude)} " +
-            "accuracy=${"%.1f".format(accuracy)} timestamp=$time ageMs=$ageMs " +
+        return "accuracy=${"%.1f".format(accuracy)} ageMs=$ageMs " +
             "mocked=$mocked provider=$provider"
     }
 
@@ -430,6 +429,7 @@ class MainActivity : FlutterActivity() {
 
         return mapOf(
             "provider_available" to true,
+            "provider" to provider,
             "latitude" to latitude,
             "longitude" to longitude,
             "timestamp" to time,
