@@ -60,20 +60,20 @@ void main() {
     double accuracy = 5,
   }) async {
     timestamp = timestamp.add(const Duration(milliseconds: 500));
-    location.positions.add(
-      Position(
-        latitude: offset / 111195,
-        longitude: 0.001,
-        timestamp: timestamp,
-        accuracy: accuracy,
-        altitude: 0,
-        altitudeAccuracy: 0,
-        heading: bearing,
-        headingAccuracy: 5,
-        speed: speed,
-        speedAccuracy: 0.1,
-      ),
+    final sample = Position(
+      latitude: offset / 111195,
+      longitude: 0.001,
+      timestamp: timestamp,
+      accuracy: accuracy,
+      altitude: 0,
+      altitudeAccuracy: 0,
+      heading: bearing,
+      headingAccuracy: 5,
+      speed: speed,
+      speedAccuracy: 0.1,
     );
+    location.latest = sample;
+    location.positions.add(sample);
     await Future<void>.delayed(Duration.zero);
     return container.read(navigationProvider)!;
   }
@@ -120,6 +120,42 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(container.read(navigationProvider), isNull);
   });
+
+  test(
+    'manual request leaves guidance live and switches only with the current trusted fix',
+    () async {
+      final before = await fix(0);
+      final previousFix = location.latest!;
+      final token = navigation.beginAlternativeRequest()!;
+      expect(navigation.beginAlternativeRequest(), isNull);
+      final offRoute = await fix(50, speed: 8, bearing: 0);
+      expect(offRoute.route, same(before.route));
+      expect(navigation.requests, 0);
+      final accepted = location.latest!;
+      final replacement = YandexRoute(
+        points: [
+          Point(latitude: accepted.latitude, longitude: accepted.longitude),
+          const Point(latitude: .001, longitude: .002),
+          _route.last,
+        ],
+        durationSeconds: 210,
+        distanceMeters: 1300,
+        traffic: [RouteTraffic.slow, RouteTraffic.free],
+        maneuverPositions: [1],
+      );
+      navigation.finishAlternativeRequest(token);
+      expect(navigation.replaceGuidedRoute(replacement, previousFix), isFalse);
+      expect(container.read(navigationProvider)!.route, same(before.route));
+      expect(navigation.replaceGuidedRoute(replacement, accepted), isTrue);
+      final switched = container.read(navigationProvider)!;
+      expect(switched.route, replacement.points);
+      expect(switched.speedKmh, offRoute.speedKmh);
+      expect(switched.zoneId, before.zoneId);
+      expect(switched.remainingSeconds, 210);
+      expect(switched.lines.first.traffic, RouteTraffic.slow);
+      expect(navigation.requests, 0);
+    },
+  );
 
   test(
     'reuses unchanged stopped guidance when no maneuver signal is active',
@@ -225,7 +261,7 @@ void main() {
       await fix(102);
       expect(navigation.requests, 1);
 
-    navigation.response.completeError(TimeoutException('synthetic timeout'));
+      navigation.response.completeError(TimeoutException('synthetic timeout'));
       await Future<void>.delayed(Duration.zero);
       final failed = container.read(navigationProvider)!;
       expect(failed.route, same(active.route));
@@ -251,6 +287,10 @@ void main() {
 
 class _Location extends PreferredLocationService {
   final positions = StreamController<Position>.broadcast();
+  Position? latest;
+
+  @override
+  Position? get recentAcceptedPosition => latest;
 
   @override
   Stream<Position> watchCurrentPosition() => positions.stream;
