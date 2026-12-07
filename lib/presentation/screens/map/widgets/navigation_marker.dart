@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 
 const navigationMarkerAsset = 'assets/navigation_marker.glb';
+const unlitNavigationMarkerAsset = 'assets/navigation_marker_unlit.glb';
 
 /// Read the shared zoom curve from the model metadata for native MapKit.
 Future<List<List<double>>> loadNavigationMarkerScale() async {

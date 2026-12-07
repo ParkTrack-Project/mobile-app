@@ -27,6 +27,7 @@ import '../../providers/parking_search_provider.dart';
 import '../../providers/routing_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../widgets/content_skeleton.dart';
 import '../../providers/time_selector_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/network/api_exception.dart';
@@ -312,9 +313,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
   double _currentAzimuth = 0;
   double _currentTilt = 0;
   bool _showCompass = false;
-  bool _trafficVisible = false;
-  bool _trafficReady = false;
-  bool _trafficUpdating = false;
   bool? _locationSettingsDisabled;
   MyLocationCameraMode _myLocationCameraMode = MyLocationCameraMode.free;
   double? _queuedZoomTarget;
@@ -330,6 +328,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   String? _zoneFetchInFlightBbox;
   PlacemarkIcon? _destinationPinIcon;
   PlacemarkIcon? _navigationModel;
+  PlacemarkIcon? _unlitNavigationModel;
   PlacemarkIcon? _managedUserLocationIcon;
   double? _userLocationMarkerDpr;
   bool _markerBitmapsLoading = false;
@@ -449,6 +448,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
       setState(() {
         _navigationModel = PlacemarkIcon.model(
           assetName: navigationMarkerAsset,
+          zoomLengths: zoomLengths,
+        );
+        _unlitNavigationModel = PlacemarkIcon.model(
+          assetName: unlitNavigationMarkerAsset,
           zoomLengths: zoomLengths,
         );
       });
@@ -3019,39 +3022,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
   }
 
-  Future<void> _restoreTrafficLayer(YandexMapController controller) async {
+  Future<void> _applyTrafficLayer(
+    YandexMapController controller,
+    bool visible,
+  ) async {
     try {
-      final visible = await ref
-          .read(settingsStorageProvider)
-          .getTrafficLayerVisible();
-      if (!mounted || _mapController != controller) return;
       await controller.toggleTrafficLayer(visible: visible);
-      if (!mounted || _mapController != controller) return;
-      setState(() {
-        _trafficVisible = visible;
-        _trafficReady = true;
-      });
     } catch (_) {
       // Traffic can be unavailable in the installed SDK.
-    }
-  }
-
-  Future<void> _toggleTrafficLayer() async {
-    final controller = _mapController;
-    if (controller == null || _trafficUpdating) return;
-    _trafficUpdating = true;
-    final visible = !_trafficVisible;
-    try {
-      final storage = ref.read(settingsStorageProvider);
-      await controller.toggleTrafficLayer(visible: visible);
-      if (mounted) setState(() => _trafficVisible = visible);
-      await storage.saveTrafficLayerVisible(visible);
-    } catch (_) {
-      if (mounted && _trafficVisible != visible) {
-        setState(() => _trafficReady = false);
-      }
-    } finally {
-      _trafficUpdating = false;
     }
   }
 
@@ -3082,6 +3060,20 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Widget build(BuildContext context) {
     const bottomInset = 0.0;
     final s = ref.watch(l10nProvider);
+    final trafficVisible = ref.watch(
+      settingsProvider.select((settings) => settings.trafficLayerVisible),
+    );
+    final markerLights = ref.watch(
+      settingsProvider.select((settings) => settings.navigationMarkerLights),
+    );
+    ref.listen(
+      settingsProvider.select((settings) => settings.trafficLayerVisible),
+      (_, visible) {
+        if (_mapController case final controller?) {
+          unawaited(_applyTrafficLayer(controller, visible));
+        }
+      },
+    );
     final visibleZones = ref.watch(filteredZonesProvider);
     final zones = _mergeResultZones(visibleZones);
     final isInitialZonesLoading = ref.watch(
@@ -3601,7 +3593,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 360,
             zIndex: 51,
             opacity: 1.0,
-            icon: _navigationModel,
+            icon: markerLights ? _navigationModel : _unlitNavigationModel,
           ),
         if (_destinationPinIcon != null && mapDestinationPoint != null)
           PlacemarkMapObject(
@@ -3735,6 +3727,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 listenable: _webManeuversRevision,
                 builder: (context, _) => WebMapView(
                   controller: _webMapController,
+                  trafficVisible: trafficVisible,
+                  navigationMarkerLights: markerLights,
                   zones: mapZones,
                   candidateIds: candidateIds,
                   selectedZoneId: selectedMarkerZoneId,
@@ -3828,13 +3822,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   return AndroidNavigationMarker(
                     point: _navigationMarkerPoint ?? navState.currentPosition,
                     heading: _visualNavigationHeading(navState),
+                    lightsEnabled: markerLights,
                   );
                 },
                 nightModeEnabled: isDark,
                 focusRect: nativeFocusRect,
                 onMapCreated: (controller) async {
                   _mapController = controller;
-                  unawaited(_restoreTrafficLayer(controller));
+                  unawaited(
+                    _applyTrafficLayer(
+                      controller,
+                      ref.read(settingsProvider).trafficLayerVisible,
+                    ),
+                  );
                   const fallback = Point(
                     latitude: 61.789114,
                     longitude: 34.359757,
@@ -4222,23 +4222,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (_trafficReady) ...[
-                                    _RoundMapControl(
-                                      tooltip: _trafficVisible
-                                          ? s.hideTraffic
-                                          : s.showTraffic,
-                                      onTap: _toggleTrafficLayer,
-                                      child: Icon(
-                                        _trafficVisible
-                                            ? Icons.traffic
-                                            : Icons.traffic_outlined,
-                                        color: _trafficVisible
-                                            ? AppColors.primary
-                                            : null,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                  ],
                                   if (isNavigating) ...[
                                     _RoundMapControl(
                                       tooltip: isDark
@@ -4436,31 +4419,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       final fresh =
                           _userLocationFreshness ==
                           UserLocationFreshness.current;
-                      final coarse =
-                          fresh &&
-                          (_userPosition?.accuracy ?? 0) >
-                              LocationAccuracyPolicy.navigationStart;
                       return WifiLocationHint(
-                        visible: !_navBuilding,
+                        visible: true,
                         checkWifi: _usesManagedAndroidLocation,
-                        preferWifi:
-                            settingsDisabled == null &&
-                            reliability != LocationReliability.suspicious,
-                        stale: !fresh && !isNavigating,
-                        status: switch (settingsDisabled) {
-                          true => s.locationServicesDisabled,
-                          false => s.locationPermissionDenied,
-                          null
-                              when reliability ==
-                                  LocationReliability.suspicious =>
-                            s.unreliablePosition,
-                          null when coarse => s.lowLocationAccuracy,
-                          null
-                              when reliability ==
-                                  LocationReliability.networkUnavailable =>
-                            s.networkPositionUnavailable,
-                          _ => null,
-                        },
+                        hasUsableFix: fresh,
+                        locating:
+                            isNavigating || _routeBuilding || _navBuilding,
+                        suspicious:
+                            reliability == LocationReliability.suspicious,
+                        networkDegraded:
+                            reliability ==
+                            LocationReliability.networkUnavailable,
+                        networkProviderAvailable: () => ref
+                            .read(preferredLocationServiceProvider)
+                            .networkProviderAvailable,
+                        accuracy: _userPosition?.accuracy,
+                        servicesDisabled: settingsDisabled,
                         openSettings: !kIsWeb && settingsDisabled != null
                             ? (settingsDisabled
                                   ? Geolocator.openLocationSettings
@@ -4528,7 +4502,27 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   ),
                 ),
               ),
-            if ((isRoutingLoading || _routeBuilding) &&
+            if (_routeBuilding &&
+                !routePreviewVisible &&
+                parkingSearchState.view != ParkingSearchView.loading &&
+                parkingSearchState.view != ParkingSearchView.routeBuilding)
+              Positioned(
+                bottom: _destinationPanelHeight + 20,
+                left: 12,
+                right: 12,
+                child: IgnorePointer(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      child: Card(
+                        child: RouteSummarySkeleton(label: s.routeBuilding),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (isRoutingLoading &&
+                !_routeBuilding &&
                 parkingSearchState.view != ParkingSearchView.loading &&
                 parkingSearchState.view != ParkingSearchView.routeBuilding)
               Positioned(
@@ -4563,9 +4557,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               child: CircularProgressIndicator(strokeWidth: 2),
                             ),
                             const SizedBox(width: 8),
-                            Text(
-                              _routeBuilding ? s.routeBuilding : s.searching,
-                            ),
+                            Text(s.searching),
                           ],
                         ),
                       ),

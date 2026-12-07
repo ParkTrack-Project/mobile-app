@@ -3,13 +3,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
+  String get navigationSettings =>
+      identical(this, ru) ? 'Навигация' : 'Navigation';
+  String get trafficOnMap =>
+      identical(this, ru) ? 'Пробки на карте' : 'Traffic on map';
+  String get trafficOnMapDescription => identical(this, ru)
+      ? 'Показывать загруженность дорог вне построенного маршрута.'
+      : 'Show traffic congestion on roads outside the selected route.';
+  String get trafficLayerUnavailable => identical(this, ru)
+      ? 'Слой пробок недоступен на этой платформе.'
+      : 'The traffic layer is unavailable on this platform.';
+  String get navigationMarkerAppearance =>
+      identical(this, ru) ? 'Маркер навигации' : 'Navigation marker';
+  String get markerWithLights =>
+      identical(this, ru) ? 'С подсветкой' : 'With lights';
+  String get markerWithoutLights =>
+      identical(this, ru) ? 'Без подсветки' : 'Without lights';
+  String get recentSearches =>
+      identical(this, ru) ? 'Недавние поиски' : 'Recent searches';
+  String get continueNavigation =>
+      identical(this, ru) ? 'Продолжить' : 'Continue';
   String get routeNoRoad => identical(this, ru)
       ? 'Не найдено подходящей дороги для маршрута'
       : 'No drivable road found for this route';
-  String get showTraffic =>
-      identical(this, ru) ? 'Показать пробки' : 'Show traffic';
-  String get hideTraffic =>
-      identical(this, ru) ? 'Скрыть пробки' : 'Hide traffic';
   String get clearSearchHistory =>
       identical(this, ru) ? 'Очистить историю поиска' : 'Clear search history';
   String get removeSearchHistoryEntry =>
@@ -27,6 +43,9 @@ class AppStrings {
   String get networkPositionUnavailable => identical(this, ru)
       ? 'Сетевое позиционирование недоступно'
       : 'Network positioning unavailable';
+  String get networkPositionDegraded => identical(this, ru)
+      ? 'Местоположение определяется приблизительно'
+      : 'Using an approximate location';
   String get temporaryLocationUnavailable => identical(this, ru)
       ? 'Местоположение временно недоступно'
       : 'Location temporarily unavailable';

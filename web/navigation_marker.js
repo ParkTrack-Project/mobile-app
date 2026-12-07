@@ -5,6 +5,14 @@
   const { config, defaultVisualState, visualState, model, markerLength,
     NavigationMarkerStartup, NavigationMarkerFlight } =
     globalThis.parkTrackMarkerGeometry;
+  const lightsOff = Object.freeze({
+    frontLightIntensity: 0,
+    internalLightIntensity: 0,
+    rearLightLeftIntensity: 0,
+    rearLightRightIntensity: 0,
+    turnSignalLeftIntensity: 0,
+    turnSignalRightIntensity: 0,
+  });
 
   function createProgram(gl, vertex, fragment) {
     const program = gl.createProgram();
@@ -538,9 +546,15 @@
     renderer.canvas.remove();
   }
 
-  function createOverlay(api, map, container, startup, onError) {
+  function createOverlay(api, map, container, startup, onError, lightsEnabled = true) {
     startup ??= new NavigationMarkerStartup();
     const flight = new NavigationMarkerFlight();
+    let skipStartupLights = !lightsEnabled;
+    let independentTakeoffAt = null;
+    let pausedAt = null;
+    const elapsedTakeoff = (now) => skipStartupLights
+      ? independentTakeoffAt === null ? -1 : now - independentTakeoffAt
+      : startup.takeoffElapsed(now);
     const { projection } = map;
     const period = 2 * (projection.toWorldCoordinates([90, 0]).x -
       projection.toWorldCoordinates([-90, 0]).x);
@@ -563,6 +577,7 @@
     let heading = 0, fromHeading = 0, started = -Infinity;
     let visual = defaultVisualState;
     let landingCompleted;
+    let unlitVisual = visualState(visual, lightsOff);
     const turnMs = 150;
 
     function displayedHeading(now) {
@@ -623,7 +638,8 @@
         if (error) throw error;
         if (!coverage) return;
         if (unlitFrameSubmitted && startup.waitingForVisibility) {
-          startup.firstVisibleFrame(now);
+          if (skipStartupLights) independentTakeoffAt ??= now;
+          else startup.firstVisibleFrame(now);
         }
         const bounds = canvas.getBoundingClientRect();
         const ratio = window.devicePixelRatio || 1;
@@ -653,11 +669,12 @@
         if (!matrix) return;
         const scale = markerLength(zoom) * 2 ** (sampleZoom - zoom) / sampleLength;
         const angle = displayedHeading(now) * Math.PI / 180;
-        const takeoffElapsed = startup.takeoffElapsed(now);
-        const lighting = flight.landing ? visual : startup.apply(now, visual);
+        const takeoffElapsed = elapsedTakeoff(now);
+        const lighting = !lightsEnabled ? unlitVisual :
+          skipStartupLights || flight.landing ? visual : startup.apply(now, visual);
         mesh.state = flight.apply(now, takeoffElapsed, lighting);
         coverage.draw(null, width, height, mesh, matrix, 0, 0, scale, angle, 1);
-        if (startup.waitingForVisibility &&
+        if (startup.waitingForVisibility && (!skipStartupLights || independentTakeoffAt === null) &&
             bodyIsVisible(matrix, 0, 0, scale, angle, 1, width, height, mesh.state.hoverHeight)) {
           canvas.style.visibility = '';
           unlitFrameSubmitted = true;
@@ -665,7 +682,7 @@
           // present the unlit frame. Never start from the drawing callback.
           requestRender();
         }
-        const next = flight.landing ? Infinity : startup.nextVisualChange(now);
+        const next = flight.landing || skipStartupLights ? Infinity : startup.nextVisualChange(now);
         if (now < started + turnMs || next === now || flight.running(now, takeoffElapsed)) requestRender();
         else if (Number.isFinite(next)) timer = setTimeout(requestRender, Math.max(0, next - now));
       } catch (error) {
@@ -681,6 +698,7 @@
     const visibilityChanged = () => {
       const now = performance.now();
       if (document.hidden) {
+        pausedAt = now;
         if (flight.landing) finishLanding();
         startup.pause(now);
         if (startup.waitingForVisibility) unlitFrameSubmitted = false;
@@ -688,6 +706,8 @@
         frame = null;
         clearTimeout(timer);
       } else {
+        if (pausedAt !== null && independentTakeoffAt !== null) independentTakeoffAt += now - pausedAt;
+        pausedAt = null;
         startup.resume(now);
         requestRender();
       }
@@ -716,16 +736,25 @@
       },
       setVisualState(update) {
         visual = visualState(visual, update);
+        unlitVisual = visualState(visual, lightsOff);
+        requestRender();
+      },
+      setLightsEnabled(enabled) {
+        if (lightsEnabled === enabled) return;
+        lightsEnabled = enabled;
+        const now = performance.now();
+        if (!skipStartupLights && !startup.waitingForVisibility) {
+          independentTakeoffAt = now - Math.max(0, startup.takeoffElapsed(now));
+        }
+        skipStartupLights = true;
         requestRender();
       },
       beginLanding(completed) {
-        if (!point || !instance || document.hidden || startup.running) return false;
+        if (!point || document.hidden || (!skipStartupLights && startup.running)) return false;
         const now = performance.now();
-        if (!flight.land(now, startup.takeoffElapsed(now))) return false;
+        if (!flight.land(now, elapsedTakeoff(now), lightsEnabled)) return false;
         landingCompleted = completed;
-        if (startupWakeup !== null) cancelAnimationFrame(startupWakeup);
-        startupWakeup = null;
-        instance.requestRender();
+        requestRender();
         return true;
       },
       destroy() {

@@ -117,6 +117,8 @@ class WebMapView extends StatefulWidget {
   const WebMapView({
     super.key,
     required this.controller,
+    this.trafficVisible = false,
+    this.navigationMarkerLights = true,
     required this.zones,
     required this.candidateIds,
     this.selectedZoneId,
@@ -152,6 +154,8 @@ class WebMapView extends StatefulWidget {
   });
 
   final WebMapController controller;
+  final bool trafficVisible;
+  final bool navigationMarkerLights;
   final List<Zone> zones;
   final Set<int> candidateIds;
   final int? selectedZoneId;
@@ -261,7 +265,8 @@ class _WebMapViewState extends State<WebMapView> {
   }
 
   bool _hasStructuralChanges(WebMapView oldWidget) {
-    return !identical(oldWidget.zones, widget.zones) ||
+    return oldWidget.trafficVisible != widget.trafficVisible ||
+        !identical(oldWidget.zones, widget.zones) ||
         !setEquals(oldWidget.candidateIds, widget.candidateIds) ||
         oldWidget.selectedZoneId != widget.selectedZoneId ||
         oldWidget.activeRouteZoneId != widget.activeRouteZoneId ||
@@ -270,7 +275,8 @@ class _WebMapViewState extends State<WebMapView> {
   }
 
   bool _hasPositionChanges(WebMapView oldWidget) {
-    return oldWidget.userLatitude != widget.userLatitude ||
+    return oldWidget.navigationMarkerLights != widget.navigationMarkerLights ||
+        oldWidget.userLatitude != widget.userLatitude ||
         oldWidget.userLongitude != widget.userLongitude ||
         oldWidget.userHeading != widget.userHeading ||
         oldWidget.userAccuracy != widget.userAccuracy ||
@@ -442,6 +448,7 @@ class _WebMapViewState extends State<WebMapView> {
     final state = <String, Object?>{
       'theme': isDark ? 'dark' : 'light',
       'locale': locale,
+      'trafficVisible': widget.trafficVisible,
       'zones': _zoneState(),
       'route': _routeState(),
       'previewLines': _routeLineState(widget.previewLines, dark: isDark),
@@ -513,6 +520,7 @@ class _WebMapViewState extends State<WebMapView> {
   }
 
   Map<String, Object?> _positionState() => {
+    'navigationMarkerLights': widget.navigationMarkerLights,
     'user': widget.userLatitude != null && widget.userLongitude != null
         ? [
             widget.userLatitude,

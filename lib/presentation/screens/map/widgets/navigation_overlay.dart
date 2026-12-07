@@ -227,30 +227,69 @@ class _NavBottomBar extends ConsumerWidget {
   final NavigationData nav;
   final VoidCallback onFinish;
 
-  void _confirmFinish(BuildContext context, AppStrings s) {
-    showDialog(
+  Future<void> _confirmFinish(BuildContext context, AppStrings s) async {
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => PointerInterceptor(
+      builder: (dialogContext) => PointerInterceptor(
         intercepting: kIsWeb,
-        child: AlertDialog(
-          title: Text(s.finishConfirmTitle),
-          content: Text(s.finishConfirmContent),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(s.cancel),
+        child: Dialog(
+          constraints: const BoxConstraints(maxWidth: 360),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.flag_outlined,
+                      color: Theme.of(dialogContext).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        s.finishConfirmTitle,
+                        style: Theme.of(dialogContext).textTheme.titleLarge,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton.tonal(
+                      autofocus: true,
+                      onPressed: () => Navigator.of(dialogContext).pop(false),
+                      child: Text(s.continueNavigation),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Theme.of(
+                          dialogContext,
+                        ).colorScheme.error,
+                        foregroundColor: Theme.of(
+                          dialogContext,
+                        ).colorScheme.onError,
+                      ),
+                      child: Text(s.finish),
+                    ),
+                  ],
+                ),
+              ],
             ),
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(context);
-                onFinish();
-              },
-              child: Text(s.finish),
-            ),
-          ],
+          ),
         ),
       ),
     );
+    if (confirmed == true && context.mounted) onFinish();
   }
 
   @override

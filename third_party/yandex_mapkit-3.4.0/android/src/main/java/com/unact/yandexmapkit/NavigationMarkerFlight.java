@@ -8,15 +8,21 @@ final class NavigationMarkerFlight {
   private static final long NOT_LANDING = Long.MIN_VALUE;
   private long landingAt = NOT_LANDING;
   private float landingHeight;
+  private int fadeDuration;
 
   boolean landing() {
     return landingAt != NOT_LANDING;
   }
 
   boolean land(long now, double takeoffElapsed) {
+    return land(now, takeoffElapsed, true);
+  }
+
+  boolean land(long now, double takeoffElapsed, boolean lightsEnabled) {
     if (landing() || takeoffElapsed < 0) return false;
     landingHeight = heightFraction(now, takeoffElapsed);
     landingAt = now;
+    fadeDuration = lightsEnabled ? REAR_FADE_MS : 0;
     return true;
   }
 
@@ -25,7 +31,7 @@ final class NavigationMarkerFlight {
   }
 
   boolean finished(long now) {
-    return landing() && landingElapsed(now) >= LANDING_MS + REAR_FADE_MS;
+    return landing() && landingElapsed(now) >= LANDING_MS + fadeDuration;
   }
 
   boolean running(long now, double takeoffElapsed) {

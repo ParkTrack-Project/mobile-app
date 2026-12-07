@@ -191,9 +191,11 @@ class PreferredLocationService {
   Position? _lastNetwork;
   bool _fallbackSuspect = false;
   bool _acceptedFromGps = false;
+  bool? _networkProviderAvailable;
   final _reliability = ValueNotifier(LocationReliability.normal);
 
   ValueListenable<LocationReliability> get reliability => _reliability;
+  bool? get networkProviderAvailable => _networkProviderAvailable;
 
   String get acceptedSource => _accepted == null
       ? 'none'
@@ -507,6 +509,7 @@ class PreferredLocationService {
 
     void onNetworkUpdate(NetworkPositionUpdate update) {
       if (cancelled) return;
+      _networkProviderAvailable = update.providerAvailable;
       final position = update.position;
       if (update.providerAvailable &&
           _isFreshAndroidFix(position) &&
@@ -543,10 +546,15 @@ class PreferredLocationService {
     }
 
     void start() {
+      _networkProviderAvailable = null;
       armFallback();
       networkSubscription = _networkSource.watchPositions().listen(
         onNetworkUpdate,
         onError: (Object error, StackTrace stackTrace) {
+          if (error is PlatformException &&
+              error.code == 'NETWORK_PROVIDER_UNAVAILABLE') {
+            _networkProviderAvailable = false;
+          }
           _debugLog('watch network error=$error fallbackGraceContinues=true');
           // A silent network stream keeps the five-second GPS grace period
           // active and can recover if the Android provider resumes.
