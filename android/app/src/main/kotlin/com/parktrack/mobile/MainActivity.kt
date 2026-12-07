@@ -12,6 +12,8 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.wifi.WifiManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -97,6 +99,18 @@ class MainActivity : FlutterActivity() {
                 "isWifiEnabled" -> {
                     val wifi = applicationContext.getSystemService(WifiManager::class.java)
                     result.success(wifi?.isWifiEnabled)
+                }
+                "getWifiStatus" -> {
+                    val wifi = applicationContext.getSystemService(WifiManager::class.java)
+                    val connectivity = getSystemService(ConnectivityManager::class.java)
+                    val connected = connectivity?.let { manager ->
+                        @Suppress("DEPRECATION")
+                        manager.allNetworks.any { network ->
+                            manager.getNetworkCapabilities(network)
+                                ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                        }
+                    }
+                    result.success(mapOf("enabled" to wifi?.isWifiEnabled, "connected" to connected))
                 }
                 "openWifiSettings" -> {
                     val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
