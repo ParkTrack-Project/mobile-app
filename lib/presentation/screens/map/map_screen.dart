@@ -4629,8 +4629,8 @@ class _DestinationCardState extends ConsumerState<_DestinationCard> {
     Future<void> copyName() async {
       if (name == null) return;
       await Clipboard.setData(ClipboardData(text: name));
-      if (!mounted) return;
       _copyFeedback?.cancel();
+      if (!context.mounted) return;
       setState(() => _copied = true);
       _copyFeedback = Timer(const Duration(milliseconds: 450), () {
         setState(() => _copied = false);

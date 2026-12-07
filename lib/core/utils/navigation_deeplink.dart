@@ -17,8 +17,9 @@ Future<void> openYandexNavigatorRoute(double latitude, double longitude) async {
         'appmetrica_tracking_id': '1178268795219767552',
       },
     );
-    if (await launchUrl(navigator, mode: LaunchMode.externalApplication))
+    if (await launchUrl(navigator, mode: LaunchMode.externalApplication)) {
       return;
+    }
   }
   await openYandexMapsRoute(latitude, longitude);
 }
