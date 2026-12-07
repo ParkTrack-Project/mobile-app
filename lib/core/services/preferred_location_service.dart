@@ -51,6 +51,12 @@ abstract interface class LocationPlatformClient {
 class GeolocatorLocationPlatformClient implements LocationPlatformClient {
   const GeolocatorLocationPlatformClient();
 
+  static final _androidGps =
+      const EventChannel('com.parktrack.mobile/gps_location')
+          .receiveBroadcastStream()
+          .where((value) => value is Map && value['provider'] == 'gps')
+          .map(Position.fromMap);
+
   @override
   Future<bool> isLocationServiceEnabled() =>
       Geolocator.isLocationServiceEnabled();
@@ -73,7 +79,9 @@ class GeolocatorLocationPlatformClient implements LocationPlatformClient {
   @override
   Stream<Position> getPositionStream({
     required LocationSettings locationSettings,
-  }) => Geolocator.getPositionStream(locationSettings: locationSettings);
+  }) => !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+      ? _androidGps
+      : Geolocator.getPositionStream(locationSettings: locationSettings);
 }
 
 abstract interface class NetworkPositionSource {
@@ -180,6 +188,7 @@ class PreferredLocationService {
   Position? _accepted;
   Position? _lastNetwork;
   bool _fallbackSuspect = false;
+  bool _acceptedFromGps = false;
   final _unreliableFallback = ValueNotifier(false);
 
   ValueListenable<bool> get unreliableFallback => _unreliableFallback;
@@ -188,9 +197,13 @@ class PreferredLocationService {
       ? 'none'
       : identical(_accepted, _lastNetwork)
       ? 'android-network'
+      : _acceptedFromGps
+      ? 'android-gps'
       : kIsWeb
       ? 'browser'
       : 'platform-provider-unexposed';
+
+  bool isAccepted(Position position) => identical(_accepted, position);
 
   Future<Position> acquirePosition({
     required double maximumAccuracy,
@@ -425,11 +438,17 @@ class PreferredLocationService {
                   !fallbackActive ||
                   generation != fallbackGeneration ||
                   !_isFreshAndroidFix(position) ||
-                  !_accept(position, network: false)) {
+                  !_accept(
+                    position,
+                    network: false,
+                    gps: _platform is GeolocatorLocationPlatformClient,
+                  )) {
                 _debugLog('watch fallback rejected=${_describe(position)}');
                 return;
               }
-              _debugLog('watch source=fused result=${_describe(position)}');
+              _debugLog(
+                'watch source=$acceptedSource result=${_describe(position)}',
+              );
               unawaited(_remember(position));
               emit(position);
             },
@@ -437,6 +456,11 @@ class PreferredLocationService {
               if (cancelled || generation != fallbackGeneration) return;
               _debugLog('watch fallback error=$error retry=true');
               fallbackSubscription = null;
+              if (error is PlatformException &&
+                  (error.code == 'PERMISSION_DENIED' ||
+                      error.code == 'GPS_PROVIDER_UNAVAILABLE')) {
+                return;
+              }
               fallbackRetryTimer?.cancel();
               fallbackRetryTimer = Timer(_fallbackStreamRetryDelay, () {
                 startFallback(generation);
@@ -605,7 +629,7 @@ class PreferredLocationService {
       _isTrustedAndroidPosition(position) &&
       LocationAccuracyPolicy.isRecent(position!, DateTime.now());
 
-  bool _accept(Position position, {required bool network}) {
+  bool _accept(Position position, {required bool network, bool gps = false}) {
     final now = DateTime.now();
     if (!_isValid(position) ||
         !LocationAccuracyPolicy.isRecent(position, now) ||
@@ -635,6 +659,7 @@ class PreferredLocationService {
       }
     }
     _accepted = position;
+    _acceptedFromGps = gps;
     _unreliableFallback.value = false;
     return true;
   }
