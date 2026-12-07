@@ -12,6 +12,7 @@ class WifiLocationHint extends ConsumerStatefulWidget {
     required this.visible,
     this.checkWifi = true,
     this.status,
+    this.preferWifi = false,
     this.openSettings,
     this.statusIcon = Icons.location_searching,
     this.stale = false,
@@ -21,6 +22,7 @@ class WifiLocationHint extends ConsumerStatefulWidget {
   final bool visible;
   final bool checkWifi;
   final String? status;
+  final bool preferWifi;
   final VoidCallback? openSettings;
   final IconData statusIcon;
   final bool stale;
@@ -109,14 +111,14 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
     if (!widget.visible) return const SizedBox.shrink();
     final s = ref.watch(l10nProvider);
     final theme = Theme.of(context);
-    final showWifi = widget.status == null && _wifiDisabled;
-    final text =
-        widget.status ??
-        (showWifi
-            ? s.wifiLocationHint
-            : widget.stale && _showStale
-            ? s.temporaryLocationUnavailable
-            : null);
+    final showWifi =
+        _wifiDisabled && (widget.status == null || widget.preferWifi);
+    final text = showWifi
+        ? s.wifiLocationHint
+        : widget.status ??
+              (widget.stale && _showStale
+                  ? s.temporaryLocationUnavailable
+                  : null);
     if (text == null || _dismissed.containsKey(text)) {
       return const SizedBox.shrink();
     }
