@@ -4,6 +4,10 @@ import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
   String get placeRoute => identical(this, ru) ? 'Маршрут' : 'Route';
+  String get placeFindParking =>
+      identical(this, ru) ? 'Найти парковку' : 'Find parking';
+  String get openInYandexNavigator =>
+      identical(this, ru) ? 'В Яндекс Навигатор' : 'Open in Yandex Navigator';
   String get navigationSettings =>
       identical(this, ru) ? 'Навигация' : 'Navigation';
   String get trafficOnMap =>
