@@ -30,6 +30,8 @@ abstract final class LocationAccuracyPolicy {
   }
 }
 
+enum LocationReliability { normal, networkUnavailable, suspicious }
+
 abstract interface class LocationPlatformClient {
   Future<bool> isLocationServiceEnabled();
 
@@ -189,9 +191,9 @@ class PreferredLocationService {
   Position? _lastNetwork;
   bool _fallbackSuspect = false;
   bool _acceptedFromGps = false;
-  final _unreliableFallback = ValueNotifier(false);
+  final _reliability = ValueNotifier(LocationReliability.normal);
 
-  ValueListenable<bool> get unreliableFallback => _unreliableFallback;
+  ValueListenable<LocationReliability> get reliability => _reliability;
 
   String get acceptedSource => _accepted == null
       ? 'none'
@@ -429,6 +431,9 @@ class PreferredLocationService {
         return;
       }
       fallbackActive = true;
+      if (!_fallbackSuspect) {
+        _reliability.value = LocationReliability.networkUnavailable;
+      }
       _debugLog('watch fallback start generation=$generation');
       fallbackSubscription = _platform
           .getPositionStream(locationSettings: fallbackSettings)
@@ -643,7 +648,7 @@ class PreferredLocationService {
     if (previous != null && !_plausible(previous, position)) {
       if (!network) {
         if (_preferAndroidNetwork) _fallbackSuspect = true;
-        _unreliableFallback.value = true;
+        _reliability.value = LocationReliability.suspicious;
       }
       _debugLog('rejected source=${network ? 'network' : 'platform'} jump');
       return false;
@@ -660,7 +665,9 @@ class PreferredLocationService {
     }
     _accepted = position;
     _acceptedFromGps = gps;
-    _unreliableFallback.value = false;
+    _reliability.value = _preferAndroidNetwork && !network
+        ? LocationReliability.networkUnavailable
+        : LocationReliability.normal;
     return true;
   }
 

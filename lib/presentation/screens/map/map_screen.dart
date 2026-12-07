@@ -415,6 +415,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (kIsWeb) _startLocationTracking();
       if (widget.initialDestination != null) {
         ref.read(routingProvider.notifier).reset();
         ref.read(destinationProvider.notifier).state =
@@ -4421,11 +4423,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 right: isNavigating ? 12 : 72,
                 child: PointerInterceptor(
                   intercepting: kIsWeb,
-                  child: ValueListenableBuilder<bool>(
+                  child: ValueListenableBuilder<LocationReliability>(
                     valueListenable: ref
                         .read(preferredLocationServiceProvider)
-                        .unreliableFallback,
-                    builder: (context, suspect, _) {
+                        .reliability,
+                    builder: (context, reliability, _) {
                       final settingsDisabled = _locationSettingsDisabled;
                       final fresh =
                           _userLocationFreshness ==
@@ -4437,12 +4439,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       return WifiLocationHint(
                         visible: !_navBuilding,
                         checkWifi: _usesManagedAndroidLocation,
+                        preferWifi:
+                            settingsDisabled == null &&
+                            reliability != LocationReliability.suspicious,
                         stale: !fresh && !isNavigating,
                         status: switch (settingsDisabled) {
                           true => s.locationServicesDisabled,
                           false => s.locationPermissionDenied,
-                          null when suspect => s.unreliablePosition,
+                          null
+                              when reliability ==
+                                  LocationReliability.suspicious =>
+                            s.unreliablePosition,
                           null when coarse => s.lowLocationAccuracy,
+                          null
+                              when reliability ==
+                                  LocationReliability.networkUnavailable =>
+                            s.networkPositionUnavailable,
                           _ => null,
                         },
                         openSettings: !kIsWeb && settingsDisabled != null
