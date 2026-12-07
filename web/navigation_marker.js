@@ -60,6 +60,8 @@
       uniform float uScale, uNorthSign;
       uniform vec2 uPitch, uRoll;
       uniform float uAttached, uRadius, uHeadlightReach;
+      uniform float uBodyScale, uGroundLightScale;
+      uniform mediump vec3 uViewDirection;
       uniform mediump float uHover, uKind;
       varying vec2 vUv;
       varying vec3 vNormal, vLocal;
@@ -74,6 +76,8 @@
         vNormal = aNormal;
         if (uAttached > 0.5) {
           p.y -= ${config.clearance};
+          float topDown = smoothstep(.45, .95, abs(uViewDirection.y));
+          p *= mix(1.0, uBodyScale, mix(.55, 1.0, topDown));
           p = tilt(p);
           p.y += uHover;
           vNormal = tilt(aNormal);
@@ -85,6 +89,9 @@
             / (${config.frontLightOrigin} + ${config.frontLightReach});
           p.x *= stretch;
           p.z = source + (p.z - source) * stretch;
+          p.xz *= uGroundLightScale;
+        } else if (uKind == 3.0) {
+          p.xz *= uGroundLightScale;
         }
         vec3 offset = vec3(c*p.x - s*p.z, uNorthSign*(-s*p.x - c*p.z), p.y);
         gl_Position = uViewProjection * vec4(vec3(uAnchor, 0.0) + uScale*offset, 1.0);
@@ -188,6 +195,7 @@
       this.uniforms = Object.fromEntries([
         'uViewProjection', 'uAnchor', 'uHeading', 'uNorthSign', 'uScale', 'uCrop',
         'uViewDirection', 'uPitch', 'uRoll', 'uAttached', 'uHover', 'uKind', 'uRadius',
+        'uBodyScale', 'uGroundLightScale',
         'uStrength', 'uSoftness', 'uRearIntensity', 'uTurnSignalIntensity', 'uInternalIntensity',
         'uBrakeIntensity', 'uHeadlightReach',
       ].map((name) => [name, gl.getUniformLocation(this.program, name)]));
@@ -260,6 +268,8 @@
       const bodyRoll = this.displayedBodyRoll ?? state.bodyRoll;
       gl.uniform2f(u.uRoll, Math.cos(bodyRoll), Math.sin(bodyRoll));
       gl.uniform1f(u.uHover, state.hoverHeight);
+      gl.uniform1f(u.uBodyScale, state.bodyScale);
+      gl.uniform1f(u.uGroundLightScale, state.groundLightScale);
       gl.uniform1f(u.uRadius, state.shadowRadius);
       gl.uniform1f(u.uSoftness, state.shadowSoftness);
       gl.uniform2f(u.uRearIntensity, state.rearLightLeftIntensity, state.rearLightRightIntensity);
@@ -709,7 +719,10 @@
       frame = null;
       clearTimeout(timer);
       if (!point || destroyed || document.hidden) return;
-      if (flight.finished(now)) { finishLanding(); return; }
+      if (flight.finished(now)) {
+        finishLanding();
+        return;
+      }
       try {
         const { gl, mesh, coverage, error } = renderer;
         if (error) throw error;
@@ -785,6 +798,7 @@
     const visibilityChanged = () => {
       const now = performance.now();
       if (document.hidden) {
+        if (flight.landing) finishLanding();
         startup.pause(now);
         if (startup.waitingForVisibility) unlitFrameSubmitted = false;
         if (frame !== null) cancelAnimationFrame(frame);

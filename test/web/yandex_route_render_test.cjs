@@ -170,6 +170,41 @@ test('carries the displayed marker position across both navigation handoffs', ()
   assert.equal(entry.userMarkerCoordinates[0], 0);
 });
 
+test('keeps the navigation marker alive through landing and resumes the browsing marker at touchdown', () => {
+  const entry = createEntry();
+  const bridge = loadBridge({
+    document: {
+      getElementById: () => ({}),
+      createElement: () => ({ style: { setProperty() {} }, setAttribute() {} }),
+    },
+    performance: { now: () => 0 },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+  });
+  let landingDone;
+  let destroys = 0;
+  bridge.parkTrackNavigationMarker.createOverlay = () => ({
+    setPosition() {},
+    setHeading() {},
+    beginLanding(done) {
+      landingDone = done;
+      return true;
+    },
+    destroy() { destroys++; },
+  });
+  bridge.renderPositions(entry, { user: [0, 0] });
+  bridge.renderPositions(entry, { navigation: [0, 0.001] });
+  entry.latestState = { user: [0, 0.002] };
+  bridge.renderPositions(entry, entry.latestState);
+  assert.equal(destroys, 0);
+  assert.equal(entry.userMarkerElement.style.display, 'none');
+
+  landingDone();
+  assert.equal(destroys, 1);
+  assert.equal(entry.userMarkerElement.style.display, '');
+  assert.equal(entry.userMarkerCoordinates[0], 0);
+});
+
 test('OSRM exposes route-vertex decisions only where a legal alternative exists', async () => {
   const coordinates = Array.from({ length: 7 }, (_, index) => [index, 0]);
   const step = (index, type, entry, out = 1, modifier = 'left') => ({

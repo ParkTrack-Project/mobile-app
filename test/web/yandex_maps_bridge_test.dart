@@ -192,7 +192,10 @@ void main() {
   });
 
   test('updates moving markers without rebuilding parking zones', () {
-    expect(bridge, contains('function renderPositions(entry, state, landingOrigin = null)'));
+    expect(
+      bridge,
+      contains('function renderPositions(entry, state, landingOrigin'),
+    );
     expect(bridge, contains('updatePosition(id, state)'));
     expect(bridge, contains('renderPositions(entry, entry.latestState)'));
     expect(

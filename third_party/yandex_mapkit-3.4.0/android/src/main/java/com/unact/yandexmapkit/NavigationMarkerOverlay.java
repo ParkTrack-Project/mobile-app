@@ -220,6 +220,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   void setPaused(boolean paused) {
     this.paused = paused;
     removeCallbacks(startupFrame);
+    if (paused && flight.landing()) finishLanding();
     if (!paused && point != null) advanceStartup();
     refresh();
   }
@@ -238,9 +239,11 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
     lights.put("brakeIntensity", !flight.landing() && startup.complete() ? brake : 0);
     final float height = flight.heightFraction(now, elapsed);
     lights.put("hoverHeight", visual.hover * height);
-    lights.put("shadowRadius", visual.radius * (.84f + .16f * height));
-    lights.put("shadowSoftness", visual.softness * (.75f + .25f * height));
-    lights.put("shadowOpacity", visual.shadowOpacity * (1.22f - .22f * height));
+    lights.put("bodyScale", visual.bodyScale * (.91f + .09f * height));
+    lights.put("groundLightScale", visual.groundLightScale * (.93f + .07f * height));
+    lights.put("shadowRadius", visual.radius * (.76f + .24f * height));
+    lights.put("shadowSoftness", visual.softness * (.52f + .48f * height));
+    lights.put("shadowOpacity", Math.min(1, visual.shadowOpacity * (1.33f - .33f * height)));
     if (flight.landing()) {
       lights.put("frontLightIntensity", flight.frontEnabled(now) ? visual.front : 0);
       lights.put("internalLightIntensity", flight.frontEnabled(now) ? visual.internal : 0);

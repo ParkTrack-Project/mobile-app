@@ -17,12 +17,16 @@ test('takeoff starts with the front-light boundary and does not restart', () => 
     now, startup.takeoffElapsed(now), startup.apply(now, defaultVisualState));
   assert.equal(frame(100).hoverHeight, 0);
   startup.firstVisibleFrame(1000);
-  const end = 1000 + startupTiming.end;
-  assert.equal(frame(end - 1).frontLightIntensity, 0);
-  assert.equal(frame(end).frontLightIntensity, 1);
-  assert.equal(frame(end).hoverHeight, 0);
-  assert.equal(frame(end + 325).hoverHeight, defaultVisualState.hoverHeight / 2);
-  assert.equal(frame(end + 650).hoverHeight, defaultVisualState.hoverHeight);
+  const frontLightOn = 1000 + startupTiming.end;
+  assert.equal(frame(frontLightOn - 1).frontLightIntensity, 0);
+  assert.equal(frame(frontLightOn).frontLightIntensity, 1);
+  assert.equal(frame(frontLightOn).hoverHeight, 0);
+  assert.equal(frame(frontLightOn).bodyScale, .91);
+  assert.equal(frame(frontLightOn).shadowRadius, defaultVisualState.shadowRadius * .76);
+  assert.equal(frame(frontLightOn + 325).hoverHeight, defaultVisualState.hoverHeight / 2);
+  assert.ok(Math.abs(frame(frontLightOn + 325).bodyScale - .955) < 1e-10);
+  assert.equal(frame(frontLightOn + 650).hoverHeight, defaultVisualState.hoverHeight);
+  assert.equal(frame(frontLightOn + 650).bodyScale, 1);
   assert.equal(frame(10_000), defaultVisualState);
 });
 
@@ -38,6 +42,7 @@ test('landing interrupts takeoff smoothly and shuts down lights in order', () =>
   assert.equal(frame(1599).frontLightIntensity, 1);
   assert.equal(frame(1600).frontLightIntensity, 0);
   assert.equal(frame(1600).internalLightIntensity, 0);
+  assert.equal(frame(1600).bodyScale, .91);
   assert.equal(frame(1700).rearLightLeftIntensity, .5);
   assert.equal(frame(1800).rearLightRightIntensity, 0);
   assert.equal(flight.finished(1799), false);

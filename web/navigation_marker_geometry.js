@@ -23,6 +23,8 @@
     turnSignalLeftIntensity: 0,
     turnSignalRightIntensity: 0,
     hoverHeight: config.clearance,
+    bodyScale: 1,
+    groundLightScale: 1,
     shadowOpacity: .34,
     shadowRadius: .48,
     shadowSoftness: .36,
@@ -159,9 +161,11 @@
       const state = {
         ...visual,
         hoverHeight: visual.hoverHeight * height,
-        shadowRadius: visual.shadowRadius * mix(.84, 1, height),
-        shadowSoftness: visual.shadowSoftness * mix(.75, 1, height),
-        shadowOpacity: visual.shadowOpacity * mix(1.22, 1, height),
+        bodyScale: visual.bodyScale * mix(.91, 1, height),
+        groundLightScale: visual.groundLightScale * mix(.93, 1, height),
+        shadowRadius: visual.shadowRadius * mix(.76, 1, height),
+        shadowSoftness: visual.shadowSoftness * mix(.52, 1, height),
+        shadowOpacity: Math.min(1, visual.shadowOpacity * mix(1.33, 1, height)),
       };
       if (this.landing) {
         const rear = 1 - flightEase((elapsed - flightTiming.landing) / flightTiming.rearFade);
