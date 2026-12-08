@@ -1,5 +1,52 @@
 # ParkTrack 2.0.0 development status
 
+## Navigation field-test build
+
+The optimized Android ARM64 APK and Web build were compiled from application
+commit `ab6e5a5` with the diagnostics flag. The APK is signed and installed
+and launched on a read-only Android emulator. The app remained on
+`integration/2.0.0` after the merges. The common positioning, routing,
+presentation and settings changes are in `release/2.0.0` at `cc10515`.
+The field-build instructions cover on-device recording and offline analysis.
+[Diagnostics and replay](navigation-diagnostics.md)
+
+| Check | Observed result |
+|---|---|
+| Same synthetic input before and after | Accepted cadence rose from 0.39 Hz to 2.10 Hz. The longest gap fell from 30.42 s to 1.10 s. Nine false zero-speed updates became three unavailable readings and zero false zeros. |
+| Optimized Chrome with simulated coordinates and a recorded route response | Fifteen moving fixes delivered and accepted at 2.34 Hz, with a 0.43 s longest accepted gap during that segment. The speed badge showed 13 km/h and confirmed route progress advanced from 1.7 m to 25.1 m. Guidance ran with no uncaught browser exception. |
+| Chrome diagnostic ZIP | Recorded through Settings, route selection and guidance. The app exported the archive. The analyzer and production pipeline replay both processed it locally. The recorder tests verified schema, redaction, decimation and recovery of complete lines. |
+| Automated and build checks | Integration analysis passed. 302 Flutter tests and 34 Node tests passed. The trip replay ran separately with synthetic and browser archives. The release baseline passed 32 targeted tests. The generated Android marker check, optimized Web build and signed Android APK build passed. |
+
+Android requests explicit network and fallback measurements every 400 ms, subject
+to provider delivery. The fallback stream stays subscribed, network preference
+expires after a short freshness window, and a rejected jump no longer disables
+later plausible GPS fixes. The Android and browser adapters preserve missing
+speed as unavailable. The shared movement estimate drives guidance and visual
+features. Fresh confirmed arrivals clear route selection and return to the
+destination card. Browser geolocation offers no provider-selection or cadence
+control.
+
+MapKit supplies route alternatives, toll flags and usable lane recommendations
+when available. OSRM supplies candidate routes and explicit lane metadata on
+covered roads. The current integration has no verified toll price or legal
+speed-limit source. The parking response exposes a ruble-per-hour price and
+has no separate paid flag for an unknown tariff. [Speed limit data](speed-limit.md)
+
+The physical Android trip still needs measurements of provider cadence and
+accuracy under interference, route and camera continuity, brake and turn
+lighting, marker roll and elevation at normal and top-down angles, and
+recording overhead against the same trip with recording off. Native sharing
+and file-picker export still need a device check. The browser and synthetic
+scenarios measure the inputs delivered to the app and its responses.
+
+Feature branches already checked out in other worktrees were left in place.
+The synchronized local `-field` successors carry their corrections or
+capability review. The diagnostics, brake lights, body roll, takeoff and
+landing, place card and alternative-route selection branches were advanced
+directly. No feature from this integration was merged into `main`.
+
+## Earlier release and review status
+
 `release/2.0.0` retains version `2.0.0+9` and the finalized ParkTrack 1.5.0 baseline. The approved exit confirmation and release refinements are included. The refined place card, alternative-route selection, and existing takeoff and landing experiment are available in `integration/2.0.0` for manual testing.
 
 ## Release baseline

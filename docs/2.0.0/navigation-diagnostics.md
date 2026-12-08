@@ -4,6 +4,15 @@ Use the optimized testing APK built with `--dart-define=NAVIGATION_DIAGNOSTICS=t
 The same flag exposes Diagnostics on Web. Recording starts only when you tap
 **Start recording**.
 
+Build the field APK with the installed JDK 17, the repository release signing
+configuration, and the pinned Flutter SDK.
+
+```sh
+flutter build apk --release --target-platform android-arm64 \
+  --dart-define=NAVIGATION_DIAGNOSTICS=true \
+  --dart-define=GIT_COMMIT="$(git rev-parse --short HEAD)"
+```
+
 1. Open Settings → Diagnostics and start recording before requesting the route.
 2. Leave Settings and complete the trip. The red dot indicates recording.
 3. Return to Diagnostics, stop recording, and use **Save ZIP** or **Share ZIP**.
