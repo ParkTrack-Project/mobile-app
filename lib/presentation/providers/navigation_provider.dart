@@ -510,7 +510,12 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     }
 
     final nextTurn = prepared.nextTurn(match);
-    final lanes = nextTurn != null && _snapped && !_recalculating
+    final lanes =
+        nextTurn != null &&
+            !_locationUncertain &&
+            !_recalculating &&
+            _positionAccuracy <= 35 &&
+            offset <= 22
         ? _laneIndex?.forTurn(remaining, nextTurn.distanceMeters)
         : null;
     state = NavigationData(

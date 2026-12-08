@@ -113,7 +113,7 @@ class RouteLaneIndex {
   }
 
   static const _approachMeters = 300;
-  static const _matchingMeters = 6;
+  static const _matchingMeters = 12;
   final _entries =
       <({double at, double maneuver, List<NavigationLane> lanes})>[];
 
