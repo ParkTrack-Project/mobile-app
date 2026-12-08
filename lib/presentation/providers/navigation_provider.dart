@@ -121,6 +121,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   final _movementEstimator = NavigationMovementEstimator();
   NavigationMovement _movement = const NavigationMovement();
   Position? _movementFix;
+  String? _lastMovementSource;
+  DateTime _now() => ref.read(navigationClockProvider)();
   double? _course;
   Point? _lastPosition;
   DateTime? _lastFixAt;
@@ -175,6 +177,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _movementEstimator.reset();
     _movement = const NavigationMovement();
     _movementFix = null;
+    _lastMovementSource = null;
     _course = null;
     _snapped = true;
     _lastPosition = initialPosition;
@@ -353,6 +356,14 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       latitude: position.latitude,
       longitude: position.longitude,
     );
+    final source = ref
+        .read(preferredLocationServiceProvider)
+        .sourceOf(position);
+    final switchedOnRoute =
+        state?.isSnapped == true &&
+        _lastMovementSource != null &&
+        _lastMovementSource != source;
+    _lastMovementSource = source;
     _lastPosition = current;
     _movementFix = position;
     _publishPosition(current, fromFix: true);
@@ -388,6 +399,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _rerouteFailed = false;
     }
     if (nav.isOffRoute &&
+        !switchedOnRoute &&
         !_recalculating &&
         (retryAfter == null || !_now().isBefore(retryAfter)) &&
         (lastRerouteOrigin == null ||

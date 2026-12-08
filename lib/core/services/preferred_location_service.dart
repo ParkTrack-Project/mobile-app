@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../storage/location_storage.dart';
+import 'browser_location.dart';
 import 'navigation_trace.dart';
 
 abstract final class LocationAccuracyPolicy {
@@ -108,7 +109,9 @@ class GeolocatorLocationPlatformClient implements LocationPlatformClient {
   @override
   Stream<Position> getPositionStream({
     required LocationSettings locationSettings,
-  }) => !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+  }) => kIsWeb
+      ? watchBrowserLocation()
+      : defaultTargetPlatform == TargetPlatform.android
       ? _androidGps
       : Geolocator.getPositionStream(locationSettings: locationSettings);
 }

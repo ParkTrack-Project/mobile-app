@@ -41,6 +41,7 @@ void main() {
     container = ProviderContainer(
       overrides: [
         preferredLocationServiceProvider.overrideWithValue(location),
+        navigationClockProvider.overrideWithValue(() => timestamp),
         navigationProvider.overrideWith(() => navigation),
       ],
     );
