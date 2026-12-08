@@ -114,7 +114,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int? _cursorFixId;
   int? _firstUTurnIndex;
   bool? _firstUTurnRight;
-  ManeuverSignalTracker? _signalTracker;
   SignalCommand? _signalCommand;
   int _signalRouteRevision = 0;
   List<double> _maneuverPositions = const [];
@@ -229,7 +228,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _webRouteCancellation = null;
     _route = const [];
     _preparedRoute = null;
-    _signalTracker = null;
     _signalCommand = null;
     _departureApproach = null;
     _maneuverPositions = const [];
@@ -266,9 +264,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         ? PreparedRoute([requestedOrigin, points.first])
         : null;
     _signalRouteRevision++;
-    _signalTracker = kIsWeb
-        ? buildManeuverSignalTracker(prepared, signalTopology)
-        : null;
     _signalCommand = null;
     _totalMeters = meters > 0 ? meters : prepared.totalDistance;
     _totalSeconds = seconds > 0 ? seconds : _totalMeters / 10;
@@ -302,7 +297,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _route = List.unmodifiable(equivalentGeometry);
       _cursorForecast = null;
       _cursorFixId = null;
-      _signalTracker = null;
       _signalCommand = null;
     }
     if (maneuverPositions.isNotEmpty) _maneuverPositions = maneuverPositions;
@@ -509,32 +503,14 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           : null;
     }
 
-    if (signalSample != null && _signalTracker != null) {
-      final accuracy = signalSample.accuracy;
-      final bearing = navBearingDeg(
-        prepared.points[match.segment],
-        prepared.points[match.segment + 1],
-      );
-      final headingError = (bearing - signalSample.heading + 540) % 360 - 180;
-      final fixAge = DateTime.now().difference(signalSample.timestamp).abs();
-      _signalCommand = _signalTracker!.update(
-        remaining: remaining,
-        speedMps: signalSample.speed,
-        speedAccuracy: signalSample.speedAccuracy,
-        sampleMilliseconds: signalSample.timestamp.millisecondsSinceEpoch,
-        positionAccuracy: accuracy,
-        reliable:
-            _snapped &&
-            !_recalculating &&
-            accuracy.isFinite &&
-            accuracy >= 0 &&
-            accuracy <= 20 &&
-            fixAge <= const Duration(milliseconds: 2500) &&
-            offset <= 12 &&
-            (!_hasTravelBearing(signalSample) || headingError.abs() <= 55),
+    if (fromFix && _snapped) {
+      _signalCommand = maneuverSignalFor(
+        prepared.nextTurn(match),
+        prepared.firstUpcomingManeuverIndex(match),
+        previous: _signalCommand,
       );
     }
-    final signal = _recalculating || _locationUncertain ? null : _signalCommand;
+    final signal = _signalCommand;
     state = NavigationData(
       zoneId: _zoneId,
       route: _route,
