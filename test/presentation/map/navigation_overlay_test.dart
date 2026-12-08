@@ -67,6 +67,23 @@ void main() {
     );
     expect(find.text('250 м'), findsOneWidget);
     expect(find.byIcon(Icons.turn_right_rounded), findsOneWidget);
+    final icon = tester.getRect(find.byIcon(Icons.turn_right_rounded));
+    final distance = tester.getRect(find.text('250 м'));
+    final street = tester.getRect(find.text(name));
+    expect(distance.left, greaterThan(icon.right));
+    expect(street.left, greaterThan(icon.right));
+    expect(street.top, greaterThanOrEqualTo(distance.bottom));
+    expect(
+      tester
+          .widget<FittedBox>(
+            find.ancestor(
+              of: find.text('250 м'),
+              matching: find.byType(FittedBox),
+            ),
+          )
+          .fit,
+      BoxFit.scaleDown,
+    );
     expect(
       find.bySemanticsLabel('${AppStrings.ru.turnRight}, $name'),
       findsOneWidget,

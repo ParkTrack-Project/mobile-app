@@ -24,6 +24,33 @@ YandexRoute route(double offset, double seconds, {bool dense = false}) {
 
 void main() {
   testWidgets(
+    'calculating alternatives shows a spinner and keeps cancellation',
+    (tester) async {
+      var closed = false;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: RouteSelectionPanel(
+                options: const [],
+                selected: null,
+                onSelect: (_) {},
+                onStart: null,
+                onClose: () => closed = true,
+                loading: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(Card), findsNothing);
+      await tester.tap(find.byType(IconButton).first);
+      expect(closed, isTrue);
+    },
+  );
+
+  testWidgets(
     'route cards align in both themes and remain scrollable on narrow screens',
     (tester) async {
       final options = routeOptions([
