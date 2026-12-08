@@ -5244,37 +5244,17 @@ class _DestinationCard extends ConsumerStatefulWidget {
 }
 
 class _DestinationCardState extends ConsumerState<_DestinationCard> {
-  bool _pressed = false;
-  bool _copied = false;
-  Timer? _copyFeedback;
-
-  void _press(bool pressed) {
-    if (_pressed != pressed) setState(() => _pressed = pressed);
-  }
-
-  @override
-  void dispose() {
-    _copyFeedback?.cancel();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(l10nProvider);
     final theme = Theme.of(context);
     final original = widget.destination.name;
     final name = original?.trim().isNotEmpty == true ? original : null;
-    final address = widget.destination.address?.trim();
+    final address = widget.destination.address;
 
-    Future<void> copyName() async {
-      if (name == null) return;
-      await Clipboard.setData(ClipboardData(text: name));
-      _copyFeedback?.cancel();
+    Future<void> copyText(String value) async {
+      await Clipboard.setData(ClipboardData(text: value));
       if (!context.mounted) return;
-      setState(() => _copied = true);
-      _copyFeedback = Timer(const Duration(milliseconds: 450), () {
-        setState(() => _copied = false);
-      });
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -5284,6 +5264,23 @@ class _DestinationCardState extends ConsumerState<_DestinationCard> {
             behavior: SnackBarBehavior.floating,
           ),
         );
+    }
+
+    Widget copyRegion(String? value, Widget child) {
+      if (value == null) return child;
+      final highlight = theme.colorScheme.onSurface.withValues(alpha: .10);
+      return Semantics(
+        hint: s.copy,
+        child: InkWell(
+          onLongPress: () => copyText(value),
+          onTap: kIsWeb ? () => copyText(value) : null,
+          onSecondaryTap: kIsWeb ? () => copyText(value) : null,
+          splashFactory: NoSplash.splashFactory,
+          highlightColor: highlight,
+          focusColor: highlight,
+          child: child,
+        ),
+      );
     }
 
     return Align(
@@ -5313,50 +5310,33 @@ class _DestinationCardState extends ConsumerState<_DestinationCard> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Listener(
-                              onPointerDown: name == null
-                                  ? null
-                                  : (_) => _press(true),
-                              onPointerUp: (_) => _press(false),
-                              onPointerCancel: (_) => _press(false),
-                              child: GestureDetector(
-                                onLongPress: name == null ? null : copyName,
-                                behavior: HitTestBehavior.opaque,
-                                child: AnimatedContainer(
-                                  duration:
-                                      _pressed ||
-                                          MediaQuery.disableAnimationsOf(
-                                            context,
-                                          )
-                                      ? Duration.zero
-                                      : const Duration(milliseconds: 150),
-                                  margin: const EdgeInsets.only(top: 4),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 4,
-                                    horizontal: 3,
-                                  ),
-                                  color: _pressed || _copied
-                                      ? theme.colorScheme.onSurface.withValues(
-                                          alpha: .10,
-                                        )
-                                      : Colors.transparent,
-                                  child: _PlaceTitle(name ?? s.selectedPlace),
+                            const SizedBox(height: 4),
+                            copyRegion(
+                              name,
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 4,
+                                  horizontal: 3,
                                 ),
+                                child: _PlaceTitle(name ?? s.selectedPlace),
                               ),
                             ),
-                            if (address != null && address.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  left: 3,
-                                  top: 2,
-                                  bottom: 8,
-                                ),
-                                child: Text(
-                                  address,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
+                            if (address != null && address.trim().isNotEmpty)
+                              copyRegion(
+                                address,
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: 3,
+                                    top: 2,
+                                    bottom: 8,
+                                  ),
+                                  child: Text(
+                                    address,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -5431,12 +5411,6 @@ class _DestinationCardState extends ConsumerState<_DestinationCard> {
                         onPressed: widget.onShare,
                         icon: const Icon(Icons.share_outlined),
                       ),
-                      if (name != null)
-                        IconButton(
-                          tooltip: s.copy,
-                          onPressed: copyName,
-                          icon: const Icon(Icons.copy_outlined),
-                        ),
                     ],
                   ),
                 ],
