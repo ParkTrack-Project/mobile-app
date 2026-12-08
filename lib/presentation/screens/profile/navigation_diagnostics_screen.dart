@@ -73,11 +73,10 @@ class _NavigationDiagnosticsScreenState
                         await _recorder.stop();
                       } else {
                         final settings = ref.read(settingsProvider);
-                        await _recorder.start({
-                          'markerLights': settings.navigationMarkerLights,
-                          'trafficLayer': settings.trafficLayerVisible,
-                          'diagnostics': true,
-                        });
+                        await _recorder.start(
+                          markerLights: settings.navigationMarkerLights,
+                          trafficLayer: settings.trafficLayerVisible,
+                        );
                       }
                       if (mounted) {
                         setState(() => _trips = _recorder.savedTrips());
