@@ -510,6 +510,56 @@ void main() {
     expect(source, contains('manager.removeUpdates(listener)'));
     expect(source, contains('stopNetworkLocationUpdates()'));
   });
+
+  test(
+    'delayed network evidence guards future fixes without rewinding',
+    () async {
+      final start = DateTime.utc(2025);
+      var now = start;
+      final input = StreamController<LocationInput>();
+      final service = PreferredLocationService(
+        preferAndroidNetwork: true,
+        locationInput: input.stream,
+        clock: () => now,
+      );
+      final received = <Position>[];
+      final subscription = service.watchCurrentPosition().listen(received.add);
+      addTearDown(() async {
+        await subscription.cancel();
+        await input.close();
+      });
+      Future<Position> send(
+        String source,
+        int measured,
+        double offset, {
+        int? receivedAt,
+      }) async {
+        now = start.add(Duration(milliseconds: receivedAt ?? measured));
+        final position = _position(
+          1 + offset / 111195,
+          1,
+          timestamp: start.add(Duration(milliseconds: measured)),
+          accuracy: 4,
+        );
+        input.add((source: source, position: position, available: null));
+        await _flush();
+        return position;
+      }
+
+      final first = await send('android-gps', 1000, 0);
+      final second = await send('android-gps', 2000, 2);
+      await send('android-network', 1300, 0, receivedAt: 2300);
+      expect(received, [first, second]);
+      await send('android-gps', 2400, 48);
+      await send('android-fused', 2410, 48);
+      expect(received, [first, second]);
+      expect(service.reliability.value, LocationReliability.suspicious);
+      final network = await send('android-network', 2500, 3);
+      await send('android-gps', 2600, 4);
+      final fallback = await send('android-gps', 3550, 5);
+      expect(received, [first, second, network, fallback]);
+    },
+  );
 }
 
 Future<void> _flush() => Future<void>.delayed(Duration.zero);

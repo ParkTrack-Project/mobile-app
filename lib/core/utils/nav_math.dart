@@ -298,6 +298,64 @@ class PreparedRoute {
     return best;
   }
 
+  double progressAt(RouteMatch match) =>
+      totalDistance - remainingDistance(match);
+
+  RouteMatch matchAtProgress(double meters, {required int hintSegment}) {
+    final remaining = totalDistance - meters.clamp(0.0, totalDistance);
+    final segment = _segmentAtRemainingDistance(remaining, hintSegment);
+    final length = _segmentLengths[segment];
+    return RouteMatch(
+      segment: segment,
+      t: length == 0
+          ? 0
+          : ((_remainingAtPoint[segment] - remaining) / length).clamp(0.0, 1.0),
+      projectedPoint: _pointAtRemainingDistance(remaining, segment),
+      distanceFromRoute: 0,
+    );
+  }
+
+  /// Projects onto the part of the polyline the driver can actually reach.
+  RouteMatch matchReachable(
+    Point point, {
+    required RouteMatch previous,
+    required double reach,
+    required double uncertainty,
+    required double? heading,
+  }) {
+    final progress = progressAt(previous);
+    final first = matchAtProgress(
+      progress - reach,
+      hintSegment: previous.segment,
+    );
+    final last = matchAtProgress(
+      progress + reach,
+      hintSegment: previous.segment,
+    );
+    return _matchRange(
+      point,
+      first.segment,
+      last.segment,
+      minimum: first.t,
+      maximum: last.t,
+      score: (candidate) {
+        final distance = (progressAt(candidate) - progress).abs();
+        // Either direction along an edge is possible, including when a
+        // driver backs up or turns around.
+        final angle = heading == null
+            ? 0.0
+            : _bearingDiff(bearingAt(candidate), heading).abs();
+        final alignment = min(angle, 180 - angle) / 90;
+        return candidate.distanceFromRoute +
+            distance * 0.12 +
+            alignment * min(4.0, uncertainty / 2);
+      },
+    );
+  }
+
+  RouteMatch nearestMatch(Point point) =>
+      _matchRange(point, 0, points.length - 2);
+
   double remainingDistance(RouteMatch match) {
     if (!isValid || match.segment >= _segmentLengths.length) return 0;
     final segmentRemainder =
@@ -811,10 +869,18 @@ class PreparedRoute {
     );
   }
 
-  RouteMatch _matchRange(Point point, int start, int end) {
+  RouteMatch _matchRange(
+    Point point,
+    int start,
+    int end, {
+    double minimum = 0,
+    double maximum = 1,
+    double Function(RouteMatch)? score,
+  }) {
     var bestSegment = start;
     var bestT = 0.0;
     var bestDistance = double.infinity;
+    var bestScore = double.infinity;
     var bestPoint = points[start];
 
     for (var i = start; i <= end; i++) {
@@ -830,14 +896,25 @@ class PreparedRoute {
             ((point.longitude - a.longitude) * scale * dx +
                 (point.latitude - a.latitude) * dy) /
             lengthSquared;
-        t = t.clamp(0.0, 1.0);
       }
+      t = t.clamp(i == start ? minimum : 0.0, i == end ? maximum : 1.0);
       final projected = Point(
         latitude: a.latitude + t * dy,
         longitude: a.longitude + t * (b.longitude - a.longitude),
       );
       final distance = navDistanceM(point, projected);
-      if (distance < bestDistance) {
+      final candidateScore = score == null
+          ? distance
+          : score(
+              RouteMatch(
+                segment: i,
+                t: t,
+                projectedPoint: projected,
+                distanceFromRoute: distance,
+              ),
+            );
+      if (candidateScore < bestScore) {
+        bestScore = candidateScore;
         bestSegment = i;
         bestT = t;
         bestDistance = distance;
