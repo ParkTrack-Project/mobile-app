@@ -35,7 +35,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await _pumpOverlay(tester, _navigationData(isOffRoute: true));
     expect(find.text(AppStrings.ru.recalculating), findsNothing);
-    expect(find.text(AppStrings.ru.errorCreatingRoute), findsOneWidget);
+    expect(find.text(AppStrings.ru.offRoute), findsOneWidget);
 
     // Reset the scope before providing a different navigation state.
     await tester.pumpWidget(const SizedBox.shrink());

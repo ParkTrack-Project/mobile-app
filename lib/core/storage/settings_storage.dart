@@ -28,4 +28,23 @@ class SettingsStorage {
   }
 
   Future<String?> getLanguage() => _storage.read(key: _keyLanguage);
+
+  Future<bool> getTrafficLayerVisible() async =>
+      await _storage.read(key: 'traffic_layer_visible') == 'true';
+
+  Future<void> saveTrafficLayerVisible(bool visible) =>
+      _storage.write(key: 'traffic_layer_visible', value: visible.toString());
+
+  Future<bool> getNavigationMarkerLights() async =>
+      await _storage.read(key: 'navigation_marker_lights') != 'false';
+
+  Future<void> saveNavigationMarkerLights(bool enabled) => _storage.write(
+    key: 'navigation_marker_lights',
+    value: enabled.toString(),
+  );
+
+  Future<String?> readSearchHistory() => _storage.read(key: 'search_history');
+
+  Future<void> saveSearchHistory(String value) =>
+      _storage.write(key: 'search_history', value: value);
 }
