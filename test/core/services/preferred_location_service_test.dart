@@ -9,49 +9,40 @@ import 'package:mobile/core/storage/location_storage.dart';
 void main() {
   const grace = Duration(milliseconds: 40);
 
-  test(
-    'uses the same coarse fix for parking and rejects it for navigation',
-    () async {
-      final coarse = _position(1, 2, accuracy: 150, timestamp: DateTime.now());
-      final platform = _FakeLocationPlatform(
-        current: coarse,
-        stream: Stream.value(coarse),
-      );
-      final service = PreferredLocationService(
-        platform: platform,
-        storage: _FakeLocationStorage(),
-        preferAndroidNetwork: false,
-        acquisitionTimeout: const Duration(milliseconds: 80),
-      );
-      final parking = service.acquirePosition(
-        maximumAccuracy: LocationAccuracyPolicy.parking,
-      );
-      expect(
-        identical(
-          parking,
-          service.acquirePosition(
-            maximumAccuracy: LocationAccuracyPolicy.parking,
-          ),
-        ),
-        isTrue,
-      );
-      expect(await parking, coarse);
-      await expectLater(
+  test('accepts the same coarse fix for parking and navigation', () async {
+    final coarse = _position(1, 2, accuracy: 150, timestamp: DateTime.now());
+    final platform = _FakeLocationPlatform(
+      current: coarse,
+      stream: Stream.value(coarse),
+    );
+    final service = PreferredLocationService(
+      platform: platform,
+      storage: _FakeLocationStorage(),
+      preferAndroidNetwork: false,
+      acquisitionTimeout: const Duration(milliseconds: 80),
+    );
+    final parking = service.acquirePosition(
+      maximumAccuracy: LocationAccuracyPolicy.parking,
+    );
+    expect(
+      identical(
+        parking,
         service.acquirePosition(
-          maximumAccuracy: LocationAccuracyPolicy.navigationStart,
-          current: coarse,
+          maximumAccuracy: LocationAccuracyPolicy.parking,
         ),
-        throwsA(
-          isA<InsufficientLocationAccuracy>().having(
-            (e) => e.best.accuracy,
-            'best',
-            150,
-          ),
-        ),
-      );
-      expect(platform.currentCalls, 0);
-    },
-  );
+      ),
+      isTrue,
+    );
+    expect(await parking, coarse);
+    expect(
+      await service.acquirePosition(
+        maximumAccuracy: LocationAccuracyPolicy.navigationStart,
+        current: coarse,
+      ),
+      coarse,
+    );
+    expect(platform.currentCalls, 0);
+  });
 
   test(
     'ignores stale cache and untrustworthy accuracy and completes at the deadline',
@@ -89,7 +80,9 @@ void main() {
   test('returns Android network position without calling GPS', () async {
     final platform = _FakeLocationPlatform(current: _position(2, 2));
     final networkStorage = _FakeLocationStorage();
-    final network = _FakeNetworkSource(position: _position(1, 1));
+    final network = _FakeNetworkSource(
+      position: _position(1, 1, accuracy: 150),
+    );
     final service = PreferredLocationService(
       platform: platform,
       networkSource: network,
@@ -101,11 +94,11 @@ void main() {
 
     final result = await service.getCurrentPosition();
 
-    expect(result, _position(1, 1));
+    expect(result, _position(1, 1, accuracy: 150));
     expect(network.currentCalls, 1);
     expect(platform.currentCalls, 0);
     expect(platform.lastKnownCalls, 0);
-    expect(networkStorage.position, _position(1, 1));
+    expect(networkStorage.position, _position(1, 1, accuracy: 150));
   });
 
   test('waits for the complete grace period before GPS fallback', () async {
@@ -254,7 +247,7 @@ void main() {
     expect(network.currentCalls, 0);
   });
 
-  test('brief network gaps never start the GPS stream', () async {
+  test('brief network gaps keep the fallback subscription warm', () async {
     final network = _FakeNetworkSource();
     final gps = StreamController<Position>.broadcast(sync: true);
     final platform = _FakeLocationPlatform(
@@ -275,8 +268,8 @@ void main() {
 
     final fixes = [
       _position(1, 1),
-      _position(1.1, 1.1, timestamp: _fixAfter(1)),
-      _position(1.2, 1.2, timestamp: _fixAfter(2)),
+      _position(1.00001, 1, timestamp: _fixAfter(1)),
+      _position(1.00002, 1, timestamp: _fixAfter(2)),
     ];
     network.add(fixes[0]);
     await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -285,7 +278,7 @@ void main() {
     network.add(fixes[2]);
     await Future<void>.delayed(const Duration(milliseconds: 20));
 
-    expect(platform.streamCalls, 0);
+    expect(platform.streamCalls, 1);
     expect(received, fixes);
 
     await subscription.cancel();
@@ -314,7 +307,7 @@ void main() {
     final navigation = service.watchCurrentPosition().listen(navFixes.add);
     await _flush();
 
-    expect(platform.streamCalls, 0);
+    expect(platform.streamCalls, 1);
     expect(network.watchCalls, 1);
     final liveFix = _position(1, 1);
     network.add(liveFix);
@@ -324,7 +317,7 @@ void main() {
     expect(navFixes, [liveFix]);
 
     await navigation.cancel();
-    final later = _position(3, 3, timestamp: _fixAfter(1));
+    final later = _position(1.00001, 1, timestamp: _fixAfter(1));
     network.add(later);
     await _flush();
     expect(mapFixes, [liveFix, later]);
@@ -339,7 +332,7 @@ void main() {
     await network.close();
   });
 
-  test('starts GPS only after network has been silent for the grace', () async {
+  test('uses the first plausible fallback fix without a network fix', () async {
     final network = _FakeNetworkSource();
     final gps = StreamController<Position>.broadcast(sync: true);
     final platform = _FakeLocationPlatform(
@@ -358,10 +351,6 @@ void main() {
     final subscription = service.watchCurrentPosition().listen(received.add);
     await _flush();
 
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(platform.streamCalls, 0);
-
-    await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(platform.streamCalls, 1);
     gps.add(_position(2, 2));
     await _flush();
@@ -373,6 +362,7 @@ void main() {
   });
 
   test('falls back after the last good network fix goes quiet', () async {
+    var now = _fixAfter(0);
     final network = _FakeNetworkSource();
     final gps = StreamController<Position>.broadcast(sync: true);
     final platform = _FakeLocationPlatform(
@@ -386,19 +376,24 @@ void main() {
       networkStorage: _FakeLocationStorage(),
       preferAndroidNetwork: true,
       networkFallbackDelay: grace,
+      clock: () => now,
     );
-    final subscription = service.watchCurrentPosition().listen((_) {});
+    final received = <Position>[];
+    final subscription = service.watchCurrentPosition().listen(received.add);
     await _flush();
     network.add(_position(1, 1));
     await _flush();
 
     network.add(_position(1.1, 1.1, accuracy: 100));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(platform.streamCalls, 0);
-
     network.add(_position(1.2, 1.2, timestamp: _fixAfter(-60000)));
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    now = _fixAfter(1200);
+    final spoofed = _position(1.04, 1, timestamp: _fixAfter(1000));
+    final fallback = _position(1.00001, 1, timestamp: _fixAfter(1150));
+    gps.add(spoofed);
+    gps.add(fallback);
+    await _flush();
     expect(platform.streamCalls, 1);
+    expect(received, [_position(1, 1), fallback]);
 
     await subscription.cancel();
     await gps.close();
@@ -425,9 +420,9 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
 
     gps.add(_position(2, 2));
-    final recovered = _position(1, 1, timestamp: _fixAfter(1));
+    final recovered = _position(2.00001, 2, timestamp: _fixAfter(1));
     network.add(recovered);
-    gps.add(_position(3, 3));
+    gps.add(_position(2.00002, 2, timestamp: _fixAfter(2)));
     await _flush();
 
     expect(received, [_position(2, 2), recovered]);
@@ -462,6 +457,40 @@ void main() {
 
     await subscription.cancel();
     await gps.close();
+    await network.close();
+  });
+
+  test('a coarse network fix wins over a precise spoofed fallback', () async {
+    final network = _FakeNetworkSource();
+    final fallback = StreamController<Position>.broadcast(sync: true);
+    final service = PreferredLocationService(
+      platform: _FakeLocationPlatform(
+        current: _position(1, 1),
+        stream: fallback.stream,
+      ),
+      networkSource: network,
+      storage: _FakeLocationStorage(),
+      networkStorage: _FakeLocationStorage(),
+      preferAndroidNetwork: true,
+      networkFallbackDelay: grace,
+    );
+    final fixes = <Position>[];
+    final subscription = service.watchCurrentPosition().listen(fixes.add);
+    await _flush();
+    final coarse = _position(1, 1, accuracy: 150);
+    network.add(coarse);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    fallback.add(_position(1.06, 1, accuracy: 2, timestamp: _fixAfter(1)));
+    fallback.add(_position(1, 1, accuracy: 2, timestamp: _fixAfter(2)));
+    await _flush();
+    expect(fixes, [coarse]);
+
+    final recovered = _position(1.00001, 1, timestamp: _fixAfter(3));
+    network.add(recovered);
+    await _flush();
+    expect(fixes, [coarse, recovered]);
+    await subscription.cancel();
+    await fallback.close();
     await network.close();
   });
 

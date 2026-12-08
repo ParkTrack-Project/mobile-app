@@ -211,6 +211,7 @@ class YandexMapController extends ChangeNotifier {
       'latitude': marker.point.latitude,
       'longitude': marker.point.longitude,
       'heading': marker.heading,
+      'lightsEnabled': marker.lightsEnabled,
     });
 
   /// Updates independent visual controls for the Android navigation marker.
