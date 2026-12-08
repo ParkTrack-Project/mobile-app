@@ -537,7 +537,12 @@ class _TrafficStrip extends CustomPainter {
               (1 - travelledFraction) * (1 - run.endRemainingMeters / total));
       paint.color = switch (run.traffic) {
         RouteTraffic.unknown => unknown,
-        RouteTraffic.jam => Color(dark ? 0xffbd7956 : run.traffic.argb),
+        RouteTraffic.free when !dark => const Color(0xff529e0a),
+        RouteTraffic.slow when !dark => const Color(0xffad9000),
+        RouteTraffic.heavy when !dark => const Color(0xffc7430f),
+        RouteTraffic.jam ||
+        RouteTraffic.standstill when !dark => const Color(0xff761b04),
+        RouteTraffic.jam => const Color(0xffbd7956),
         _ => Color(run.traffic.colorFor(dark: dark)),
       };
       canvas.drawRect(Rect.fromLTRB(left, bar.top, right, bar.bottom), paint);

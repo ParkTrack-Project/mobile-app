@@ -105,6 +105,58 @@ void main() {
     expect(find.byIcon(Icons.speed_rounded), findsNothing);
   });
 
+  testWidgets('bottom traffic strip uses a deeper palette in the light theme', (
+    tester,
+  ) async {
+    final route = PreparedRoute(
+      const [
+        Point(latitude: 0, longitude: 0),
+        Point(latitude: 0, longitude: .001),
+        Point(latitude: 0, longitude: .002),
+        Point(latitude: 0, longitude: .003),
+        Point(latitude: 0, longitude: .004),
+      ],
+      traffic: const [
+        RouteTraffic.free,
+        RouteTraffic.slow,
+        RouteTraffic.heavy,
+        RouteTraffic.jam,
+      ],
+    );
+    final data = _navigationData(
+      preparedRoute: route,
+      remainingMeters: route.totalDistance,
+    );
+    final strip = find.descendant(
+      of: find.byType(NavigationBottomBar),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is CustomPaint && widget.size.height == 9,
+      ),
+    );
+    await _pumpOverlay(tester, data);
+    expect(
+      strip,
+      paints
+        ..rect()
+        ..rect(color: const Color(0xff529e0a))
+        ..rect(color: const Color(0xffad9000))
+        ..rect(color: const Color(0xffc7430f))
+        ..rect(color: const Color(0xff761b04)),
+    );
+
+    await _pumpOverlay(tester, data, brightness: Brightness.dark);
+    await tester.pumpAndSettle();
+    expect(
+      strip,
+      paints
+        ..rect()
+        ..rect(color: Color(RouteTraffic.free.argb))
+        ..rect(color: Color(RouteTraffic.slow.argb))
+        ..rect(color: Color(RouteTraffic.heavy.argb))
+        ..rect(color: const Color(0xffbd7956)),
+    );
+  });
+
   testWidgets('close control keeps a full-sized target and confirms stopping', (
     tester,
   ) async {
@@ -180,9 +232,11 @@ NavigationData _navigationData({
   NavTurn? nextTurn,
   bool isOffRoute = false,
   bool isRecalculating = false,
+  PreparedRoute? preparedRoute,
 }) => NavigationData(
   zoneId: 1,
   route: const [],
+  preparedRoute: preparedRoute,
   remainingMeters: remainingMeters,
   remainingSeconds: remainingSeconds,
   speedKmh: speedKmh,
@@ -198,6 +252,7 @@ Future<void> _pumpOverlay(
   NavigationData data, {
   TextScaler textScaler = TextScaler.noScaling,
   VoidCallback? onFinish,
+  Brightness brightness = Brightness.light,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
@@ -206,6 +261,7 @@ Future<void> _pumpOverlay(
         navigationProvider.overrideWith(() => _TestNavigationNotifier(data)),
       ],
       child: MaterialApp(
+        theme: ThemeData(brightness: brightness),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(textScaler: textScaler),
           child: child!,
