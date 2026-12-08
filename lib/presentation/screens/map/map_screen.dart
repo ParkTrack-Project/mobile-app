@@ -4625,7 +4625,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               Positioned(
                 key: const ValueKey('wifi_location_hint'),
                 top: isNavigating ? _navigationHeaderHeight + 17 : 76,
-                right: isNavigating ? 12 : 72,
+                right: 12,
                 child: PointerInterceptor(
                   intercepting: kIsWeb,
                   child: ValueListenableBuilder<LocationReliability>(
