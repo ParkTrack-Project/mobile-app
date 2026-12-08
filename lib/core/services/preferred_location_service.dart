@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../storage/location_storage.dart';
+import 'navigation_trace.dart';
 
 abstract final class LocationAccuracyPolicy {
   static const mapCenter = 300.0;
@@ -31,6 +32,8 @@ abstract final class LocationAccuracyPolicy {
 }
 
 enum LocationReliability { normal, networkUnavailable, suspicious }
+
+typedef LocationInput = ({Position position, bool network, bool gps});
 
 abstract interface class LocationPlatformClient {
   Future<bool> isLocationServiceEnabled();
@@ -154,11 +157,15 @@ class PreferredLocationService {
     LocationPositionStorage? storage,
     LocationPositionStorage? networkStorage,
     bool? preferAndroidNetwork,
+    Stream<LocationInput>? locationInput,
+    DateTime Function()? clock,
     this.networkFallbackDelay = const Duration(seconds: 5),
     this.networkTimeout = const Duration(seconds: 5),
     this.fallbackTimeout = const Duration(seconds: 5),
     this.acquisitionTimeout = LocationAccuracyPolicy.acquisitionTimeout,
   }) : _platform = platform,
+       _locationInput = locationInput,
+       _clock = clock ?? DateTime.now,
        _networkSource = networkSource,
        _storage = storage ?? LocationStorage(),
        _networkStorage =
@@ -175,6 +182,8 @@ class PreferredLocationService {
   static const _logPrefix = '[ParkTrackLocation]';
 
   final LocationPlatformClient _platform;
+  final Stream<LocationInput>? _locationInput;
+  final DateTime Function() _clock;
   final NetworkPositionSource _networkSource;
   final LocationPositionStorage _storage;
   final LocationPositionStorage _networkStorage;
@@ -239,7 +248,7 @@ class PreferredLocationService {
 
     Future<void> start() async {
       try {
-        await _ensureLocationAccess();
+        if (_locationInput == null) await _ensureLocationAccess();
         if (result.isCompleted) return;
         consider(_accepted);
         if (result.isCompleted) return;
@@ -269,6 +278,9 @@ class PreferredLocationService {
   }
 
   Future<Position> getCurrentPosition() async {
+    if (_locationInput != null) {
+      return acquirePosition(maximumAccuracy: LocationAccuracyPolicy.mapCenter);
+    }
     await _ensureLocationAccess();
 
     if (_preferAndroidNetwork) {
@@ -344,6 +356,7 @@ class PreferredLocationService {
   }
 
   Future<Position?> getLastKnownPosition() async {
+    if (_locationInput != null) return _accepted;
     if (_preferAndroidNetwork) {
       try {
         final trustedNetwork = await _networkStorage.read();
@@ -383,6 +396,15 @@ class PreferredLocationService {
 
   Stream<Position> _watchCurrentPosition(Future<void>? previousStop) async* {
     await previousStop;
+    final input = _locationInput;
+    if (input != null) {
+      yield* input
+          .where(
+            (fix) => _accept(fix.position, network: fix.network, gps: fix.gps),
+          )
+          .map((fix) => fix.position);
+      return;
+    }
     await _ensureLocationAccess();
     final settings = _preferAndroidNetwork
         ? AndroidSettings(
@@ -444,7 +466,6 @@ class PreferredLocationService {
               if (cancelled ||
                   !fallbackActive ||
                   generation != fallbackGeneration ||
-                  !_isFreshAndroidFix(position) ||
                   !_accept(
                     position,
                     network: false,
@@ -511,9 +532,11 @@ class PreferredLocationService {
       if (cancelled) return;
       _networkProviderAvailable = update.providerAvailable;
       final position = update.position;
-      if (update.providerAvailable &&
-          _isFreshAndroidFix(position) &&
-          _accept(position!, network: true)) {
+      NavigationTrace.sink?.call('provider', {
+        'source': 'android-network',
+        'available': update.providerAvailable,
+      }, true);
+      if (position != null && _accept(position, network: true)) {
         _debugLog(
           'watch source=network providerAvailable=${update.providerAvailable} '
           'result=${_describe(position)}',
@@ -576,6 +599,9 @@ class PreferredLocationService {
 
   Future<void> _requestLocationAccess() async {
     final serviceEnabled = await _platform.isLocationServiceEnabled();
+    NavigationTrace.sink?.call('location_settings', {
+      'enabled': serviceEnabled,
+    }, false);
     _debugLog('access serviceEnabled=$serviceEnabled');
     if (!serviceEnabled) {
       throw const LocationServiceDisabledException();
@@ -587,6 +613,9 @@ class PreferredLocationService {
       permission = await _platform.requestPermission();
       _debugLog('access requestedPermission=$permission');
     }
+    NavigationTrace.sink?.call('location_permission', {
+      'permission': permission.name,
+    }, false);
     if (permission == LocationPermission.denied ||
         permission == LocationPermission.deniedForever) {
       throw const PermissionDeniedException(null);
@@ -643,15 +672,53 @@ class PreferredLocationService {
       LocationAccuracyPolicy.isRecent(position!, DateTime.now());
 
   bool _accept(Position position, {required bool network, bool gps = false}) {
-    final now = DateTime.now();
-    if (!_isValid(position) ||
-        !LocationAccuracyPolicy.isRecent(position, now) ||
-        (_preferAndroidNetwork && position.isMocked)) {
-      return false;
+    final now = _clock();
+    final trace = NavigationTrace.sink;
+    final source = network
+        ? 'android-network'
+        : gps
+        ? 'android-gps'
+        : kIsWeb
+        ? 'browser'
+        : 'platform-provider-unexposed';
+    trace?.call('raw_location', {
+      'source': source,
+      'measurementMs': position.timestamp.millisecondsSinceEpoch,
+      'receivedMs': now.millisecondsSinceEpoch,
+      'ageMs': now.difference(position.timestamp).inMilliseconds,
+      'latitude': position.latitude,
+      'longitude': position.longitude,
+      'accuracy': position.accuracy,
+      'speed': position.speed,
+      'speedValid': position.speed.isFinite && position.speed >= 0,
+      'speedAccuracy': position.speedAccuracy,
+      'heading': position.heading,
+      'headingAccuracy': position.headingAccuracy,
+      'altitude': position.altitude,
+      'altitudeAccuracy': position.altitudeAccuracy,
+      'mocked': position.isMocked,
+    }, false);
+    bool decide(String reason, {bool accepted = false}) {
+      trace?.call('location_decision', {
+        'source': source,
+        'measurementMs': position.timestamp.millisecondsSinceEpoch,
+        'accepted': accepted,
+        'reason': reason,
+        'reliability': _reliability.value.name,
+      }, false);
+      return accepted;
+    }
+
+    if (!_isValid(position)) return decide('invalid_coordinates_or_accuracy');
+    if (!LocationAccuracyPolicy.isRecent(position, now)) {
+      return decide('measurement_outside_freshness_window');
+    }
+    if (_preferAndroidNetwork && position.isMocked) {
+      return decide('mock_location');
     }
     final previous = network ? _lastNetwork : _accepted;
     if (previous != null && !position.timestamp.isAfter(previous.timestamp)) {
-      return false;
+      return decide('duplicate_or_out_of_order');
     }
     if (previous != null && !_plausible(previous, position)) {
       if (!network) {
@@ -659,16 +726,16 @@ class PreferredLocationService {
         _reliability.value = LocationReliability.suspicious;
       }
       _debugLog('rejected source=${network ? 'network' : 'platform'} jump');
-      return false;
+      return decide('implausible_displacement');
     }
     if (network) {
       _lastNetwork = position;
       _fallbackSuspect = false;
     } else {
       final trusted = _lastNetwork;
-      if (_fallbackSuspect ||
-          (trusted != null && LocationAccuracyPolicy.isRecent(trusted, now))) {
-        return false;
+      if (_fallbackSuspect) return decide('fallback_quarantine');
+      if (trusted != null && LocationAccuracyPolicy.isRecent(trusted, now)) {
+        return decide('preferred_network_fix');
       }
     }
     _accepted = position;
@@ -676,7 +743,7 @@ class PreferredLocationService {
     _reliability.value = _preferAndroidNetwork && !network
         ? LocationReliability.networkUnavailable
         : LocationReliability.normal;
-    return true;
+    return decide('accepted', accepted: true);
   }
 
   bool _plausible(Position previous, Position next) {
