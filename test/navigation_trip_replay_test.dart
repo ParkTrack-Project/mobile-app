@@ -11,6 +11,7 @@ import 'package:mobile/core/services/navigation_trace.dart';
 import 'package:mobile/core/services/preferred_location_service.dart';
 import 'package:mobile/core/services/yandex_web_route.dart';
 import 'package:mobile/core/utils/nav_math.dart';
+import 'package:mobile/core/utils/navigation_lanes.dart';
 import 'package:mobile/presentation/providers/app_providers.dart';
 import 'package:mobile/presentation/providers/navigation_provider.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
@@ -161,6 +162,11 @@ void main() {
             continue;
           }
           final initial = service.recentAcceptedPosition;
+          if (row['reason'] == 'selection') {
+            if (initial != null) notifier.replaceGuidedRoute(route, initial);
+            await tester.pump();
+            continue;
+          }
           final destination = _point(row['destination']) ?? route.points.last;
           await notifier.startNavigation(
             zoneId: row['zoneId'] as int? ?? 0,
@@ -170,6 +176,8 @@ void main() {
             firstUTurnRight: route.firstUTurnRight,
             requestedOrigin: route.requestedOrigin,
             maneuverPositions: route.maneuverPositions,
+            outgoingStreetNames: route.outgoingStreetNames,
+            routeLaneSigns: route.routeLaneSigns,
             totalSeconds: route.durationSeconds,
             totalMeters: route.distanceMeters,
             initialPosition: initial == null
@@ -221,6 +229,32 @@ YandexRoute _recordedRoute(Map<String, dynamic> row) => YandexRoute(
   firstUTurnIndex: row['firstUTurnIndex'] as int?,
   firstUTurnRight: row['firstUTurnRight'] as bool?,
   requestedOrigin: _point(row['requestedOrigin']),
+  outgoingStreetNames: {
+    for (final item in row['streetNames'] as List? ?? const [])
+      if (item case [final num index, final String name])
+        index.toDouble(): name,
+  },
+  routeLaneSigns: [
+    for (final item in row['lanes'] as List? ?? const [])
+      if (item case [final num position, final num maneuver, final List lanes])
+        (
+          position: position.toDouble(),
+          maneuverPosition: maneuver.toDouble(),
+          lanes: [
+            for (final lane in lanes)
+              if (lane case [final List directions, final String use])
+                (
+                  directions: directions
+                      .map(
+                        (direction) =>
+                            LaneDirection.values.byName(direction as String),
+                      )
+                      .toList(),
+                  use: LaneUse.values.byName(use),
+                ),
+          ],
+        ),
+  ],
 );
 
 Point? _point(Object? value) => switch (value) {
