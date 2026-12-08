@@ -4,6 +4,14 @@
 
   const { config, defaultVisualState, visualState, model, markerLength, NavigationMarkerStartup } =
     globalThis.parkTrackMarkerGeometry;
+  const lightsOff = Object.freeze({
+    frontLightIntensity: 0,
+    internalLightIntensity: 0,
+    rearLightLeftIntensity: 0,
+    rearLightRightIntensity: 0,
+    turnSignalLeftIntensity: 0,
+    turnSignalRightIntensity: 0,
+  });
 
   class NavigationMarkerRoll {
     static angleLimit = Math.PI / 30;
@@ -553,9 +561,10 @@
     renderer.canvas.remove();
   }
 
-  function createOverlay(api, map, container, startup, onError) {
+  function createOverlay(api, map, container, startup, onError, lightsEnabled = true) {
     startup ??= new NavigationMarkerStartup();
     const bodyRoll = new NavigationMarkerRoll();
+    let skipStartupLights = !lightsEnabled;
     const { projection } = map;
     const period = 2 * (projection.toWorldCoordinates([90, 0]).x -
       projection.toWorldCoordinates([-90, 0]).x);
@@ -577,6 +586,7 @@
     let destroyed = false;
     let heading = 0, fromHeading = 0, started = -Infinity;
     let visual = defaultVisualState;
+    let unlitVisual = visualState(visual, lightsOff);
     const turnMs = 150;
 
     function displayedHeading(now) {
@@ -656,10 +666,12 @@
         if (!matrix) return;
         const scale = markerLength(zoom) * 2 ** (sampleZoom - zoom) / sampleLength;
         const angle = displayedHeading(now) * Math.PI / 180;
-        mesh.state = startup.apply(now, visual);
+        mesh.state = !lightsEnabled ? unlitVisual
+          : skipStartupLights ? visual : startup.apply(now, visual);
         mesh.displayedBodyRoll = bodyRoll.angle(now);
         coverage.draw(null, width, height, mesh, matrix, 0, 0, scale, angle, 1);
-        if (startup.waitingForVisibility &&
+        if (skipStartupLights) canvas.style.visibility = '';
+        if (!skipStartupLights && startup.waitingForVisibility &&
             bodyIsVisible(matrix, 0, 0, scale, angle, 1, width, height)) {
           canvas.style.visibility = '';
           unlitFrameSubmitted = true;
@@ -667,7 +679,7 @@
           // present the unlit frame. Never start from the drawing callback.
           requestRender();
         }
-        const next = startup.nextVisualChange(now);
+        const next = skipStartupLights ? Infinity : startup.nextVisualChange(now);
         if (now < started + turnMs || next === now || bodyRoll.running(now)) requestRender();
         else if (Number.isFinite(next)) timer = setTimeout(requestRender, Math.max(0, next - now));
       } catch (error) {
@@ -718,6 +730,13 @@
       setVisualState(update) {
         visual = visualState(visual, update);
         if (Number.isFinite(update.bodyRoll)) bodyRoll.retarget(visual.bodyRoll, performance.now());
+        unlitVisual = visualState(visual, lightsOff);
+        requestRender();
+      },
+      setLightsEnabled(enabled) {
+        if (lightsEnabled === enabled) return;
+        lightsEnabled = enabled;
+        skipStartupLights = true;
         requestRender();
       },
       destroy() {

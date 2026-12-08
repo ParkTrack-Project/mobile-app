@@ -12,6 +12,9 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.wifi.WifiManager
+import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -36,6 +39,7 @@ class MainActivity : FlutterActivity() {
     private var lastHeadingEmittedAt = 0L
     private var networkLocationManager: LocationManager? = null
     private var networkLocationListener: LocationListener? = null
+    private var gpsLocationListener: LocationListener? = null
 
     private val headingListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
@@ -64,6 +68,16 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.parktrack.mobile/external_navigation",
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "open") {
+                result.notImplemented()
+            } else {
+                result.success(openExternalNavigation(call.arguments as? String))
+            }
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.parktrack.mobile/mapkit",
@@ -97,6 +111,25 @@ class MainActivity : FlutterActivity() {
                     val wifi = applicationContext.getSystemService(WifiManager::class.java)
                     result.success(wifi?.isWifiEnabled)
                 }
+                "getWifiStatus" -> {
+                    val wifi = applicationContext.getSystemService(WifiManager::class.java)
+                    val connectivity = getSystemService(ConnectivityManager::class.java)
+                    val connected = connectivity?.let { manager ->
+                        @Suppress("DEPRECATION")
+                        manager.allNetworks.any { network ->
+                            manager.getNetworkCapabilities(network)
+                                ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                        }
+                    }
+                    result.success(mapOf(
+                        "enabled" to wifi?.isWifiEnabled,
+                        "connected" to connected,
+                        "precise" to (
+                            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                                PackageManager.PERMISSION_GRANTED
+                            ),
+                    ))
+                }
                 "openWifiSettings" -> {
                     val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         Settings.Panel.ACTION_WIFI
@@ -125,6 +158,19 @@ class MainActivity : FlutterActivity() {
 
             override fun onCancel(arguments: Any?) {
                 stopNetworkLocationUpdates()
+            }
+        })
+
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.parktrack.mobile/gps_location",
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                startGpsLocationUpdates(events)
+            }
+
+            override fun onCancel(arguments: Any?) {
+                stopGpsLocationUpdates()
             }
         })
 
@@ -160,6 +206,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         stopNetworkLocationUpdates()
+        stopGpsLocationUpdates()
         stopHeadingUpdates()
         super.onDestroy()
     }
@@ -169,6 +216,30 @@ class MainActivity : FlutterActivity() {
             PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
+
+    @Suppress("DEPRECATION")
+    private fun openExternalNavigation(value: String?): String {
+        val uri = value?.let(Uri::parse) ?: return "unsupported"
+        val packageName = when (uri.scheme) {
+            "yandexnavi" -> "ru.yandex.yandexnavi"
+            "yandexmaps" -> "ru.yandex.maps"
+            else -> return "unsupported"
+        }
+        try {
+            packageManager.getPackageInfo(packageName, 0)
+        } catch (_: PackageManager.NameNotFoundException) {
+            return "missing"
+        }
+        val intent = Intent(Intent.ACTION_VIEW, uri).setPackage(packageName)
+        return try {
+            startActivity(intent)
+            "opened"
+        } catch (_: android.content.ActivityNotFoundException) {
+            "unsupported"
+        } catch (_: SecurityException) {
+            "failed"
+        }
+    }
 
     @Suppress("DEPRECATION")
     private fun startNetworkLocationUpdates(events: EventChannel.EventSink) {
@@ -267,6 +338,57 @@ class MainActivity : FlutterActivity() {
         }
         networkLocationListener = null
         networkLocationManager = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startGpsLocationUpdates(events: EventChannel.EventSink) {
+        stopGpsLocationUpdates()
+        if (!hasLocationPermission()) {
+            events.error("PERMISSION_DENIED", "Location permission is unavailable", null)
+            return
+        }
+        val manager = getSystemService(LocationManager::class.java)
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                events.success(location.toChannelMap())
+            }
+        }
+        gpsLocationListener = listener
+        val providers = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                add(LocationManager.GPS_PROVIDER)
+            }
+        }
+        for (provider in providers) {
+            try {
+                manager.requestLocationUpdates(
+                    provider,
+                    NETWORK_UPDATE_INTERVAL_MS,
+                    0f,
+                    listener,
+                    Looper.getMainLooper(),
+                )
+            } catch (_: SecurityException) {
+                locationLog("stream unavailable provider=$provider permission")
+            } catch (_: IllegalArgumentException) {
+                locationLog("stream unavailable provider=$provider missing")
+            }
+        }
+    }
+
+    private fun stopGpsLocationUpdates() {
+        val listener = gpsLocationListener ?: return
+        gpsLocationListener = null
+        try {
+            getSystemService(LocationManager::class.java).removeUpdates(listener)
+        } catch (_: SecurityException) {
+            // Permission may have changed since the request was registered.
+        }
     }
 
     private fun stopHeadingUpdates() {
@@ -401,8 +523,7 @@ class MainActivity : FlutterActivity() {
             isFromMockProvider
         }
         val ageMs = System.currentTimeMillis() - time
-        return "lat=${"%.6f".format(latitude)} lon=${"%.6f".format(longitude)} " +
-            "accuracy=${"%.1f".format(accuracy)} timestamp=$time ageMs=$ageMs " +
+        return "accuracy=${"%.1f".format(accuracy)} ageMs=$ageMs " +
             "mocked=$mocked provider=$provider"
     }
 
@@ -430,15 +551,17 @@ class MainActivity : FlutterActivity() {
 
         return mapOf(
             "provider_available" to true,
+            "provider" to provider,
             "latitude" to latitude,
             "longitude" to longitude,
             "timestamp" to time,
+            "elapsed_realtime_ns" to elapsedRealtimeNanos,
             "accuracy" to accuracy.toDouble(),
             "altitude" to altitude,
             "altitude_accuracy" to verticalAccuracy,
-            "heading" to bearing.toDouble(),
+            "heading" to if (hasBearing()) bearing.toDouble() else -1.0,
             "heading_accuracy" to bearingAccuracy,
-            "speed" to speed.toDouble(),
+            "speed" to if (hasSpeed()) speed.toDouble() else -1.0,
             "speed_accuracy" to speedAccuracy,
             "is_mocked" to mocked,
         )
@@ -447,7 +570,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val NETWORK_CACHE_MAX_AGE_MS = 30_000L
         private const val NETWORK_REQUEST_TIMEOUT_MS = 3_500L
-        private const val NETWORK_UPDATE_INTERVAL_MS = 500L
+        private const val NETWORK_UPDATE_INTERVAL_MS = 400L
         private const val NETWORK_UPDATE_MIN_DISTANCE_METERS = 0F
         private const val HEADING_EMIT_INTERVAL_MS = 16L
         private const val MIN_HEADING_CHANGE_DEGREES = 0.25
