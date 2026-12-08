@@ -7,8 +7,7 @@ import 'nav_math.dart';
 class NavigationBodyRoll {
   static const timeout = Duration(milliseconds: 2400);
   static const maxRadians = 6 * math.pi / 180;
-  static const _minimumMovingKmh = 4.0;
-  static const _minimumCourseChange = 3.0;
+  static const _minimumMovingKmh = 3.0;
   static const _minimumIntervalSeconds = .15;
 
   PreparedRoute? _route;
@@ -83,22 +82,25 @@ class NavigationBodyRoll {
     }
     _speed += (speedKmh - _speed) * (1 - math.exp(-elapsed / 1.2));
     final maxProgress = math.max(18.0, 2.5 * _speed / 3.6 * elapsed);
-    if (distance < .7 ||
+    if (distance < .25 ||
         distance > maxProgress ||
-        headingChange.abs() < _minimumCourseChange ||
-        routeChange.abs() < _minimumCourseChange ||
-        headingChange.sign != routeChange.sign) {
+        (headingChange.abs() > 15 &&
+            routeChange.abs() > 3 &&
+            headingChange.sign != routeChange.sign)) {
       _angularVelocity = 0;
       return _roll = 0;
     }
 
-    final confirmedTurn = math.min(headingChange.abs(), routeChange.abs());
-    final angularVelocity = headingChange.sign * confirmedTurn / elapsed;
-    if (_angularVelocity.sign != angularVelocity.sign) _angularVelocity = 0;
+    final angularVelocity = routeChange.abs() < 1.5
+        ? 0.0
+        : routeChange / elapsed;
+    if (angularVelocity != 0 && _angularVelocity.sign != angularVelocity.sign) {
+      _angularVelocity = 0;
+    }
     _angularVelocity +=
         (angularVelocity - _angularVelocity) * (1 - math.exp(-elapsed / .45));
-    final turnRate = (_angularVelocity / 27).clamp(-1.0, 1.0);
-    final speedScale = (_speed / 28).clamp(0.0, 1.0);
+    final turnRate = (_angularVelocity / 18).clamp(-1.0, 1.0);
+    final speedScale = (.55 + _speed / 42).clamp(0.0, 1.0);
     // Scene X points right, and a negative roll lowers the right edge.
     return _roll = -turnRate * speedScale * maxRadians;
   }
