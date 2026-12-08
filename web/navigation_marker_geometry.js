@@ -160,7 +160,7 @@
       const state = {
         ...visual,
         hoverHeight: visual.hoverHeight * height,
-        bodyScale: visual.bodyScale * mix(.91, 1, height),
+        bodyScale: visual.bodyScale * mix(.98, 1, height),
         groundLightScale: visual.groundLightScale * mix(.93, 1, height),
         shadowRadius: visual.shadowRadius * mix(.76, 1, height),
         shadowSoftness: visual.shadowSoftness * mix(.52, 1, height),

@@ -239,7 +239,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
     Map<String, Number> lights = new HashMap<>();
     final float height = flight.heightFraction(now, elapsed);
     lights.put("hoverHeight", visual.hover * height);
-    lights.put("bodyScale", visual.bodyScale * (.91f + .09f * height));
+    lights.put("bodyScale", visual.bodyScale * (.98f + .02f * height));
     lights.put("groundLightScale", visual.groundLightScale * (.93f + .07f * height));
     lights.put("shadowRadius", visual.radius * (.76f + .24f * height));
     lights.put("shadowSoftness", visual.softness * (.52f + .48f * height));
