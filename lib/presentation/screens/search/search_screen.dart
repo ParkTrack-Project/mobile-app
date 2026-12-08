@@ -2,12 +2,17 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import '../../providers/routing_provider.dart';
+import '../../providers/app_providers.dart';
+import '../map/widgets/parking_result_formatter.dart';
 import '../../../core/localization/app_localizations.dart';
 import 'place_search_models.dart';
 import 'place_search_service.dart';
+import 'search_history.dart';
+import '../../widgets/content_skeleton.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key, this.initialQuery});
@@ -42,7 +47,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   void initState() {
     super.initState();
+    _focusNode.addListener(_onFocusChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _focusNode.requestFocus();
       final q = widget.initialQuery ?? ref.read(searchQueryProvider);
       if (q != null && q.isNotEmpty) {
@@ -53,11 +60,26 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     });
   }
 
+  void _onFocusChanged() {
+    if (_controller.text.trim().isEmpty) setState(() {});
+  }
+
+  void _submit(String input) {
+    final query = input.trim();
+    if (query.isEmpty) return;
+    _debounce?.cancel();
+    ref
+        .read(searchHistoryProvider.notifier)
+        .remember(SearchHistoryEntry(query));
+    unawaited(_suggest(query));
+  }
+
   @override
   void dispose() {
     _debounce?.cancel();
     _searchService.dispose();
     _controller.dispose();
+    _focusNode.removeListener(_onFocusChanged);
     _focusNode.dispose();
     super.dispose();
   }
@@ -73,6 +95,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       });
       return;
     }
+    setState(() {});
     _debounce = Timer(
       const Duration(milliseconds: 300),
       () => _suggest(text.trim()),
@@ -158,12 +181,37 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   void _selectDestination(Destination destination) {
+    if (!destination.latitude.isFinite ||
+        !destination.longitude.isFinite ||
+        destination.latitude.abs() > 90 ||
+        destination.longitude.abs() > 180) {
+      setState(() => _loading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ref.read(l10nProvider).pointLookupError)),
+      );
+      return;
+    }
+    final name = destination.name;
+    if (name != null && name.trim().isNotEmpty) {
+      ref
+          .read(searchHistoryProvider.notifier)
+          .remember(
+            SearchHistoryEntry(
+              name,
+              address: destination.address,
+              latitude: destination.latitude,
+              longitude: destination.longitude,
+            ),
+          );
+    }
     ref.read(routingProvider.notifier).reset();
     ref.read(destinationProvider.notifier).state = destination;
     context.pop();
   }
 
   Future<void> _onSuggestionTap(PlaceSuggestion item) async {
+    _debounce?.cancel();
+    final selection = ++_suggestSeq;
     _focusNode.unfocus();
     if (item.latitude != null && item.longitude != null) {
       _selectDestination(
@@ -171,6 +219,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           latitude: item.latitude!,
           longitude: item.longitude!,
           name: item.title,
+          address: item.subtitle,
         ),
       );
       return;
@@ -187,7 +236,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ? _russiaBoundingBox
           : _buildLocalBoundingBox(searchBias);
       final point = await _searchPointByText(item.searchText, bbox);
-      if (!mounted) return;
+      if (!mounted || selection != _suggestSeq) return;
       if (point == null) {
         setState(() => _loading = false);
         ScaffoldMessenger.of(
@@ -200,16 +249,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           latitude: point.latitude,
           longitude: point.longitude,
           name: item.title,
+          address: item.subtitle,
         ),
       );
     } on TimeoutException {
-      if (!mounted) return;
+      if (!mounted || selection != _suggestSeq) return;
       setState(() => _loading = false);
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(s.pointLookupTimeout)));
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || selection != _suggestSeq) return;
       setState(() => _loading = false);
       ScaffoldMessenger.of(
         context,
@@ -217,10 +267,35 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
   }
 
+  void _reopen(SearchHistoryEntry entry) {
+    if (entry.isPlace) {
+      _selectDestination(
+        Destination(
+          latitude: entry.latitude!,
+          longitude: entry.longitude!,
+          name: entry.title,
+          address: entry.address,
+        ),
+      );
+      return;
+    }
+    _controller.value = TextEditingValue(
+      text: entry.title,
+      selection: TextSelection.collapsed(offset: entry.title.length),
+    );
+    ref.read(searchQueryProvider.notifier).state = entry.title;
+    _submit(entry.title);
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(l10nProvider);
     final theme = Theme.of(context);
+    final history = ref.watch(searchHistoryProvider);
+    final showHistory =
+        _focusNode.hasFocus &&
+        _controller.text.trim().isEmpty &&
+        history.isNotEmpty;
     return PointerInterceptor(
       intercepting: kIsWeb,
       child: Scaffold(
@@ -236,9 +311,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             controller: _controller,
             focusNode: _focusNode,
             onChanged: _onChanged,
-            onSubmitted: (text) {
-              if (text.trim().isNotEmpty) _suggest(text.trim());
-            },
+            onSubmitted: _submit,
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
               hintText: s.searchHint,
@@ -252,13 +325,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 icon: const Icon(Icons.close),
                 onPressed: () {
                   _controller.clear();
-                  _debounce?.cancel();
-                  _suggestSeq++;
-                  ref.read(searchQueryProvider.notifier).state = '';
-                  setState(() {
-                    _suggestions = [];
-                    _loading = false;
-                  });
+                  _onChanged('');
+                  _focusNode.requestFocus();
                 },
               ),
           ],
@@ -267,20 +335,113 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             child: Divider(height: 1, color: theme.dividerColor),
           ),
         ),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
+        body: showHistory
+            ? TextFieldTapRegion(
+                child: ListView.builder(
+                  itemCount: history.length + 1,
+                  itemBuilder: (context, index) {
+                    final notifier = ref.read(searchHistoryProvider.notifier);
+                    if (index == 0) {
+                      return ListTile(
+                        title: Text(s.recentSearches),
+                        trailing: IconButton(
+                          tooltip: s.clearSearchHistory,
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () async {
+                            final clear = await showDialog<bool>(
+                              context: context,
+                              builder: (context) => AlertDialog(
+                                title: Text(s.clearSearchHistory),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(context, false),
+                                    child: Text(s.cancel),
+                                  ),
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(context, true),
+                                    child: Text(s.clearSearchHistory),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (!mounted) return;
+                            if (clear == true) notifier.clear();
+                            if (mounted) _focusNode.requestFocus();
+                          },
+                        ),
+                      );
+                    }
+                    final entry = history[index - 1];
+                    return ListTile(
+                      dense: true,
+                      leading: Icon(
+                        entry.isPlace ? Icons.place_outlined : Icons.history,
+                      ),
+                      title: Text(
+                        entry.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: entry.address == null
+                          ? null
+                          : Text(
+                              entry.address!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                      trailing: IconButton(
+                        tooltip: s.removeSearchHistoryEntry,
+                        onPressed: () => notifier.remove(entry.key),
+                        icon: const Icon(Icons.close, size: 20),
+                      ),
+                      onTap: () => _reopen(entry),
+                    );
+                  },
+                ),
+              )
+            : _loading
+            ? ResultsSkeleton(label: s.searching)
             : _suggestions.isEmpty
             ? _EmptyState(hasQuery: _controller.text.isNotEmpty)
             : ListView.builder(
                 itemCount: _suggestions.length,
                 itemBuilder: (_, i) {
                   final item = _suggestions[i];
+                  final origin = ref
+                      .read(preferredLocationServiceProvider)
+                      .recentAcceptedPosition;
+                  final latitude = item.latitude;
+                  final longitude = item.longitude;
+                  final meters =
+                      origin == null ||
+                          latitude == null ||
+                          longitude == null ||
+                          !latitude.isFinite ||
+                          !longitude.isFinite
+                      ? null
+                      : Geolocator.distanceBetween(
+                          origin.latitude,
+                          origin.longitude,
+                          latitude,
+                          longitude,
+                        ).round();
                   return ListTile(
                     leading: Icon(Icons.place_outlined, color: theme.hintColor),
-                    title: Text(item.title),
+                    title: Text(
+                      item.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: meters == null
+                        ? null
+                        : Text(formatParkingDistance(meters, s) ?? ''),
                     subtitle: item.subtitle != null
                         ? Text(
                             item.subtitle!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: theme.hintColor,
                               fontSize: 13,

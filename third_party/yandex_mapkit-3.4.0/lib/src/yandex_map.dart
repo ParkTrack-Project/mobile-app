@@ -2,13 +2,18 @@ part of yandex_mapkit;
 
 /// Geographic pose for ParkTrack's Android navigation overlay.
 class AndroidNavigationMarker extends Equatable {
-  const AndroidNavigationMarker({required this.point, required this.heading});
+  const AndroidNavigationMarker({
+    required this.point,
+    required this.heading,
+    this.lightsEnabled = true,
+  });
 
   final Point point;
   final double heading;
+  final bool lightsEnabled;
 
   @override
-  List<Object> get props => [point, heading];
+  List<Object> get props => [point, heading, lightsEnabled];
 }
 
 /// Android specific settings for [YandexMap].
