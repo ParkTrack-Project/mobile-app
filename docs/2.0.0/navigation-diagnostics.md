@@ -1,8 +1,9 @@
 # Navigation diagnostics
 
-Use the optimized testing APK built with `--dart-define=NAVIGATION_DIAGNOSTICS=true`.
-The same flag exposes Diagnostics on Web. Recording starts only when you tap
-**Start recording**.
+Diagnostics is available by default when you run a debug build from Android
+Studio or with `flutter run`. For an optimized Android or Web testing build,
+pass `--dart-define=NAVIGATION_DIAGNOSTICS=true`. Recording starts only when you
+tap **Start recording**.
 
 Build the field APK with the installed JDK 17, the repository release signing
 configuration, and the pinned Flutter SDK.

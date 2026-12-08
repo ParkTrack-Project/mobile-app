@@ -13,6 +13,7 @@ import 'preferred_location_service.dart';
 
 const navigationDiagnosticsEnabled = bool.fromEnvironment(
   'NAVIGATION_DIAGNOSTICS',
+  defaultValue: kDebugMode,
 );
 
 typedef SavedTrip = ({String id, int bytes, bool complete});
