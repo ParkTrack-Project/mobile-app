@@ -197,7 +197,7 @@ void main() {
     expect(button, contains('ref.read(navigationProvider) != null'));
     expect(button, contains('_resumeNavigationFollow();'));
     expect(camera, contains('nav.currentPosition'));
-    expect(camera, contains('_navigationHeading(nav)'));
+    expect(camera, contains('_visualNavigationHeading(nav)'));
     expect(camera, contains('_webMapController.follow('));
     expect(camera, contains('_mapController?.moveCamera('));
   });

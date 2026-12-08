@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
+import '../../../widgets/content_skeleton.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
@@ -224,17 +225,28 @@ class _CandidatesSheetState extends ConsumerState<CandidatesSheet> {
                       Divider(height: 1, color: colors.outlineVariant),
                       Expanded(
                         child: switch (widget.panelState) {
-                          ParkingResultsPanelState.loading => _PanelMessage(
-                            key: const Key('parking_search_loading'),
-                            icon: const CircularProgressIndicator(),
-                            message: s.searching,
+                          ParkingResultsPanelState.loading => Column(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: Text(
+                                  '${s.searching.replaceFirst(RegExp(r"[.…]+$"), '')}...',
+                                ),
+                              ),
+                              Expanded(
+                                child: ResultsSkeleton(
+                                  key: const Key('parking_search_loading'),
+                                  label: s.searching,
+                                  parking: true,
+                                ),
+                              ),
+                            ],
                           ),
-                          ParkingResultsPanelState.routeBuilding =>
-                            _PanelMessage(
-                              key: const Key('parking_route_building'),
-                              icon: const CircularProgressIndicator(),
-                              message: s.routeBuilding,
-                            ),
+                          ParkingResultsPanelState.routeBuilding => Align(
+                            key: const Key('parking_route_building'),
+                            alignment: Alignment.topCenter,
+                            child: RouteSummarySkeleton(label: s.routeBuilding),
+                          ),
                           ParkingResultsPanelState.error => _PanelMessage(
                             key: const Key('parking_search_error'),
                             icon: Icon(

@@ -8,6 +8,8 @@ import '../../providers/app_version_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/utils/map_traffic_support.dart';
+import '../../widgets/content_skeleton.dart';
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
@@ -40,7 +42,19 @@ class ProfileScreen extends ConsumerWidget {
           children: [
             // --- Account Section ---
             _buildSectionHeader(s.account),
-            if (user != null)
+            if (authState.maybeWhen(loading: () => true, orElse: () => false))
+              const ListTile(
+                leading: SkeletonBlock(width: 40, height: 40),
+                title: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: SkeletonBlock(width: 132, height: 14),
+                ),
+                subtitle: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: SkeletonBlock(width: 172, height: 11),
+                ),
+              )
+            else if (user != null)
               ListTile(
                 leading: const CircleAvatar(child: Icon(Icons.person)),
                 title: Text(user.fullName ?? user.email),
@@ -76,6 +90,18 @@ class ProfileScreen extends ConsumerWidget {
               onTap: () => _showLanguagePicker(context, ref, s),
             ),
 
+            const Divider(),
+
+            ListTile(
+              leading: const Icon(Icons.navigation_outlined),
+              title: Text(s.navigationSettings),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const NavigationSettingsPage(),
+                ),
+              ),
+            ),
             const Divider(),
 
             // --- Information Section ---
@@ -320,6 +346,147 @@ class ProfileScreen extends ConsumerWidget {
             child: Text(s.logout, style: const TextStyle(color: Colors.red)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class NavigationSettingsPage extends ConsumerWidget {
+  const NavigationSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final s = ref.watch(l10nProvider);
+    return PointerInterceptor(
+      intercepting: kIsWeb,
+      child: Scaffold(
+        appBar: AppBar(title: Text(s.navigationSettings)),
+        body: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          children: [
+            SwitchListTile(
+              secondary: const Icon(Icons.traffic_outlined),
+              title: Text(s.trafficOnMap),
+              subtitle: Text(
+                mapTrafficSupported
+                    ? s.trafficOnMapDescription
+                    : s.trafficLayerUnavailable,
+              ),
+              value: mapTrafficSupported && settings.trafficLayerVisible,
+              onChanged: mapTrafficSupported
+                  ? ref.read(settingsProvider.notifier).setTrafficLayerVisible
+                  : null,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s.navigationMarkerAppearance,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final stacked =
+                          constraints.maxWidth <
+                          300 * MediaQuery.textScalerOf(context).scale(1);
+                      final width = stacked
+                          ? constraints.maxWidth
+                          : (constraints.maxWidth - 8) / 2;
+                      return Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final enabled in [true, false])
+                            SizedBox(
+                              width: width,
+                              child: _MarkerOption(
+                                enabled: enabled,
+                                selected:
+                                    enabled == settings.navigationMarkerLights,
+                                label: enabled
+                                    ? s.markerWithLights
+                                    : s.markerWithoutLights,
+                                onTap: () => ref
+                                    .read(settingsProvider.notifier)
+                                    .setNavigationMarkerLights(enabled),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MarkerOption extends StatelessWidget {
+  const _MarkerOption({
+    required this.enabled,
+    required this.selected,
+    required this.label,
+    required this.onTap,
+  });
+
+  final bool enabled;
+  final bool selected;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Semantics(
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      child: Card.outlined(
+        margin: EdgeInsets.zero,
+        color: selected ? colors.primaryContainer : colors.surface,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              children: [
+                Image.asset(
+                  enabled
+                      ? 'assets/navigation_marker_preview_lit.png'
+                      : 'assets/navigation_marker_preview_unlit.png',
+                  height: 80,
+                  excludeFromSemantics: true,
+                ),
+                Row(
+                  children: [
+                    Icon(
+                      selected
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                      size: 20,
+                      color: selected
+                          ? colors.primary
+                          : colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(label, style: theme.textTheme.labelLarge),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -33,6 +33,17 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   private final TextureView mapTexture;
   private final NavigationMarkerModel model;
   private final NavigationMarkerStartup startup;
+  private static final Map<String, Number> LIGHTS_OFF = new HashMap<>();
+  static {
+    LIGHTS_OFF.put("frontLightIntensity", 0);
+    LIGHTS_OFF.put("internalLightIntensity", 0);
+    LIGHTS_OFF.put("rearLightLeftIntensity", 0);
+    LIGHTS_OFF.put("rearLightRightIntensity", 0);
+    LIGHTS_OFF.put("turnSignalLeftIntensity", 0);
+    LIGHTS_OFF.put("turnSignalRightIntensity", 0);
+  }
+  private boolean lightsEnabled = true;
+  private boolean skipStartupLights;
   private final Runnable startupFrame = this::advanceStartup;
   private final ScreenPoint[] anchorHistory = new ScreenPoint[ANCHOR_HISTORY_SIZE];
   private final long[] anchorTimes = new long[ANCHOR_HISTORY_SIZE];
@@ -140,7 +151,8 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
       removeCallbacks(startupFrame);
       lastSubmitted = null;
     } else if (point != null && this.point == null) {
-      startup.begin();
+      skipStartupLights = !lightsEnabled;
+      if (!skipStartupLights) startup.begin();
       updateStartupVisual();
     }
     this.point = point;
@@ -167,6 +179,16 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
     }
   }
 
+  void setLightsEnabled(boolean enabled) {
+    if (lightsEnabled == enabled) return;
+    lightsEnabled = enabled;
+    if (point == null) return;
+    skipStartupLights = true;
+    startup.cancel();
+    removeCallbacks(startupFrame);
+    updateStartupVisual();
+  }
+
   void setPaused(boolean paused) {
     this.paused = paused;
     removeCallbacks(startupFrame);
@@ -175,7 +197,11 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   }
 
   private void updateStartupVisual() {
-    if (startup.complete()) {
+    if (!lightsEnabled) {
+      frameVisual = new NavigationMarkerModel.VisualState(model, visual, LIGHTS_OFF);
+      return;
+    }
+    if (skipStartupLights || startup.complete()) {
       float brake = brakeAt(System.nanoTime());
       frameVisual = brake == visual.brake ? visual : new NavigationMarkerModel.VisualState(
           model, visual, Collections.singletonMap("brakeIntensity", brake));

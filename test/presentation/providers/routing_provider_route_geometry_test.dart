@@ -114,6 +114,7 @@ void main() {
           originLat: 61.78,
           originLon: 34.35,
           selectedZoneId: 7,
+          routePolyline: const [Point(latitude: 61.78, longitude: 34.35)],
           routeGeometryFallback: () async {
             fallbackCalls++;
             return (
