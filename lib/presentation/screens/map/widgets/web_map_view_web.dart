@@ -118,6 +118,8 @@ class WebMapView extends StatefulWidget {
   const WebMapView({
     super.key,
     required this.controller,
+    this.trafficVisible = false,
+    this.navigationMarkerLights = true,
     required this.zones,
     required this.candidateIds,
     this.selectedZoneId,
@@ -138,17 +140,23 @@ class WebMapView extends StatefulWidget {
     this.navigationHeading,
     this.navigationHeadingUp = false,
     this.navigationLines = const [],
+    this.navigationLeadLines = const [],
+    this.navigationFollowing = false,
     this.navigationManeuvers = const [],
     this.navigationMotionPath = const [],
     this.navigationForecastPath = const [],
     this.navigationForecastMs = 0,
     this.navigationFixId,
+    this.navigationCorrectionMs = 280,
+    this.navigationJitterMeters = 0,
     this.onDeviceHeading,
     this.destinationLatitude,
     this.destinationLongitude,
   });
 
   final WebMapController controller;
+  final bool trafficVisible;
+  final bool navigationMarkerLights;
   final List<Zone> zones;
   final Set<int> candidateIds;
   final int? selectedZoneId;
@@ -169,11 +177,15 @@ class WebMapView extends StatefulWidget {
   final double? navigationHeading;
   final bool navigationHeadingUp;
   final List<NavigationRouteLine> navigationLines;
+  final List<NavigationRouteLine> navigationLeadLines;
+  final bool navigationFollowing;
   final List<RouteManeuverArrow> navigationManeuvers;
   final List<Point> navigationMotionPath;
   final List<Point> navigationForecastPath;
   final int navigationForecastMs;
   final int? navigationFixId;
+  final int navigationCorrectionMs;
+  final double navigationJitterMeters;
   final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
   final double? destinationLongitude;
@@ -254,7 +266,8 @@ class _WebMapViewState extends State<WebMapView> {
   }
 
   bool _hasStructuralChanges(WebMapView oldWidget) {
-    return !identical(oldWidget.zones, widget.zones) ||
+    return oldWidget.trafficVisible != widget.trafficVisible ||
+        !identical(oldWidget.zones, widget.zones) ||
         !setEquals(oldWidget.candidateIds, widget.candidateIds) ||
         oldWidget.selectedZoneId != widget.selectedZoneId ||
         oldWidget.activeRouteZoneId != widget.activeRouteZoneId ||
@@ -263,7 +276,8 @@ class _WebMapViewState extends State<WebMapView> {
   }
 
   bool _hasPositionChanges(WebMapView oldWidget) {
-    return oldWidget.userLatitude != widget.userLatitude ||
+    return oldWidget.navigationMarkerLights != widget.navigationMarkerLights ||
+        oldWidget.userLatitude != widget.userLatitude ||
         oldWidget.userLongitude != widget.userLongitude ||
         oldWidget.userHeading != widget.userHeading ||
         oldWidget.userAccuracy != widget.userAccuracy ||
@@ -271,7 +285,9 @@ class _WebMapViewState extends State<WebMapView> {
         oldWidget.navigationLongitude != widget.navigationLongitude ||
         oldWidget.navigationHeading != widget.navigationHeading ||
         oldWidget.navigationHeadingUp != widget.navigationHeadingUp ||
+        oldWidget.navigationFollowing != widget.navigationFollowing ||
         !identical(oldWidget.navigationLines, widget.navigationLines) ||
+        !identical(oldWidget.navigationLeadLines, widget.navigationLeadLines) ||
         !identical(oldWidget.navigationManeuvers, widget.navigationManeuvers) ||
         !identical(
           oldWidget.navigationMotionPath,
@@ -283,6 +299,8 @@ class _WebMapViewState extends State<WebMapView> {
         ) ||
         oldWidget.navigationForecastMs != widget.navigationForecastMs ||
         oldWidget.navigationFixId != widget.navigationFixId ||
+        oldWidget.navigationCorrectionMs != widget.navigationCorrectionMs ||
+        oldWidget.navigationJitterMeters != widget.navigationJitterMeters ||
         oldWidget.destinationLatitude != widget.destinationLatitude ||
         oldWidget.destinationLongitude != widget.destinationLongitude;
   }
@@ -433,10 +451,15 @@ class _WebMapViewState extends State<WebMapView> {
     final state = <String, Object?>{
       'theme': isDark ? 'dark' : 'light',
       'locale': locale,
+      'trafficVisible': widget.trafficVisible,
       'zones': _zoneState(),
       'route': _routeState(),
       'previewLines': _routeLineState(widget.previewLines, dark: isDark),
       'navigationLines': _routeLineState(widget.navigationLines, dark: isDark),
+      'navigationLeadLines': _routeLineState(
+        widget.navigationLeadLines,
+        dark: isDark,
+      ),
       'navigationManeuvers': _maneuverState(isDark),
       'navigationMapStyle': {
         'routeWidth': NavigationMapStyle.routeWidth,
@@ -473,10 +496,14 @@ class _WebMapViewState extends State<WebMapView> {
       oldWidget.navigationManeuvers,
       widget.navigationManeuvers,
     );
-    if (!moved && !linesChanged && !arrowsChanged) return;
+    final leadChanged = !identical(
+      oldWidget.navigationLeadLines,
+      widget.navigationLeadLines,
+    );
+    if (!moved && !linesChanged && !arrowsChanged && !leadChanged) return;
     _lastPositionJson = positionJson;
     _lastStateJson = null;
-    final payload = linesChanged || arrowsChanged
+    final payload = linesChanged || arrowsChanged || leadChanged
         ? jsonEncode({
             if (moved) ...position,
             if (linesChanged)
@@ -485,12 +512,18 @@ class _WebMapViewState extends State<WebMapView> {
                 dark: isDark,
               ),
             if (arrowsChanged) 'navigationManeuvers': _maneuverState(isDark),
+            if (leadChanged)
+              'navigationLeadLines': _routeLineState(
+                widget.navigationLeadLines,
+                dark: isDark,
+              ),
           })
         : positionJson;
     _updateYandexMapPosition(_elementId.toJS, payload.toJS);
   }
 
   Map<String, Object?> _positionState() => {
+    'navigationMarkerLights': widget.navigationMarkerLights,
     'user': widget.userLatitude != null && widget.userLongitude != null
         ? [
             widget.userLatitude,
@@ -520,6 +553,9 @@ class _WebMapViewState extends State<WebMapView> {
     'navigationForecastPath': _mapCoordinates(widget.navigationForecastPath),
     'navigationForecastMs': widget.navigationForecastMs,
     'navigationFixId': widget.navigationFixId,
+    'navigationCorrectionMs': widget.navigationCorrectionMs,
+    'navigationFollowing': widget.navigationFollowing,
+    'navigationJitterMeters': widget.navigationJitterMeters,
     'destination':
         widget.destinationLatitude != null &&
             widget.destinationLongitude != null

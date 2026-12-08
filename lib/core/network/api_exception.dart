@@ -19,6 +19,7 @@ enum AppFailureKind {
   locationServicesDisabled,
   mapLoad,
   routeLoad,
+  routeNoRoad,
   unknown,
 }
 
@@ -48,6 +49,9 @@ class AppFailure implements Exception {
     if (error is ApiException) return error.failure;
     if (error is TimeoutException) {
       return const AppFailure(AppFailureKind.timeout);
+    }
+    if (error is FormatException) {
+      return const AppFailure(AppFailureKind.invalidData);
     }
 
     // Check for network errors (SocketException etc)
@@ -140,6 +144,7 @@ class AppFailure implements Exception {
     AppFailureKind.locationServicesDisabled => strings.locationServicesDisabled,
     AppFailureKind.mapLoad => strings.mapLoadError,
     AppFailureKind.routeLoad => strings.routeLoadError,
+    AppFailureKind.routeNoRoad => strings.routeNoRoad,
     AppFailureKind.unknown => strings.unknownError,
   };
 

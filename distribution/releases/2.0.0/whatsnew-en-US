@@ -1,2 +1,5 @@
 • The navigation panel shows traffic along the remaining route beneath the travel time.
 • The dedicated 2D/3D control was removed. Use a two-finger gesture to tilt the map.
+• Choose a navigation marker with or without lights. The map traffic switch is now in Navigation settings.
+• Navigation has a refreshed exit dialog and fewer positioning warnings during brief interruptions.
+• Recent searches can be cleared from the history header. Search shows loading previews.

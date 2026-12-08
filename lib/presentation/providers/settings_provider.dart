@@ -8,17 +8,29 @@ import '../../core/storage/settings_storage.dart';
 class SettingsState {
   final ThemeMode themeMode;
   final Locale? locale;
+  final bool trafficLayerVisible;
+  final bool navigationMarkerLights;
 
-  SettingsState({required this.themeMode, this.locale});
+  SettingsState({
+    required this.themeMode,
+    this.locale,
+    this.trafficLayerVisible = false,
+    this.navigationMarkerLights = true,
+  });
 
   SettingsState copyWith({
     ThemeMode? themeMode,
     Locale? locale,
     bool clearLocale = false,
+    bool? trafficLayerVisible,
+    bool? navigationMarkerLights,
   }) {
     return SettingsState(
       themeMode: themeMode ?? this.themeMode,
       locale: clearLocale ? null : (locale ?? this.locale),
+      trafficLayerVisible: trafficLayerVisible ?? this.trafficLayerVisible,
+      navigationMarkerLights:
+          navigationMarkerLights ?? this.navigationMarkerLights,
     );
   }
 }
@@ -29,10 +41,63 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
   int _languageGeneration = 0;
   int _themeGeneration = 0;
   Future<void> _pendingThemeSave = Future<void>.value();
+  Future<void> _pendingNavigationSave = Future<void>.value();
+  int _trafficGeneration = 0;
+  int _markerGeneration = 0;
 
   SettingsNotifier(this._storage)
     : super(SettingsState(themeMode: ThemeMode.system)) {
     _loadSettings();
+    _loadNavigationSettings();
+  }
+
+  Future<void> _loadNavigationSettings() async {
+    final trafficGeneration = _trafficGeneration;
+    final markerGeneration = _markerGeneration;
+    try {
+      final values = await Future.wait([
+        _storage.getTrafficLayerVisible(),
+        _storage.getNavigationMarkerLights(),
+      ]);
+      if (!mounted) return;
+      state = state.copyWith(
+        trafficLayerVisible: trafficGeneration == _trafficGeneration
+            ? values[0]
+            : null,
+        navigationMarkerLights: markerGeneration == _markerGeneration
+            ? values[1]
+            : null,
+      );
+    } on PlatformException {
+      // Keep defaults if protected storage is unavailable.
+    } on MissingPluginException {
+      // Keep defaults when no storage plugin is registered.
+    }
+  }
+
+  Future<void> setTrafficLayerVisible(bool visible) {
+    _trafficGeneration++;
+    state = state.copyWith(trafficLayerVisible: visible);
+    return _saveNavigationSetting(
+      () => _storage.saveTrafficLayerVisible(visible),
+    );
+  }
+
+  Future<void> setNavigationMarkerLights(bool enabled) {
+    _markerGeneration++;
+    state = state.copyWith(navigationMarkerLights: enabled);
+    return _saveNavigationSetting(
+      () => _storage.saveNavigationMarkerLights(enabled),
+    );
+  }
+
+  Future<void> _saveNavigationSetting(Future<void> Function() write) {
+    final save = _pendingNavigationSave.then((_) => write());
+    _pendingNavigationSave = save.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return save;
   }
 
   Future<void> _loadSettings() async {
