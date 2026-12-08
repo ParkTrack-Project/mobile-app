@@ -142,7 +142,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   DateTime? _lastFixAt;
   double _speedKmh = 0;
   double _forecastSpeedMps = 0;
-  DateTime _now() => ref.read(navigationClockProvider)();
   CursorForecast? _cursorForecast;
   int? _cursorFixId;
   int? _firstUTurnIndex;
@@ -328,6 +327,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       requestedOrigin: route.requestedOrigin,
       outgoingStreetNames: route.outgoingStreetNames,
       routeLaneSigns: route.routeLaneSigns,
+      change: 'selection',
     );
     _publishPosition(Point(latitude: fix.latitude, longitude: fix.longitude));
     return true;
@@ -344,10 +344,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required List<RouteLaneSign> routeLaneSigns,
     Point? requestedOrigin,
     required List<double> maneuverPositions,
+    String change = 'start',
   }) {
+    final destination = _destination;
     NavigationTrace.sink?.call('route', {
       'operation': 'guidance',
       'status': 'installed',
+      'reason': change,
       'geometry': [
         for (final p in points) [p.latitude, p.longitude],
       ],
@@ -355,6 +358,33 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       'maneuvers': maneuverPositions,
       'duration': seconds,
       'distance': meters,
+      'zoneId': _zoneId,
+      'destination': destination == null
+          ? null
+          : [destination.latitude, destination.longitude],
+      'requestedOrigin': requestedOrigin == null
+          ? null
+          : [requestedOrigin.latitude, requestedOrigin.longitude],
+      'firstUTurnIndex': firstUTurnIndex,
+      'firstUTurnRight': firstUTurnRight,
+      'streetNames': [
+        for (final entry in outgoingStreetNames.entries)
+          [entry.key, entry.value],
+      ],
+      'lanes': [
+        for (final sign in routeLaneSigns)
+          [
+            sign.position,
+            sign.maneuverPosition,
+            [
+              for (final lane in sign.lanes)
+                [
+                  [for (final direction in lane.directions) direction.name],
+                  lane.use.name,
+                ],
+            ],
+          ],
+      ],
     }, false);
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
@@ -694,12 +724,28 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       'offRoute': next.isOffRoute,
       'arrival': next.hasArrived,
       'forecastMps': _forecastSpeedMps,
+      'forecastMs': _cursorForecast?.duration.inMilliseconds,
+      'forecastTarget': _cursorForecast == null
+          ? null
+          : [
+              _cursorForecast!.path.last.latitude,
+              _cursorForecast!.path.last.longitude,
+            ],
+      'stationary': next.movement.stationary,
       'maneuver': next.nextTurn?.direction.name,
       'maneuverMeters': next.nextTurn?.distanceMeters,
       'signal': next.maneuverSignal?.side,
       'brakes': next.brakeLightIntensity,
       'headlights': next.headlightReach,
       'lanes': next.laneGuidance.length,
+      'laneStatus': next.laneGuidance.isNotEmpty
+          ? 'visible'
+          : _routeLaneSigns.isEmpty
+          ? 'provider_data_unavailable'
+          : !_snapped || next.locationUncertain
+          ? 'match_unreliable'
+          : 'no_matching_upcoming_sign',
+      'speedLimitStatus': 'provider_units_unverified',
     }, false);
   }
 
@@ -730,7 +776,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         debugPrint(
           '[ParkTrackRoute] reroute start trigger=off_route source=$source '
           'accuracyM=${_positionAccuracy.round()} '
-          'ageMs=${fix == null ? null : DateTime.now().difference(fix).inMilliseconds}',
+          'ageMs=${fix == null ? null : _now().difference(fix).inMilliseconds}',
         );
       }
       final request =
@@ -741,9 +787,21 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       ).timeout(const Duration(seconds: 16));
       if (generation != _navigationGeneration ||
           locationRevision != _locationRevision) {
+        NavigationTrace.sink?.call('route', {
+          'operation': 'reroute',
+          'status': 'ignored',
+          'reason': 'obsolete_request',
+        }, false);
         return;
       }
-      if (state?.isOffRoute != true) return;
+      if (state?.isOffRoute != true) {
+        NavigationTrace.sink?.call('route', {
+          'operation': 'reroute',
+          'status': 'ignored',
+          'reason': 'back_on_route',
+        }, false);
+        return;
+      }
       if (route == null || !PreparedRoute(route.points).isValid) {
         throw const FormatException('Invalid reroute geometry');
       }
@@ -758,6 +816,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         routeLaneSigns: route.routeLaneSigns,
         requestedOrigin: route.requestedOrigin,
         maneuverPositions: route.maneuverPositions,
+        change: 'reroute',
       );
       if (kIsWeb) {
         debugPrint(

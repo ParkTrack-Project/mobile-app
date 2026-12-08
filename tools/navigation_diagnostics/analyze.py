@@ -103,6 +103,10 @@ def report(path):
         for a, b in camera)
     print(f'Camera discontinuity candidates: {camera_jumps}')
     print(f'Route events: {dict(Counter((r.get("operation"), r.get("status"), r.get("failure")) for r in events["route"]))}')
+    for field in ('laneStatus', 'speedLimitStatus'):
+        decisions = Counter(row[field] for row in nav if row.get(field) is not None)
+        if decisions:
+            print(f'{field}: {dict(decisions)}')
     print(f'Maneuver samples within 100 m: {sum(0 <= (r.get("maneuverMeters") or -1) <= 100 for r in nav)}. '
           f'Signal samples: {sum(bool(r.get("signal")) for r in nav)}. '
           f'Brake samples: {sum((r.get("brakes") or 0) > 0 for r in nav)}. '
