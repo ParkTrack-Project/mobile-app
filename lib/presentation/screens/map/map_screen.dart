@@ -27,6 +27,7 @@ import '../../providers/app_providers.dart';
 import '../../providers/parking_search_provider.dart';
 import '../../providers/routing_provider.dart';
 import '../../providers/navigation_provider.dart';
+import '../profile/navigation_diagnostics_screen.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/time_selector_provider.dart';
 import '../../../core/theme/app_colors.dart';
@@ -263,6 +264,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Position? _userPosition;
   Point? _displayedUserPoint;
   AnimationController? _userLocationAnimation;
+  int _displayedLocationRecoveryRevision = 0;
   Point? _userLocationAnimationStart;
   Point? _userLocationAnimationEnd;
   UserLocationFreshness _userLocationFreshness = UserLocationFreshness.stale;
@@ -821,6 +823,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }) {
     if (!mounted) return;
     if (!_shouldApplyUserPosition(position, freshness: freshness)) return;
+    final service = ref.read(preferredLocationServiceProvider);
+    final recovered =
+        service.isAccepted(position) &&
+        _displayedLocationRecoveryRevision != service.recoveryRevision;
+    if (recovered) {
+      _displayedLocationRecoveryRevision = service.recoveryRevision;
+      _userLocationAnimation?.dispose();
+      _userLocationAnimation = null;
+      _userLocationAnimationStart = null;
+      _userLocationAnimationEnd = null;
+    }
     _userLocationStaleTimer?.cancel();
     final point = Point(
       latitude: position.latitude,
@@ -843,12 +856,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (isNavigating) {
       _displayedUserPoint = point;
     } else {
-      final moveWebMarker = kIsWeb && _displayedUserPoint != point;
-      if (moveWebMarker) _displayedUserPoint = point;
-      if (appearanceChanged || moveWebMarker) setState(() {});
-      if (!kIsWeb) {
+      final moveMarker = (kIsWeb || recovered) && _displayedUserPoint != point;
+      if (moveMarker) _displayedUserPoint = point;
+      if (appearanceChanged || moveMarker) setState(() {});
+      if (!kIsWeb && !recovered) {
         _animateDisplayedUserPoint(point);
-      } else if (moveWebMarker) {
+      } else if (moveMarker) {
         unawaited(_syncFollowingCamera(target: point, durationSeconds: 0));
       }
     }
@@ -2132,13 +2145,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
     required VoidCallback onRetry,
   }) async {
     try {
-      final pos = await ref
-          .read(preferredLocationServiceProvider)
-          .acquirePosition(
-            maximumAccuracy: maximumAccuracy,
-            current: _userPosition,
-          );
+      final service = ref.read(preferredLocationServiceProvider);
+      final pos = await service.acquirePosition(
+        maximumAccuracy: maximumAccuracy,
+        current: _userPosition,
+      );
       if (!mounted) return null;
+      if (service.quarantinedReference) return null;
       _applyUserPosition(
         pos,
         freshness: isUserPositionFresh(pos, DateTime.now())
@@ -2148,6 +2161,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       _startLocationTracking();
       final latest = _userPosition;
       return latest != null &&
+              service.isAccepted(latest) &&
               latest.timestamp.isAfter(pos.timestamp) &&
               latest.accuracy <= maximumAccuracy &&
               LocationAccuracyPolicy.isRecent(latest, DateTime.now())
@@ -4415,6 +4429,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
+                              const NavigationRecordingIndicator(),
                               AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 180),
                                 child: _showCompass

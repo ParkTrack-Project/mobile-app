@@ -353,10 +353,10 @@ class MainActivity : FlutterActivity() {
         if (
             providerEnabled &&
             cached != null &&
-            abs(System.currentTimeMillis() - cached.time) <= NETWORK_CACHE_MAX_AGE_MS
+            cached.elapsedAgeMs() in 0..NETWORK_CACHE_MAX_AGE_MS
         ) {
             locationLog("stream source=network-cache result=${cached.describeForLog()}")
-            events.success(cached.toChannelMap())
+            events.success(cached.toChannelMap(cached = true))
         }
 
         val listener = object : LocationListener {
@@ -536,10 +536,10 @@ class MainActivity : FlutterActivity() {
         }
         if (
             cached != null &&
-            abs(System.currentTimeMillis() - cached.time) <= NETWORK_CACHE_MAX_AGE_MS
+            cached.elapsedAgeMs() in 0..NETWORK_CACHE_MAX_AGE_MS
         ) {
             locationLog("oneShot source=network-cache result=${cached.describeForLog()}")
-            result.success(cached.toChannelMap())
+            result.success(cached.toChannelMap(cached = true))
             return
         }
 
@@ -601,7 +601,10 @@ class MainActivity : FlutterActivity() {
             "mocked=$mocked provider=$provider"
     }
 
-    private fun Location.toChannelMap(): Map<String, Any?> {
+    private fun Location.elapsedAgeMs(): Long =
+        (SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos) / 1_000_000L
+
+    private fun Location.toChannelMap(cached: Boolean = false): Map<String, Any?> {
         val verticalAccuracy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             verticalAccuracyMeters.toDouble()
         } else {
@@ -630,6 +633,9 @@ class MainActivity : FlutterActivity() {
             "longitude" to longitude,
             "timestamp" to time,
             "elapsed_realtime_ns" to elapsedRealtimeNanos,
+            "received_elapsed_realtime_ns" to SystemClock.elapsedRealtimeNanos(),
+            "received_wall_time_ms" to System.currentTimeMillis(),
+            "cached" to cached,
             "accuracy" to accuracy.toDouble(),
             "altitude" to altitude,
             "altitude_accuracy" to verticalAccuracy,

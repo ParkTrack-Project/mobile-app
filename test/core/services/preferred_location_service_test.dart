@@ -3,11 +3,101 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:mobile/core/services/navigation_trace.dart';
 import 'package:mobile/core/services/preferred_location_service.dart';
 import 'package:mobile/core/storage/location_storage.dart';
 
 void main() {
   const grace = Duration(milliseconds: 40);
+
+  test(
+    'isolates correlated GNSS and confirms delayed network across fallback updates',
+    () async {
+      final epoch = DateTime.utc(2025);
+      var now = epoch;
+      final input = StreamController<LocationInput>();
+      final service = PreferredLocationService(
+        preferAndroidNetwork: true,
+        locationInput: input.stream,
+        clock: () => now,
+        initialAcceptedPosition: _position(1, 1, timestamp: epoch),
+        initialAcceptedSource: 'android-fused',
+      );
+      final accepted = <Position>[];
+      final decisions = <String>[];
+      NavigationTrace.sink = (event, fields, _) {
+        if (event == 'location_decision') {
+          decisions.add(fields['reason'] as String);
+        }
+      };
+      final subscription = service.watchCurrentPosition().listen(accepted.add);
+      addTearDown(() async {
+        NavigationTrace.sink = null;
+        await subscription.cancel();
+        await input.close();
+      });
+      Future<void> send(
+        String provider,
+        int received,
+        int measured,
+        double latitude, {
+        int wallOffset = 0,
+        int deviceClockShift = 0,
+      }) async {
+        now = epoch.add(Duration(milliseconds: received + deviceClockShift));
+        final fix = AndroidProviderPosition({
+          ..._position(
+            latitude,
+            1,
+            accuracy: 58,
+            timestamp: epoch.add(
+              Duration(milliseconds: measured + wallOffset + deviceClockShift),
+            ),
+          ).toJson(),
+          'provider': provider,
+          'elapsed_realtime_ns': (100000 + measured) * 1000000,
+          'received_elapsed_realtime_ns': (100000 + received) * 1000000,
+          'received_wall_time_ms': now.millisecondsSinceEpoch,
+        });
+        input.add((
+          source: 'android-$provider',
+          position: fix,
+          available: null,
+        ));
+        await _flush();
+      }
+
+      await send('gps', 1000, 1000, 1, wallOffset: 276000);
+      await send('fused', 1010, 1000, 1.0002);
+      expect(accepted, isEmpty);
+      expect(service.recentAcceptedPosition, isNull);
+      await send('network', 3500, 1500, 1.09);
+      // Independent Fused is eligible, and cannot erase the network candidate.
+      await send('fused', 3600, 3600, 1.0003);
+      expect(accepted.single.latitude, 1.0003);
+      await send('network', 3700, 1500, 1.09);
+      await send('network', 3900, 500, 1.09);
+      expect(accepted.length, 1);
+      await send('network', 5000, 3000, 1.09001);
+      expect(accepted.last.latitude, 1.09001);
+      expect(service.recoveryRevision, 1);
+      await send('fused', 5100, 5100, 1.0004);
+      expect(accepted.length, 2);
+      expect(
+        decisions,
+        containsAll([
+          'correlated_gnss_anomaly',
+          'duplicate_or_out_of_order',
+          'recovered_from_previous_reference',
+          'contradicted_by_confirmed_network',
+        ]),
+      );
+      // A real clock step with a plausible independent fix keeps boot ordering.
+      await send('fused', 6500, 6500, 1.09002, deviceClockShift: -60000);
+      expect(accepted.last.latitude, 1.09002);
+      expect(decisions.last, 'accepted_after_wall_clock_change');
+    },
+  );
 
   test('accepts the same coarse fix for parking and navigation', () async {
     final coarse = _position(1, 2, accuracy: 150, timestamp: DateTime.now());

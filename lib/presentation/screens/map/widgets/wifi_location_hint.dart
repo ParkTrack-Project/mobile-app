@@ -47,6 +47,8 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
   Timer? _policyClock;
   Map<String, bool?>? _wifi;
   LocationWarning? _warning;
+  LocationWarning? _presentedWarning;
+  LocationWarning? _userDismissed;
   bool _checking = false;
 
   @override
@@ -68,57 +70,68 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
     suspicious: widget.suspicious,
     networkDegraded: widget.networkDegraded,
     wifiEnabled: _wifi?['enabled'],
+    precise: _wifi?['precise'],
     accuracy: widget.accuracy,
     servicesDisabled: widget.servicesDisabled,
   );
 
   void _update() {
     final warning = _evaluate();
-    if (warning != _warning) {
-      final previous = _warning;
-      setState(() => _warning = warning);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || NavigationTrace.sink == null) return;
-        final strings = ref.read(l10nProvider);
-        String text(LocationWarning value) => switch (value) {
-          LocationWarning.wifiDisabled => strings.wifiLocationHint,
-          LocationWarning.lowAccuracy ||
-          LocationWarning.networkDegraded => strings.preciseLocationRecommended,
-          LocationWarning.locationLost => strings.degradedPosition,
-          LocationWarning.suspicious => strings.unreliablePosition,
-          LocationWarning.permissionDenied => strings.locationPermissionDenied,
-          LocationWarning.servicesDisabled => strings.locationServicesDisabled,
-        };
-        if (previous != null) {
-          NavigationTrace.sink?.call('user_message', {
-            'id': 'location_warning.${previous.name}',
-            'phase': 'dismissed',
-            'text': text(previous),
-            'type': 'banner',
-            'severity': previous == LocationWarning.suspicious
-                ? 'warning'
-                : 'info',
-            'automatic': true,
-          }, false);
-        }
-        if (warning != null) {
-          NavigationTrace.sink?.call('user_message', {
-            'id': 'location_warning.${warning.name}',
-            'phase': 'shown',
-            'text': text(warning),
-            'type': 'banner',
-            'severity': warning == LocationWarning.suspicious
-                ? 'warning'
-                : 'info',
-            'trigger': 'location_warning_policy',
-            'automatic': true,
-            'actions': [
-              if (warning == LocationWarning.wifiDisabled) 'settings',
-            ],
-          }, false);
-        }
-      });
-    }
+    if (warning != _warning) setState(() => _warning = warning);
+  }
+
+  void _tracePresentation(LocationWarning? warning) {
+    final previous = _presentedWarning;
+    if (warning == previous) return;
+    _presentedWarning = warning;
+    final userDismissed = _userDismissed;
+    _userDismissed = null;
+    final trace = NavigationTrace.sink;
+    if (trace == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || NavigationTrace.sink != trace) return;
+      final s = ref.read(l10nProvider);
+      for (final (value, phase) in [
+        (previous, 'dismissed'),
+        (warning, 'shown'),
+      ]) {
+        if (value == null) continue;
+        final icon =
+            value == LocationWarning.locationLost ||
+            value == LocationWarning.suspicious;
+        trace('user_message', {
+          'id': 'location_warning.${value.name}',
+          'phase': phase,
+          'text': switch (value) {
+            LocationWarning.wifiDisabled => s.wifiLocationHint,
+            LocationWarning.lowAccuracy ||
+            LocationWarning.networkDegraded => s.preciseLocationRecommended,
+            LocationWarning.locationLost ||
+            LocationWarning.suspicious => s.degradedPosition,
+            LocationWarning.permissionDenied => s.locationPermissionDenied,
+            LocationWarning.servicesDisabled => s.locationServicesDisabled,
+          },
+          'type': icon ? 'icon' : 'banner',
+          'severity': icon ? 'warning' : 'info',
+          'trigger': switch (value) {
+            LocationWarning.wifiDisabled =>
+              widget.suspicious
+                  ? 'wifi_disabled_suspicious_location'
+                  : widget.networkDegraded
+                  ? 'wifi_disabled_network_degraded'
+                  : 'wifi_disabled_low_accuracy',
+            LocationWarning.lowAccuracy ||
+            LocationWarning.networkDegraded => 'precise_permission_restricted',
+            _ => 'location_warning_policy',
+          },
+          'automatic': phase != 'dismissed' || userDismissed != value,
+          if (phase == 'dismissed' && userDismissed == value)
+            'selectedAction': 'dismiss',
+          if (value == LocationWarning.wifiDisabled)
+            'actions': ['wifi_settings', 'dismiss'],
+        }, false);
+      }
+    });
   }
 
   @override
@@ -181,8 +194,16 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
 
   @override
   Widget build(BuildContext context) {
-    final warning = _warning;
-    if (!widget.visible || warning == null) return const SizedBox.shrink();
+    final warning = switch (_warning) {
+      _ when !widget.visible => null,
+      LocationWarning.wifiDisabled when _wifi?['enabled'] != false => null,
+      LocationWarning.lowAccuracy ||
+      LocationWarning.networkDegraded when _wifi?['precise'] != false => null,
+      LocationWarning.suspicious when widget.hasUsableFix => null,
+      final value => value,
+    };
+    _tracePresentation(warning);
+    if (warning == null) return const SizedBox.shrink();
     final s = ref.watch(l10nProvider);
     final theme = Theme.of(context);
     final showWifi = warning == LocationWarning.wifiDisabled;
@@ -200,16 +221,10 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
         ),
       );
     }
-    if (warning == LocationWarning.suspicious) return const SizedBox.shrink();
     final showPrecise =
         (warning == LocationWarning.lowAccuracy ||
             warning == LocationWarning.networkDegraded) &&
         _wifi?['precise'] == false;
-    if (!showPrecise &&
-        (warning == LocationWarning.lowAccuracy ||
-            warning == LocationWarning.networkDegraded)) {
-      return const SizedBox.shrink();
-    }
     final text = switch (warning) {
       LocationWarning.lowAccuracy ||
       LocationWarning.networkDegraded => s.preciseLocationRecommended,
@@ -242,12 +257,21 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
             Flexible(child: Text(text, style: theme.textTheme.bodySmall)),
             if (openSettings != null)
               IconButton(
-                onPressed: openSettings,
+                onPressed: () {
+                  NavigationTrace.sink?.call('interaction', {
+                    'id': 'location_warning_settings_opened',
+                    'screen': 'map',
+                    'action': showWifi ? 'wifi_settings' : 'location_settings',
+                    'value': warning.name,
+                  }, false);
+                  openSettings();
+                },
                 tooltip: showWifi ? s.enableWifi : s.settings,
                 icon: const Icon(Icons.settings_outlined, size: 18),
               ),
             IconButton(
               onPressed: () {
+                _userDismissed = warning;
                 _policy.dismiss(warning, DateTime.now());
                 NavigationTrace.sink?.call('interaction', {
                   'id': 'warning_dismissed',

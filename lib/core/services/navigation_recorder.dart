@@ -43,6 +43,8 @@ class NavigationRecorder extends ChangeNotifier {
   int _sequence = 0;
   int _consistentRejectionStreak = 0;
   bool _writingAnomaly = false;
+  final _locationAnomalies = <String>{};
+  int _networkCandidateResets = 0;
   double? _lastConfirmedMeters;
   int? _lastNavigationAt;
   double? _lastVisualLatitude;
@@ -152,6 +154,8 @@ class NavigationRecorder extends ChangeNotifier {
       _acceptedAt = null;
       _consistentRejectionStreak = 0;
       _writingAnomaly = false;
+      _locationAnomalies.clear();
+      _networkCandidateResets = 0;
       _lastConfirmedMeters = null;
       _lastNavigationAt = null;
       _lastVisualLatitude = null;
@@ -207,6 +211,36 @@ class NavigationRecorder extends ChangeNotifier {
     if (!recording || allowed == null) return;
     final now = _clock.elapsedMicroseconds;
     final source = fields['source'];
+    final reason = fields['reason'];
+    if (event == 'location_decision' &&
+        (reason == 'correlated_gnss_anomaly' ||
+            reason == 'wall_clock_measurement_anomaly') &&
+        _locationAnomalies.add(reason as String)) {
+      _anomaly(reason, 'Android measurements disagree about their wall time', {
+        'source': source,
+        'wallOffsetMs': fields['wallOffsetMs'],
+        'correlatedId': fields['correlatedId'],
+      });
+    } else if (event == 'location_recovery' &&
+        reason == 'independent_network_confirmed') {
+      _anomaly(
+        'persistent_source_disagreement',
+        'Repeated network observations contradict the previous reference',
+        {
+          'disagreementMeters': fields['disagreementMeters'],
+          'confirmations': fields['candidateCount'],
+        },
+      );
+    } else if (event == 'location_recovery' &&
+        fields['reset'] == true &&
+        reason != 'recovery_confirmed' &&
+        ++_networkCandidateResets == 3) {
+      _anomaly(
+        'repeated_recovery_resets',
+        'Network evidence has repeatedly reset',
+        {'reason': reason, 'count': _networkCandidateResets},
+      );
+    }
     switch (event) {
       case 'raw_location' when source is String:
         _latestRaw = fields;
@@ -240,6 +274,20 @@ class NavigationRecorder extends ChangeNotifier {
         _providers[source] = fields['available'] == true;
       case 'navigation':
         _navigation = fields;
+        final speed = fields['speedKmh'];
+        if (speed is num &&
+            (speed > 180 || (fields['stationary'] == true && speed > 5)) &&
+            _locationAnomalies.add('movement_speed_conflict')) {
+          _anomaly(
+            'movement_speed_conflict',
+            'Speed or stationary state needs review',
+            {
+              'speedKmh': speed,
+              'stationary': fields['stationary'],
+              'source': _latestAccepted?['source'],
+            },
+          );
+        }
         final confirmed = fields['confirmedMeters'];
         if (confirmed is num && _lastConfirmedMeters != null) {
           final elapsedMs = _lastNavigationAt == null
@@ -544,6 +592,10 @@ const _eventFields = <String, Set<String>>{
     'altitudeAccuracy',
     'mocked',
     'elapsedRealtimeNs',
+    'receivedElapsedRealtimeNs',
+    'monotonicAgeMs',
+    'wallOffsetMs',
+    'cached',
   },
   'location_decision': {
     'source',
@@ -555,6 +607,8 @@ const _eventFields = <String, Set<String>>{
     'accuracy',
     'freshnessLimitMs',
     'comparisonWindowMs',
+    'wallOffsetMs',
+    'correlatedId',
   },
   'location_state': {
     'location',
@@ -571,6 +625,8 @@ const _eventFields = <String, Set<String>>{
     'requiredCount',
     'hasIndependentNetwork',
     'durationMs',
+    'disagreementMeters',
+    'reset',
     'reason',
   },
   'location_settings': {

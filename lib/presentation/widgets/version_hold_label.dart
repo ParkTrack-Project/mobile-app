@@ -23,7 +23,7 @@ class _VersionHoldLabelState extends State<VersionHoldLabel> {
     _timer?.cancel();
     _down = event.position;
     setState(() => _pressed = true);
-    _timer = Timer(const Duration(seconds: 2), () {
+    _timer = Timer(const Duration(seconds: 3), () {
       if (!mounted || !_pressed) return;
       HapticFeedback.mediumImpact();
       widget.onActivated();

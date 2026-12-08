@@ -76,7 +76,7 @@ void main() {
     expect(find.byType(NavigationSettingsPage), findsOneWidget);
   });
 
-  testWidgets('opens diagnostics after two uninterrupted seconds', (
+  testWidgets('opens diagnostics after three uninterrupted seconds', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(800, 1200));
@@ -98,20 +98,20 @@ void main() {
     expect(find.byType(NavigationDiagnosticsScreen), findsNothing);
 
     final early = await tester.startGesture(tester.getCenter(version));
-    await tester.pump(const Duration(milliseconds: 1999));
+    await tester.pump(const Duration(milliseconds: 2999));
     await early.up();
     await tester.pumpAndSettle();
     expect(find.byType(NavigationDiagnosticsScreen), findsNothing);
 
     final scroll = await tester.startGesture(tester.getCenter(version));
     await scroll.moveBy(const Offset(0, -30));
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 3));
     expect(find.byType(NavigationDiagnosticsScreen), findsNothing);
     await scroll.up();
     await tester.ensureVisible(version);
 
     final hold = await tester.startGesture(tester.getCenter(version));
-    await tester.pump(const Duration(milliseconds: 1999));
+    await tester.pump(const Duration(milliseconds: 2999));
     expect(find.byType(NavigationDiagnosticsScreen), findsNothing);
     await tester.pump(const Duration(milliseconds: 1));
     await tester.pump(const Duration(milliseconds: 400));

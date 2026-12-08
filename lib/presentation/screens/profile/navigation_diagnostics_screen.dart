@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -301,57 +303,59 @@ class _NavigationDiagnosticsScreenState
   String _bytes(int bytes) => '${(bytes / 1024).toStringAsFixed(1)} KiB';
 }
 
-class NavigationRecordingIndicator extends StatelessWidget {
+class NavigationRecordingIndicator extends StatefulWidget {
   const NavigationRecordingIndicator({super.key});
 
   @override
+  State<NavigationRecordingIndicator> createState() =>
+      _NavigationRecordingIndicatorState();
+}
+
+class _NavigationRecordingIndicatorState
+    extends State<NavigationRecordingIndicator> {
+  final _recorder = NavigationRecorder.instance;
+  Timer? _confirmation;
+  bool _saved = false;
+
+  @override
+  void dispose() {
+    _confirmation?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: NavigationRecorder.instance,
-    builder: (context, _) => NavigationRecorder.instance.recording
-        ? Positioned(
-            top: MediaQuery.paddingOf(context).top + 5,
-            right: 6,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Semantics(
-                  label: Localizations.localeOf(context).languageCode == 'ru'
-                      ? 'Идёт запись поездки'
-                      : 'Recording trip',
-                  child: const Icon(
-                    Icons.fiber_manual_record,
-                    size: 12,
-                    color: Colors.red,
-                  ),
-                ),
-                IconButton(
-                  tooltip: Localizations.localeOf(context).languageCode == 'ru'
-                      ? 'Отметить проблему'
-                      : 'Bookmark diagnostic moment',
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 32,
-                    height: 32,
-                  ),
-                  icon: const Icon(Icons.bookmark_add_outlined, size: 18),
-                  onPressed: () {
-                    NavigationRecorder.instance.bookmark();
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                      SnackBar(
-                        duration: const Duration(milliseconds: 900),
-                        content: Text(
-                          Localizations.localeOf(context).languageCode == 'ru'
-                              ? 'Момент отмечен'
-                              : 'Moment bookmarked',
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ],
+    listenable: _recorder,
+    builder: (context, _) {
+      if (!_recorder.recording) return const SizedBox.shrink();
+      final ru = Localizations.localeOf(context).languageCode == 'ru';
+      return Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: Material(
+          shape: const CircleBorder(),
+          color: Theme.of(context).colorScheme.surface,
+          child: IconButton(
+            tooltip: _saved
+                ? (ru ? 'Момент отмечен' : 'Moment bookmarked')
+                : (ru
+                      ? 'Идёт запись · Отметить момент'
+                      : 'Recording · Bookmark moment'),
+            icon: Icon(
+              _saved ? Icons.check : Icons.bookmark_add_outlined,
+              size: 19,
+              color: _saved ? null : Colors.red,
             ),
-          )
-        : const SizedBox.shrink(),
+            onPressed: () {
+              _recorder.bookmark();
+              _confirmation?.cancel();
+              setState(() => _saved = true);
+              _confirmation = Timer(const Duration(milliseconds: 900), () {
+                if (mounted) setState(() => _saved = false);
+              });
+            },
+          ),
+        ),
+      );
+    },
   );
 }
