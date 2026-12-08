@@ -39,6 +39,7 @@ class MainActivity : FlutterActivity() {
     private var networkLocationManager: LocationManager? = null
     private var networkLocationListener: LocationListener? = null
     private var gpsLocationListener: LocationListener? = null
+    private var diagnosticExport: Pair<ByteArray, MethodChannel.Result>? = null
 
     private val headingListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
@@ -67,6 +68,54 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.parktrack.mobile/diagnostics",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "environment" -> {
+                    val location = getSystemService(LocationManager::class.java)
+                    val wifi = applicationContext.getSystemService(WifiManager::class.java)
+                    result.success(mapOf(
+                        "deviceModel" to Build.MODEL,
+                        "osVersion" to Build.VERSION.RELEASE,
+                        "apiLevel" to Build.VERSION.SDK_INT,
+                        "wifiEnabled" to wifi?.isWifiEnabled,
+                        "gpsEnabled" to runCatching {
+                            location?.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                        }.getOrNull(),
+                        "networkEnabled" to runCatching {
+                            location?.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+                        }.getOrNull(),
+                        "precise" to (
+                            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                                PackageManager.PERMISSION_GRANTED
+                            ),
+                    ))
+                }
+                "save" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    if (bytes == null || diagnosticExport != null) {
+                        result.error("EXPORT_BUSY", "A file export is already open", null)
+                    } else {
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_TITLE, call.argument<String>("name"))
+                        }
+                        try {
+                            diagnosticExport = bytes to result
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, DIAGNOSTIC_EXPORT_REQUEST)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            diagnosticExport = null
+                            result.error("NO_DOCUMENT_PICKER", "The file picker is unavailable", null)
+                        }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.parktrack.mobile/mapkit",
@@ -187,10 +236,35 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        diagnosticExport?.second?.success(false)
+        diagnosticExport = null
         stopNetworkLocationUpdates()
         stopGpsLocationUpdates()
         stopHeadingUpdates()
         super.onDestroy()
+    }
+
+    @Deprecated("The Flutter activity receives system picker results here")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != DIAGNOSTIC_EXPORT_REQUEST) return
+        val (bytes, result) = diagnosticExport ?: return
+        diagnosticExport = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) {
+            result.success(false)
+            return
+        }
+        Thread {
+            val saved = runCatching {
+                val output = checkNotNull(contentResolver.openOutputStream(uri))
+                output.use { it.write(bytes) }
+            }.isSuccess
+            runOnUiThread {
+                if (saved) result.success(true)
+                else result.error("SAVE_FAILED", "Could not write the file", null)
+            }
+        }.start()
     }
 
     private fun hasLocationPermission(): Boolean =
@@ -520,6 +594,7 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
+        private const val DIAGNOSTIC_EXPORT_REQUEST = 12484
         private const val NETWORK_CACHE_MAX_AGE_MS = 30_000L
         private const val NETWORK_REQUEST_TIMEOUT_MS = 3_500L
         private const val NETWORK_UPDATE_INTERVAL_MS = 500L

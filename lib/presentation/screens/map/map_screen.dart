@@ -33,6 +33,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/utils/navigation_deeplink.dart';
 import '../../../core/utils/navigation_visual_motion.dart';
+import '../../../core/services/navigation_trace.dart';
 import '../../../core/utils/nav_math.dart';
 import '../../../core/utils/app_share.dart';
 import '../../../core/utils/error_snackbar.dart';
@@ -1187,6 +1188,20 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   void _queueNavigationPoseUpdate() {
     _dynamicMapRevision.value++;
+    final trace = NavigationTrace.sink;
+    final point = _navigationMarkerPoint;
+    if (trace != null && point != null) {
+      final nav = ref.read(navigationProvider);
+      trace('visual', {
+        'latitude': point.latitude,
+        'longitude': point.longitude,
+        'heading': nav == null ? null : _visualNavigationHeading(nav),
+        'speedMps': nav == null ? null : nav.speedKmh / 3.6,
+        'zoom': _myLocationZoom,
+        'following': _navigationFollowing,
+        'durationMs': _navigationMarkerAnimation?.duration?.inMilliseconds,
+      }, true);
+    }
     final now = _navigationCameraClock.elapsedMilliseconds;
     if (kIsWeb ||
         !_navigationFollowing ||

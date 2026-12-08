@@ -218,6 +218,13 @@ class PreferredLocationService {
 
   bool isAccepted(Position position) => identical(_accepted, position);
 
+  Position? get recentAcceptedPosition {
+    final fix = _accepted;
+    return fix != null && LocationAccuracyPolicy.isRecent(fix, _clock())
+        ? fix
+        : null;
+  }
+
   Future<Position> acquirePosition({
     required double maximumAccuracy,
     Position? current,
@@ -232,7 +239,7 @@ class PreferredLocationService {
     void consider(Position? fix) {
       if (result.isCompleted ||
           !_isValid(fix) ||
-          !LocationAccuracyPolicy.isRecent(fix!, DateTime.now()) ||
+          !LocationAccuracyPolicy.isRecent(fix!, _clock()) ||
           (_preferAndroidNetwork && fix.isMocked)) {
         return;
       }

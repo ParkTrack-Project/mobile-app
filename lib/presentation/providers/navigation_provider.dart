@@ -8,6 +8,7 @@ import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
 import '../../core/services/yandex_web_route.dart';
 import '../../core/services/preferred_location_service.dart';
+import '../../core/services/navigation_trace.dart';
 import '../../core/network/api_exception.dart';
 import 'app_providers.dart';
 
@@ -115,6 +116,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   DateTime? _lastFixAt;
   double _speedKmh = 0;
   double _forecastSpeedMps = 0;
+  DateTime _now() => ref.read(navigationClockProvider)();
   CursorForecast? _cursorForecast;
   int? _cursorFixId;
   int? _firstUTurnIndex;
@@ -212,6 +214,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   }
 
   void stop() {
+    NavigationTrace.sink?.call('navigation', {
+      'state': state?.hasArrived == true ? 'arrived' : 'stopped',
+    }, false);
     _disposeResources();
     state = null;
   }
@@ -245,6 +250,17 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required List<double> maneuverPositions,
     Point? requestedOrigin,
   }) {
+    NavigationTrace.sink?.call('route', {
+      'operation': 'guidance',
+      'status': 'installed',
+      'geometry': [
+        for (final p in points) [p.latitude, p.longitude],
+      ],
+      'traffic': [for (final edge in traffic) edge.name],
+      'maneuvers': maneuverPositions,
+      'duration': seconds,
+      'distance': meters,
+    }, false);
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
     _maneuverPositions = maneuverPositions;
@@ -312,7 +328,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if ((lastFixAt != null &&
             !position.timestamp.isAfter(lastFixAt) &&
             !ref.read(preferredLocationServiceProvider).isAccepted(position)) ||
-        !LocationAccuracyPolicy.isRecent(position, DateTime.now())) {
+        !LocationAccuracyPolicy.isRecent(position, _now())) {
       return;
     }
     if (!LocationAccuracyPolicy.isValid(position)) return;
@@ -367,7 +383,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     }
     if (nav.isOffRoute &&
         !_recalculating &&
-        (retryAfter == null || !DateTime.now().isBefore(retryAfter)) &&
+        (retryAfter == null || !_now().isBefore(retryAfter)) &&
         (lastRerouteOrigin == null ||
             navDistanceM(lastRerouteOrigin, current) >= 40)) {
       unawaited(_recalculate(current));
@@ -498,7 +514,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           : null;
     }
 
-    state = NavigationData(
+    final next = NavigationData(
       zoneId: _zoneId,
       route: _route,
       lines: prepared.remainingLines(match),
@@ -526,6 +542,28 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           ? navDistanceM(point, prepared.points.first)
           : null,
     );
+    state = next;
+    NavigationTrace.sink?.call('navigation', {
+      'state': next.locationUncertain
+          ? 'degraded'
+          : next.isRecalculating
+          ? 'recalculating'
+          : 'guiding',
+      'latitude': next.currentPosition.latitude,
+      'longitude': next.currentPosition.longitude,
+      'confirmedMeters': prepared.totalDistance - remaining,
+      'remainingMeters': remaining,
+      'offsetMeters': offset,
+      'snapped': next.isSnapped,
+      'speedKmh': next.speedKmh,
+      'heading': next.heading,
+      'fixId': next.fixId,
+      'offRoute': next.isOffRoute,
+      'arrival': next.hasArrived,
+      'forecastMps': _forecastSpeedMps,
+      'maneuver': next.nextTurn?.direction.name,
+      'maneuverMeters': next.nextTurn?.distanceMeters,
+    }, false);
   }
 
   Future<void> _recalculate(Point from) async {
@@ -535,6 +573,12 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final destination = _destination;
     if (destination == null) return;
     _lastRerouteOrigin = from;
+    NavigationTrace.sink?.call('route', {
+      'operation': 'reroute',
+      'status': 'requested',
+      'latitude': from.latitude,
+      'longitude': from.longitude,
+    }, false);
     _recalculating = true;
     _rerouteFailed = false;
     try {
@@ -550,7 +594,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           'ageMs=${fix == null ? null : DateTime.now().difference(fix).inMilliseconds}',
         );
       }
-      final route = await requestRoute(
+      final request =
+          ref.read(navigationRerouteRequestProvider) ?? requestRoute;
+      final route = await request(
         from,
         destination,
       ).timeout(const Duration(seconds: 16));
@@ -579,6 +625,14 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         );
       }
     } catch (error) {
+      NavigationTrace.sink?.call('route', {
+        'operation': 'reroute',
+        'status': 'failed',
+        'failure': AppFailure.from(
+          error,
+          fallback: AppFailureKind.routeLoad,
+        ).kind.name,
+      }, false);
       if (generation == _navigationGeneration &&
           locationRevision == _locationRevision &&
           state?.isOffRoute == true) {
@@ -596,7 +650,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       }
     } finally {
       if (generation == _navigationGeneration) {
-        _retryAfter = DateTime.now().add(const Duration(seconds: 5));
+        _retryAfter = _now().add(const Duration(seconds: 5));
         _recalculating = false;
         _publishPosition(_lastPosition ?? from);
       }
@@ -656,3 +710,10 @@ final navigationProvider =
     NotifierProvider<NavigationNotifier, NavigationData?>(
       NavigationNotifier.new,
     );
+
+final navigationClockProvider = Provider<DateTime Function()>(
+  (ref) => DateTime.now,
+);
+
+final navigationRerouteRequestProvider =
+    Provider<Future<YandexRoute?> Function(Point, Point)?>((ref) => null);
