@@ -6,6 +6,8 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../core/services/navigation_recorder.dart';
 import '../../providers/settings_provider.dart';
+import '../../providers/app_providers.dart';
+import '../../providers/navigation_provider.dart';
 
 class NavigationDiagnosticsScreen extends ConsumerStatefulWidget {
   const NavigationDiagnosticsScreen({super.key});
@@ -73,11 +75,14 @@ class _NavigationDiagnosticsScreenState
                         await _recorder.stop();
                       } else {
                         final settings = ref.read(settingsProvider);
-                        await _recorder.start({
-                          'markerLights': settings.navigationMarkerLights,
-                          'trafficLayer': settings.trafficLayerVisible,
-                          'diagnostics': true,
-                        });
+                        await _recorder.start(
+                          markerLights: settings.navigationMarkerLights,
+                          trafficLayer: settings.trafficLayerVisible,
+                          networkProviderAvailable: ref
+                              .read(preferredLocationServiceProvider)
+                              .networkProviderAvailable,
+                          initialState: _initialState(settings),
+                        );
                       }
                       if (mounted) {
                         setState(() => _trips = _recorder.savedTrips());
@@ -170,6 +175,46 @@ class _NavigationDiagnosticsScreenState
         ].join('\n'),
       ),
     );
+  }
+
+  Map<String, Object?> _initialState(dynamic settings) {
+    final location = ref.read(preferredLocationServiceProvider);
+    final navigation = ref.read(navigationProvider);
+    return {
+      'location': location.diagnosticState(),
+      'navigation': navigation == null
+          ? null
+          : {
+              'state': navigation.isRecalculating
+                  ? 'recalculating'
+                  : navigation.isOffRoute
+                  ? 'off_route'
+                  : 'guiding',
+              'route': [
+                for (final point in navigation.route)
+                  [point.latitude, point.longitude],
+              ],
+              'currentPosition': [
+                navigation.currentPosition.latitude,
+                navigation.currentPosition.longitude,
+              ],
+              'confirmedMeters': navigation.confirmedProgressMeters,
+              'sessionTravelledMeters': navigation.sessionTravelledMeters,
+              'remainingMeters': navigation.remainingMeters,
+              'maneuver': navigation.nextTurn?.direction.name,
+              'maneuverMeters': navigation.nextTurn?.distanceMeters,
+              'snapped': navigation.isSnapped,
+              'heading': navigation.heading,
+            },
+      'camera': null,
+      'presentation': null,
+      'warnings': null,
+      'panels': null,
+      'configuration': {
+        'markerLights': settings.navigationMarkerLights,
+        'trafficLayer': settings.trafficLayerVisible,
+      },
+    };
   }
 
   Widget _tripTile(SavedTrip trip) {
@@ -266,17 +311,45 @@ class NavigationRecordingIndicator extends StatelessWidget {
         ? Positioned(
             top: MediaQuery.paddingOf(context).top + 5,
             right: 6,
-            child: IgnorePointer(
-              child: Semantics(
-                label: Localizations.localeOf(context).languageCode == 'ru'
-                    ? 'Идёт запись поездки'
-                    : 'Recording trip',
-                child: const Icon(
-                  Icons.fiber_manual_record,
-                  size: 12,
-                  color: Colors.red,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Semantics(
+                  label: Localizations.localeOf(context).languageCode == 'ru'
+                      ? 'Идёт запись поездки'
+                      : 'Recording trip',
+                  child: const Icon(
+                    Icons.fiber_manual_record,
+                    size: 12,
+                    color: Colors.red,
+                  ),
                 ),
-              ),
+                IconButton(
+                  tooltip: Localizations.localeOf(context).languageCode == 'ru'
+                      ? 'Отметить проблему'
+                      : 'Bookmark diagnostic moment',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 32,
+                    height: 32,
+                  ),
+                  icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                  onPressed: () {
+                    NavigationRecorder.instance.bookmark();
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      SnackBar(
+                        duration: const Duration(milliseconds: 900),
+                        content: Text(
+                          Localizations.localeOf(context).languageCode == 'ru'
+                              ? 'Момент отмечен'
+                              : 'Moment bookmarked',
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
             ),
           )
         : const SizedBox.shrink(),

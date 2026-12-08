@@ -64,4 +64,16 @@ void main() {
     expect(frame.center.latitude, lessThan(route.points[1].latitude));
     expect(frame.zoom, lessThan(20));
   });
+
+  test('cruise camera center is ahead of the marker for a lower screen anchor', () {
+    const marker = Point(latitude: 61, longitude: 34);
+    final center = navigationCruiseCameraCenter(
+      marker: marker,
+      bearing: 0,
+      zoom: 17,
+      viewport: const Size(360, 600),
+    );
+    expect(center.latitude, greaterThan(marker.latitude));
+    expect(center.longitude, closeTo(marker.longitude, 1e-8));
+  });
 }

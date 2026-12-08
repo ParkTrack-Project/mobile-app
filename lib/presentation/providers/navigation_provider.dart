@@ -28,6 +28,7 @@ class NavigationData {
   final bool isRecalculating;
   final bool rerouteFailed;
   final bool locationUncertain;
+  final bool positionRecovered;
   final double? distanceToRouteStart;
   final Point currentPosition;
   final double heading;
@@ -65,6 +66,7 @@ class NavigationData {
     this.isRecalculating = false,
     this.rerouteFailed = false,
     this.locationUncertain = false,
+    this.positionRecovered = false,
     this.distanceToRouteStart,
   });
 
@@ -80,6 +82,15 @@ class NavigationData {
       point: currentPosition,
       match: isSnapped ? routeMatch : null,
     );
+    if (positionRecovered) {
+      return NavigationPoseMotion(
+        start: target,
+        target: target,
+        route: isSnapped ? preparedRoute : null,
+        policy: NavigationMotionPolicy.snap,
+        forecast: null,
+      );
+    }
     final start = displayed == null
         ? target
         : (point: displayed.point, match: sameRoute ? displayed.match : null);
@@ -149,9 +160,9 @@ double navigationSessionProgress(NavigationData nav) {
 }
 
 class NavigationNotifier extends Notifier<NavigationData?> {
-  static const _snapEnterMeters = 30.0;
-  static const _snapExitMeters = 40.0;
-  static const _offRouteMeters = 60.0;
+  static const _snapEnterMeters = NavigationRoutePolicy.snapDistanceMeters;
+  static const _snapExitMeters = NavigationRoutePolicy.snapHysteresisMeters;
+  static const _offRouteMeters = NavigationRoutePolicy.rerouteDistanceMeters;
 
   StreamSubscription<Position>? _sub;
   DateTime? _arrivalCandidateAt;
@@ -180,6 +191,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   double _positionAccuracy = 0;
   RouteMatch? _confirmedMatch;
   bool _rerouteFailed = false;
+  int _seenRecoveryRevision = 0;
+  bool _positionRecovered = false;
   int _locationRevision = 0;
   DateTime? _retryAfter;
   Point? _lastRerouteOrigin;
@@ -254,6 +267,10 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _locationUncertain = false;
     _positionAccuracy = initialAccuracy;
     _confirmedMatch = null;
+    _seenRecoveryRevision = ref
+        .read(preferredLocationServiceProvider)
+        .recoveryRevision;
+    _positionRecovered = false;
     _sessionTravelledMeters = 0;
     _routeProgressAccounted = 0;
     _rerouteFailed = false;
@@ -444,9 +461,24 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       latitude: position.latitude,
       longitude: position.longitude,
     );
-    final source = ref
-        .read(preferredLocationServiceProvider)
-        .sourceOf(position);
+    final locationService = ref.read(preferredLocationServiceProvider);
+    final source = locationService.sourceOf(position);
+    if (locationService.recoveryRevision != _seenRecoveryRevision) {
+      _seenRecoveryRevision = locationService.recoveryRevision;
+      _locationRevision++;
+      _routeMatcher = NavigationRouteMatcher();
+      _routeObservation = null;
+      _confirmedMatch = null;
+      _movementEstimator.reset();
+      _movement = const NavigationMovement();
+      _movementFix = null;
+      _course = null;
+      _cursorForecast = null;
+      _lastRerouteOrigin = null;
+      _retryAfter = null;
+      _unjoinedReroute = null;
+      _positionRecovered = true;
+    }
     final switchedOnRoute =
         state?.isSnapped == true &&
         _lastMovementSource != null &&
@@ -503,7 +535,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           ((course - originalCourse + 540) % 360 - 180).abs() >= 65;
       // Repeatedly asking for a road entry from the same unjoined approach
       // tends to return the same road. Retry as the approach itself changes.
-      if (travel < 3 * _offRouteMeters &&
+      if (travel < _offRouteMeters &&
           !(changedDirection && travel > _offRouteMeters + position.accuracy)) {
         return;
       }
@@ -566,11 +598,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         prepared.progressAt(observedMatch) >= 12) {
       _unjoinedReroute = null;
     }
-    _snapped =
-        !coarse &&
-        _unjoinedReroute == null &&
-        !observation.pendingRematch &&
-        offset <= (_snapped ? _snapExitMeters : _snapEnterMeters);
+    _snapped = coarse
+        ? false
+        : offset <= _snapEnterMeters
+        ? true
+        : offset <= _snapExitMeters
+        ? _snapped
+        : false;
     final approach = _departureApproach;
     if (approach != null &&
         (_snapped ||
@@ -593,7 +627,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         !approaching &&
         !coarse &&
         !_locationUncertain &&
-        observation.routeOffset > _offRouteMeters + _positionAccuracy;
+        !observation.pendingRematch &&
+        observation.routeOffset > _offRouteMeters;
     if (_snapped && !_recalculating) _rerouteFailed = false;
     if (kIsWeb &&
         (!fromFix ||
@@ -666,10 +701,12 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       isRecalculating: _recalculating,
       rerouteFailed: _rerouteFailed,
       locationUncertain: _locationUncertain,
+      positionRecovered: _positionRecovered,
       distanceToRouteStart: approaching
           ? navDistanceM(point, prepared.points.first)
           : null,
     );
+    _positionRecovered = false;
   }
 
   Future<void> _recalculate(Point from) async {
@@ -747,7 +784,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     } finally {
       _pendingRerouteAzimuth = null;
       if (generation == _navigationGeneration) {
-        _retryAfter = _now().add(const Duration(seconds: 5));
+        _retryAfter = _now().add(const Duration(seconds: 1));
         _recalculating = false;
         _publishPosition(_lastPosition ?? from);
       }

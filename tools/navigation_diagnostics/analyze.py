@@ -44,13 +44,15 @@ def read(path):
 
 def report(path):
     info, events = read(path)
+    print(f"{info.get('appVersion', '?')}+{info.get('buildNumber', '?')} {info.get('gitCommit', '')}")
+    print(f"Schema {info.get('schemaVersion', 1)} (legacy-compatible)")
+    print(f"Platform {info.get('platform', '?')}, recovered {info.get('recovered', False)}")
+    print(f"Initial state snapshot: {'recorded' if events.get('location_state') else 'not recorded'}")
     raw = defaultdict(list)
     for event in events['raw_location']:
         raw[event['source']].append(event)
-    accepted = [item for item in events['location_decision'] if item['accepted']]
-    rejected = Counter(item['reason'] for item in events['location_decision'] if not item['accepted'])
-    print(f"{info.get('appVersion', '?')}+{info.get('buildNumber', '?')} {info.get('gitCommit', '')}")
-    print(f"Platform {info.get('platform', '?')}, recovered {info.get('recovered', False)}")
+    accepted = [item for item in events['location_decision'] if item.get('accepted')]
+    rejected = Counter(item.get('reason', 'unknown') for item in events['location_decision'] if not item.get('accepted'))
     for source, rows in sorted(raw.items()):
         newest = -1
         fresh = []
@@ -113,6 +115,30 @@ def report(path):
           f'{sum(row["over16ms"] for row in frames)}/{sum(row["count"] for row in frames)}, '
           f'max frame span {max((row["maxSpanUs"] for row in frames), default=0) / 1000:.1f} ms')
     print(f'Dropped/decimated events: {info.get("droppedEvents", {})}')
+    interactions = events.get('interaction', [])
+    messages = events.get('user_message', [])
+    bookmarks = events.get('diagnostic_bookmark', [])
+    anomalies = events.get('anomaly', [])
+    print(f'Interactions: {len(interactions)}, visible messages: {len(messages)}, '
+          f'bookmarks: {len(bookmarks)}, automatic anomalies: {len(anomalies)}')
+    if anomalies:
+        print('Anomalies:')
+        for row in anomalies:
+            print(f"  {row['tUs'] / 1e6:8.3f}s {row.get('kind', '?')}: {row.get('reason', '?')}")
+    significant = []
+    for event_name in ('interaction', 'user_message', 'diagnostic_bookmark',
+                       'anomaly', 'route', 'location_recovery',
+                       'camera_presentation', 'screen_layout'):
+        significant.extend((row['tUs'], event_name, row)
+                           for row in events.get(event_name, []))
+    significant.sort(key=lambda item: item[0])
+    print('Chronological significant events:')
+    for timestamp, event_name, row in significant[:80]:
+        detail = (row.get('id') or row.get('kind') or row.get('status') or
+                  row.get('phase') or row.get('reason') or '')
+        print(f'  {timestamp / 1e6:8.3f}s {event_name}: {detail}')
+    if len(significant) > 80:
+        print(f'  … {len(significant) - 80} additional significant events')
 
 
 if __name__ == '__main__':

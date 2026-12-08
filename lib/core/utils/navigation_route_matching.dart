@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
+import '../services/navigation_trace.dart';
 import 'nav_math.dart';
 
 typedef RouteObservation = ({
@@ -70,6 +71,39 @@ class NavigationRouteMatcher {
       uncertainty: uncertainty,
       heading: heading,
     );
+
+    final turn = heading == null ? null : route.nextTurn(previous);
+    if (turn?.direction == TurnDirection.uTurn && heading != null) {
+      final progress = route.progressAt(previous);
+      final turnProgress = progress + turn!.distanceMeters;
+      final directed = route.matchProgressWindow(
+        point,
+        startMeters: turnProgress - 8,
+        endMeters: turnProgress + 220,
+        hintSegment: previous.segment,
+        heading: heading,
+      );
+      final directionDelta =
+          (route.bearingAt(directed) - heading + 540) % 360 - 180;
+      if (directed.distanceFromRoute <= math.max(20, accuracy + 8) &&
+          directionDelta.abs() <= 55 &&
+          route.progressAt(directed) >= turnProgress + 8) {
+        _challenger = null;
+        _report(
+          route,
+          previous,
+          local,
+          directed,
+          reach,
+          'u_turn_outgoing_direction',
+        );
+        return (
+          match: directed,
+          routeOffset: directed.distanceFromRoute,
+          pendingRematch: false,
+        );
+      }
+    }
     if (local.distanceFromRoute <= 20) {
       _challenger = null;
       return (
@@ -119,6 +153,41 @@ class NavigationRouteMatcher {
       routeOffset: math.min(local.distanceFromRoute, nearest.distanceFromRoute),
       pendingRematch: strongAlternative,
     );
+  }
+
+  void _report(
+    PreparedRoute route,
+    RouteMatch previous,
+    RouteMatch local,
+    RouteMatch alternative,
+    double reach,
+    String reason,
+  ) {
+    final trace = NavigationTrace.sink;
+    if (trace == null) return;
+    trace('route_match', {
+      'reason': reason,
+      'previousSegment': previous.segment,
+      'previousMeters': route.progressAt(previous),
+      'selectedSegment': alternative.segment,
+      'reachableMeters': reach,
+      'candidates': [
+        {
+          'segment': local.segment,
+          'meters': route.progressAt(local),
+          'offsetMeters': local.distanceFromRoute,
+          'bearing': route.bearingAt(local),
+          'selected': false,
+        },
+        {
+          'segment': alternative.segment,
+          'meters': route.progressAt(alternative),
+          'offsetMeters': alternative.distanceFromRoute,
+          'bearing': route.bearingAt(alternative),
+          'selected': true,
+        },
+      ],
+    }, false);
   }
 
   void confirm(RouteMatch match, Point fix, DateTime? time, double accuracy) {
