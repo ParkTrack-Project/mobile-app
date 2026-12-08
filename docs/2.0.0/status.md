@@ -29,6 +29,15 @@ features. Fresh confirmed arrivals clear route selection and return to the
 destination card. Browser geolocation offers no provider-selection or cadence
 control.
 
+The routing fixes cover malformed geometry, provider failures and late
+responses, and preserve the active route on failed recalculation. The
+navigation screen uses a common presentation position for the marker, camera
+follow and route head, with confirmed progress for maneuvers and arrival.
+The final UI includes the Navigation settings page, a traffic progress arrow,
+search distances, the inverted dark destination pin, corrected loading states,
+long-press place copying, branded Yandex launch alerts and payment confirmations
+when supported by the route or parking data.
+
 MapKit supplies route alternatives, toll flags and usable lane recommendations
 when available. OSRM supplies candidate routes and explicit lane metadata on
 covered roads. The current integration has no verified toll price or legal
@@ -40,7 +49,10 @@ accuracy under interference, route and camera continuity, brake and turn
 lighting, marker roll and elevation at normal and top-down angles, and
 recording overhead against the same trip with recording off. Native sharing
 and file-picker export still need a device check. The browser and synthetic
-scenarios measure the inputs delivered to the app and its responses.
+scenarios measure the inputs delivered to the app and its responses. Web
+diagnostics capture sampled poses and camera state. The independent route-head
+offset is available on Android. Frame events measure Flutter build and raster
+work. The native and WebGL map renderers have their own presentation timing.
 
 Feature branches already checked out in other worktrees were left in place.
 The synchronized local `-field` successors carry their corrections or
