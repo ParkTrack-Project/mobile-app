@@ -190,17 +190,35 @@ class _TurnCard extends ConsumerWidget {
                       ),
                     ),
                     if (streetName != null)
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 165),
-                        child: Text(
-                          streetName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
+                      SizedBox(
+                        width: (MediaQuery.sizeOf(context).width - 132).clamp(
+                          125,
+                          245,
+                        ),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            const style = TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            );
+                            final measure = TextPainter(
+                              text: TextSpan(text: streetName, style: style),
+                              textDirection: Directionality.of(context),
+                              textScaler: MediaQuery.textScalerOf(context),
+                              maxLines: 2,
+                            )..layout(maxWidth: constraints.maxWidth);
+                            final fits = !measure.didExceedMaxLines;
+                            measure.dispose();
+                            return Text(
+                              streetName,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: fits
+                                  ? style
+                                  : style.copyWith(fontSize: 13),
+                            );
+                          },
                         ),
                       ),
                   ],
