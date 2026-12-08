@@ -5725,6 +5725,12 @@ class _DestinationCardState extends ConsumerState<_DestinationCard> {
                         ),
                       ),
                       IconButton(
+                        key: const Key('destination_share'),
+                        tooltip: s.share,
+                        onPressed: widget.onShare,
+                        icon: const Icon(Icons.share_outlined),
+                      ),
+                      IconButton(
                         tooltip: s.close,
                         onPressed: widget.onClear,
                         icon: const Icon(Icons.close),
@@ -5785,12 +5791,6 @@ class _DestinationCardState extends ConsumerState<_DestinationCard> {
                             ),
                           ),
                         ),
-                      ),
-                      IconButton(
-                        key: const Key('destination_share'),
-                        tooltip: s.share,
-                        onPressed: widget.onShare,
-                        icon: const Icon(Icons.share_outlined),
                       ),
                     ],
                   ),

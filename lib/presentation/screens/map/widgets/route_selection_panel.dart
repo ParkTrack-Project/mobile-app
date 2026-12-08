@@ -14,6 +14,7 @@ class RouteSelectionPanel extends ConsumerWidget {
     required this.onSelect,
     required this.onStart,
     required this.onClose,
+    this.onBack,
     this.onRetry,
     this.loading = false,
     this.error,
@@ -25,6 +26,7 @@ class RouteSelectionPanel extends ConsumerWidget {
   final ValueChanged<RouteOption> onSelect;
   final VoidCallback? onStart;
   final VoidCallback onClose;
+  final VoidCallback? onBack;
   final VoidCallback? onRetry;
   final bool loading;
   final bool active;
@@ -52,12 +54,12 @@ class RouteSelectionPanel extends ConsumerWidget {
               children: [
                 Row(
                   children: [
-                    Expanded(
-                      child: Text(
-                        s.routeOptions,
-                        style: theme.textTheme.titleMedium,
-                      ),
+                    IconButton(
+                      onPressed: onBack ?? onClose,
+                      tooltip: s.backToResults,
+                      icon: const Icon(Icons.arrow_back),
                     ),
+                    const Spacer(),
                     IconButton(
                       onPressed: onClose,
                       tooltip: s.close,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/core/localization/app_localizations.dart';
 import 'package:mobile/core/services/yandex_web_route.dart';
 import 'package:mobile/presentation/screens/map/route_alternatives.dart';
 import 'package:mobile/presentation/screens/map/widgets/route_selection_panel.dart';
@@ -45,6 +46,8 @@ void main() {
       );
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(find.byType(Card), findsNothing);
+      expect(find.text(AppStrings.ru.routeOptions), findsNothing);
+      expect(find.byIcon(Icons.arrow_back), findsOneWidget);
       await tester.tap(find.byType(IconButton).first);
       expect(closed, isTrue);
     },
