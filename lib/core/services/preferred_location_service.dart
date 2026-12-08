@@ -34,7 +34,7 @@ abstract final class LocationAccuracyPolicy {
 
 enum LocationReliability { normal, networkUnavailable, suspicious }
 
-typedef LocationInput = ({Position position, bool network, bool gps});
+typedef LocationInput = ({String source, Position? position, bool? available});
 
 class AndroidProviderPosition extends Position {
   AndroidProviderPosition(Map<dynamic, dynamic> data)
@@ -429,11 +429,16 @@ class PreferredLocationService {
     await previousStop;
     final input = _locationInput;
     if (input != null) {
-      yield* input
-          .where(
-            (fix) => _accept(fix.position, network: fix.network, gps: fix.gps),
-          )
-          .map((fix) => fix.position);
+      await for (final event in input) {
+        final network = event.source == 'android-network';
+        final available = event.available;
+        if (network && available != null) _setNetworkAvailability(available);
+        final position = event.position;
+        if (position != null &&
+            _accept(position, network: network, recordedSource: event.source)) {
+          yield position;
+        }
+      }
       return;
     }
     await _ensureLocationAccess();
@@ -459,19 +464,22 @@ class PreferredLocationService {
         });
   }
 
+  void _setNetworkAvailability(bool available) {
+    if (_networkProviderAvailable == available) return;
+    _networkProviderAvailable = available;
+    NavigationTrace.sink?.call('provider', {
+      'source': 'android-network',
+      'available': available,
+    }, false);
+  }
+
   Stream<Position> _watchAndroidPositions(LocationSettings fallbackSettings) {
     late final StreamController<Position> controller;
     StreamSubscription<NetworkPositionUpdate>? networkSubscription;
     StreamSubscription<Position>? fallbackSubscription;
 
     void onNetworkUpdate(NetworkPositionUpdate update) {
-      if (_networkProviderAvailable != update.providerAvailable) {
-        NavigationTrace.sink?.call('provider', {
-          'source': 'android-network',
-          'available': update.providerAvailable,
-        }, false);
-      }
-      _networkProviderAvailable = update.providerAvailable;
+      _setNetworkAvailability(update.providerAvailable);
       final position = update.position;
       if (position != null && _accept(position, network: true)) {
         _persistLive(position, network: true);
@@ -609,18 +617,25 @@ class PreferredLocationService {
       _isTrustedAndroidPosition(position) &&
       LocationAccuracyPolicy.isRecent(position!, DateTime.now());
 
-  bool _accept(Position position, {required bool network, bool gps = false}) {
+  bool _accept(
+    Position position, {
+    required bool network,
+    bool gps = false,
+    String? recordedSource,
+  }) {
     final now = _clock();
     final trace = NavigationTrace.sink;
-    final source = position is AndroidProviderPosition
-        ? 'android-${position.provider}'
-        : network
-        ? 'android-network'
-        : gps
-        ? 'android-gps'
-        : kIsWeb
-        ? 'browser'
-        : 'platform-provider-unexposed';
+    final source =
+        recordedSource ??
+        (position is AndroidProviderPosition
+            ? 'android-${position.provider}'
+            : network
+            ? 'android-network'
+            : gps
+            ? 'android-gps'
+            : kIsWeb
+            ? 'browser'
+            : 'platform-provider-unexposed');
     trace?.call('raw_location', {
       'source': source,
       'measurementMs': position.timestamp.millisecondsSinceEpoch,
