@@ -41,15 +41,16 @@ class LocationWarningPolicy {
     required bool? servicesDisabled,
   }) {
     final startedAt = _startedAt ??= now;
+    if (_warning == LocationWarning.wifiDisabled && wifiEnabled == true) {
+      _warning = null;
+    }
     _coarse = hasUsableFix && (accuracy ?? 0) > (_coarse ? 40 : 60);
     final condition = switch (servicesDisabled) {
       true => LocationWarning.servicesDisabled,
       false => LocationWarning.permissionDenied,
       null when suspicious && (locating || !hasUsableFix) =>
         LocationWarning.suspicious,
-      null
-          when !hasUsableFix &&
-              (locating || now.difference(startedAt) >= startupGrace) =>
+      null when !hasUsableFix && now.difference(startedAt) >= startupGrace =>
         LocationWarning.locationLost,
       null when locating && _coarse && networkDegraded =>
         wifiEnabled == false

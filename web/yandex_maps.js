@@ -1832,12 +1832,16 @@
         entry.destinationMarkerElement = document.createElement('div');
         entry.destinationMarkerElement.style.cssText = 'position:absolute;left:-16px;top:-35px;width:32px;height:40px;z-index:2300';
         const pin = document.createElement('img');
-        pin.src = 'assets/assets/destination_marker.svg';
         pin.width = 32;
         pin.height = 40;
         pin.alt = '';
         pin.draggable = false;
         entry.destinationMarkerElement.appendChild(pin);
+      }
+      const pin = entry.destinationMarkerElement.firstChild;
+      const pinAsset = entry.theme === 'dark' ? 'destination_marker_dark.svg' : 'destination_marker.svg';
+      if (pin.getAttribute('src') !== 'assets/assets/' + pinAsset) {
+        pin.setAttribute('src', 'assets/assets/' + pinAsset);
       }
       if (entry.destinationMarkerObject) {
         updateMapObject(entry.destinationMarkerObject, { coordinates });
