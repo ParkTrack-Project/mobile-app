@@ -10,7 +10,7 @@ class AdaptiveNavigationTilt {
   static const _minimumChange = 2.0;
   static const _maximumStep = 7.0;
   static const _maximumTilt = 38.0;
-  static const _startingSpeed = 8.0;
+  static const _startingSpeed = 2.0;
   static const _maximumTiltSpeed = 88.0;
 
   Duration? _lastFix;
@@ -52,7 +52,7 @@ class AdaptiveNavigationTilt {
         ((_speed - _startingSpeed) / (_maximumTiltSpeed - _startingSpeed))
             .clamp(0, 1);
     final viewport = (viewportHeight / 400).clamp(.65, 1);
-    var candidate = _maximumTilt * pace * viewport;
+    var candidate = _maximumTilt * math.sqrt(pace) * viewport;
     final distance = nextTurn?.distanceMeters;
     if (nextTurn != null &&
         distance != null &&
@@ -65,8 +65,8 @@ class AdaptiveNavigationTilt {
         TurnDirection.arrive => .85,
         TurnDirection.straight => 0.0,
       };
-      final window = (math.max(3, _speed / 3.6) * 11).clamp(60, 260);
-      final proximity = (1 - (distance - 15) / window).clamp(0, 1);
+      final approach = (175 + _speed * .75).clamp(175.0, 245.0);
+      final proximity = ((approach - distance) / (approach - 38)).clamp(0, 1);
       candidate *= 1 - complexity * proximity * proximity * (3 - 2 * proximity);
     }
     final target = _target;
