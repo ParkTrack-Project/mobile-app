@@ -44,6 +44,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
     LIGHTS_OFF.put("rearLightRightIntensity", 0);
     LIGHTS_OFF.put("turnSignalLeftIntensity", 0);
     LIGHTS_OFF.put("turnSignalRightIntensity", 0);
+    LIGHTS_OFF.put("turnSignalSide", 0);
   }
   private boolean lightsEnabled = true;
   private boolean skipStartupLights;
@@ -293,6 +294,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
       lights.put("rearLightRightIntensity", visual.rearRight * rear);
       lights.put("turnSignalLeftIntensity", 0);
       lights.put("turnSignalRightIntensity", 0);
+      lights.put("turnSignalSide", 0);
     } else if (!skipStartupLights && !startup.complete()) {
       lights.put("frontLightIntensity", 0);
       lights.put("internalLightIntensity", 0);
@@ -300,6 +302,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
       lights.put("rearLightRightIntensity", startup.rear);
       lights.put("turnSignalLeftIntensity", startup.amber);
       lights.put("turnSignalRightIntensity", startup.amber);
+      lights.put("turnSignalSide", 0);
     }
     frameVisual = new NavigationMarkerModel.VisualState(model, visual, lights);
   }

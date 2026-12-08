@@ -522,7 +522,7 @@
   }
 
   class ManeuverSignalLighting {
-    static interval = 333;
+    static interval = 1000 / 3; // Two phases per flash at 90 flashes per minute.
     static fixLifetime = 2500;
     #key;
     #side;
@@ -552,12 +552,11 @@
     apply(now, visual, startupOwnsLighting) {
       if (startupOwnsLighting || now >= this.#expires || this.#key === undefined) return visual;
       this.#started ??= now;
-      if (Math.floor((now - this.#started) / ManeuverSignalLighting.interval) % 2 !== 0) {
-        return visual;
-      }
+      const phase = Math.floor((now - this.#started) / ManeuverSignalLighting.interval);
+      const amber = phase % 2 === 0 ? 1 : 0;
       return this.#side === 'left'
-        ? { ...visual, turnSignalLeftIntensity: 1, rearLightLeftIntensity: 0 }
-        : { ...visual, turnSignalRightIntensity: 1, rearLightRightIntensity: 0 };
+        ? { ...visual, turnSignalLeftIntensity: amber, rearLightLeftIntensity: 0 }
+        : { ...visual, turnSignalRightIntensity: amber, rearLightRightIntensity: 0 };
     }
 
     nextVisualChange(now) {
