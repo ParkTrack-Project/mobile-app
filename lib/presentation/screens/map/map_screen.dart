@@ -54,6 +54,7 @@ import 'widgets/destination_marker.dart';
 import 'widgets/external_navigation_alert.dart';
 import 'widgets/location_follow_icon.dart';
 import 'widgets/map_bottom_panel_switcher.dart';
+import 'widgets/navigation_map_scaffold.dart';
 import 'widgets/map_compass_button.dart';
 import 'widgets/navigation_marker.dart';
 import 'widgets/navigation_overlay.dart'
@@ -4832,7 +4833,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ? 'search_results'
         : 'bottom_panel_hidden';
 
-    return Scaffold(
+    return NavigationMapScaffold(
+      isNavigating: isNavigating,
       body: SafeArea(
         child: Stack(
           children: [
