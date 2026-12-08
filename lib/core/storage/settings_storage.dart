@@ -35,6 +35,14 @@ class SettingsStorage {
   Future<void> saveTrafficLayerVisible(bool visible) =>
       _storage.write(key: 'traffic_layer_visible', value: visible.toString());
 
+  Future<bool> getNavigationMarkerLights() async =>
+      await _storage.read(key: 'navigation_marker_lights') != 'false';
+
+  Future<void> saveNavigationMarkerLights(bool enabled) => _storage.write(
+    key: 'navigation_marker_lights',
+    value: enabled.toString(),
+  );
+
   Future<String?> readSearchHistory() => _storage.read(key: 'search_history');
 
   Future<void> saveSearchHistory(String value) =>
