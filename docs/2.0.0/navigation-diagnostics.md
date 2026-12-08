@@ -1,7 +1,7 @@
 # Navigation diagnostics
 
 Diagnostics is retained in debug and production builds. It is hidden from the
-Settings list: hold the application version label continuously for three
+Settings list: hold the application version label continuously for two
 seconds to open it. Recording remains explicitly opt-in; it starts only when
 you tap **Start recording**.
 
@@ -14,7 +14,7 @@ flutter build apk --release --target-platform android-arm64 \
   --dart-define=GIT_COMMIT="$(git rev-parse --short HEAD)"
 ```
 
-1. Open Settings, hold the version label for three seconds, and start recording
+1. Open Settings, hold the version label for two seconds, and start recording
    before requesting the route.
 2. Leave Settings and complete the trip. The red dot indicates recording.
    The bookmark icon beside it adds a timestamped diagnostic moment without

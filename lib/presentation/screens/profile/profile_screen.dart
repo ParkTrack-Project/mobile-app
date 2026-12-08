@@ -85,6 +85,9 @@ class ProfileScreen extends ConsumerWidget {
                     title: Text(s.notAuthenticated),
                   ),
 
+                const Divider(),
+
+                _buildSectionHeader(s.generalSettings),
                 ListTile(
                   leading: const Icon(Icons.navigation_outlined),
                   title: Text(s.navigationSettings),

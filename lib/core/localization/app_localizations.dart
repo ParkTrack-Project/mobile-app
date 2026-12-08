@@ -5,6 +5,7 @@ import '../../presentation/providers/settings_provider.dart';
 class AppStrings {
   String get navigationSettings =>
       identical(this, ru) ? 'Навигация' : 'Navigation';
+  String get generalSettings => identical(this, ru) ? 'Основное' : 'General';
   String get trafficOnMap =>
       identical(this, ru) ? 'Пробки на карте' : 'Traffic on map';
   String get trafficOnMapDescription => identical(this, ru)
