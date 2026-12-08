@@ -36,10 +36,12 @@ a virtual clock without waiting for wall time. Use `PARKTRACK_REPLAY_RATE=1`
 for original timing or `PARKTRACK_REPLAY_RATE=8` for accelerated wall-time replay.
 `PARKTRACK_REPLAY_START` and `PARKTRACK_REPLAY_END` select elapsed seconds.
 Earlier events warm up the processing state before the start time.
-The harness injects locations into the production arbiter and starts
-guidance with recorded normalized geometry at the corresponding trip events.
-It uses no functioning provider sessions or live rerouting. The harness
-exercises navigation state, independent of the platform map renderer.
+The harness injects location measurements and provider availability into the
+production arbiter. It loads recorded geometry, traffic and maneuver positions
+and returns recorded recalculation outcomes at their original offsets when
+the production pipeline requests a recalculation. Older archives without a
+route change reason replay each installed route as a guidance start.
+The harness has no live location, routing or map-renderer connections.
 
 Android exposes provider identities. Browsers expose a single position stream
 and cannot verify which hardware or network produced a given fix. A recording
