@@ -297,6 +297,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   List<RouteOption> _requestedOptions = const [];
   List<RouteOption> _previewOptions = const [];
   RouteOption? _selectedPreview;
+  final _acceptedTollOptions = <int>{};
+  bool _confirmingTolls = false;
   DateTime? _previewOptionsAt;
   bool _activeAlternativesOpen = false;
   bool _activeAlternativesLoading = false;
@@ -2899,11 +2901,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  void _confirmActiveOption() {
+  Future<void> _confirmActiveOption() async {
     final option = _selectedActiveOption;
     if (option == null) return;
     if (option.guided) {
       setState(_clearActiveAlternatives);
+      return;
+    }
+    if (!await _confirmTollRoads(option) ||
+        !mounted ||
+        !identical(option, _selectedActiveOption) ||
+        ref.read(navigationProvider) == null) {
       return;
     }
     final fix = ref
@@ -2917,6 +2925,42 @@ class _MapScreenState extends ConsumerState<MapScreen>
       setState(_clearActiveAlternatives);
     } else {
       unawaited(_openActiveAlternatives());
+    }
+  }
+
+  Future<bool> _confirmTollRoads(RouteOption option) async {
+    if (!option.route.hasTolls) return true;
+    final key = Object.hashAll(option.route.points);
+    if (_acceptedTollOptions.contains(key)) return true;
+    if (_confirmingTolls) return false;
+    _confirmingTolls = true;
+    try {
+      final s = ref.read(l10nProvider);
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          icon: const Text(
+            '₽',
+            style: TextStyle(color: Colors.deepOrange, fontSize: 24),
+          ),
+          title: Text(s.routeTollRoads),
+          content: Text(s.routeTollConfirmation),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(s.continueNavigation),
+            ),
+          ],
+        ),
+      );
+      if (accepted == true) _acceptedTollOptions.add(key);
+      return accepted == true;
+    } finally {
+      _confirmingTolls = false;
     }
   }
 
@@ -3199,6 +3243,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
     required double toLon,
   }) async {
     if (!mounted || _navBuilding) return;
+    final option = _selectedPreview;
+    if (option == null ||
+        !option.route.hasValidGeometry ||
+        (option.route.hasTolls && !await _confirmTollRoads(option)) ||
+        !mounted ||
+        !identical(option, _selectedPreview)) {
+      return;
+    }
     if (kIsWeb) _webMapController.requestHeading();
     final previewAtStart = ref.read(routingProvider);
     setState(() => _navBuilding = true);
@@ -3888,7 +3940,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               mapId: MapObjectId('alternative_${identityHashCode(option)}'),
               polyline: Polyline(points: option.prepared.points),
               strokeColor: alternativeColor,
-              strokeWidth: 5,
+              strokeWidth: NavigationMapStyle.routeWidth * .8,
               zIndex: 24,
               onTap: (_, point) => _selectRouteAt(point),
             ),

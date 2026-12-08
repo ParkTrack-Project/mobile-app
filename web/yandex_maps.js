@@ -1690,7 +1690,7 @@
       shown.add(id);
       const style = {
         zIndex: 24,
-        stroke: [{ color: state.alternativeColor, width: 5 }],
+        stroke: [{ color: state.alternativeColor, width: mapStyle.routeWidth * .8 }],
       };
       const existing = alternatives.get(id);
       if (existing) {

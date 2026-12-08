@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
+  String get routeTollConfirmation => identical(this, ru)
+      ? 'Маршрут проходит по платным дорогам. Стоимость проезда неизвестна.'
+      : 'This route includes toll roads. The toll amount is unavailable.';
   String get routeOptions =>
       identical(this, ru) ? 'Варианты маршрута' : 'Route options';
   String get startRouteOption =>
