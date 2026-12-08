@@ -9,6 +9,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'diagnostic_storage.dart';
 import 'navigation_trace.dart';
+import 'preferred_location_service.dart';
 
 const navigationDiagnosticsEnabled = bool.fromEnvironment(
   'NAVIGATION_DIAGNOSTICS',
@@ -28,6 +29,7 @@ class NavigationRecorder extends ChangeNotifier {
   final _sampleTimes = <String, int>{};
   final _dropped = <String, int>{};
   final _rawTimes = <String, Queue<int>>{};
+  final _lastRawMeasurement = <String, int>{};
   final _providers = <String, bool>{};
   final _acceptedTimes = Queue<int>();
   Map<String, Object?>? _latestRaw;
@@ -88,7 +90,10 @@ class NavigationRecorder extends ChangeNotifier {
     );
   }
 
-  Future<void> start(Map<String, Object?> preferences) async {
+  Future<void> start({
+    required bool markerLights,
+    required bool trafficLayer,
+  }) async {
     if (_busy || recording) return;
     _busy = true;
     error = null;
@@ -104,12 +109,21 @@ class NavigationRecorder extends ChangeNotifier {
       _manifest = {
         'version': 1,
         'startedAt': time.toUtc().toIso8601String(),
+        'clockAnchorMs': time.millisecondsSinceEpoch,
         'timeUnit': 'microseconds',
         'appVersion': package.version,
         'buildNumber': package.buildNumber,
         'gitCommit': const String.fromEnvironment('GIT_COMMIT'),
         ...await storage.environment(),
-        'configuration': preferences,
+        'configuration': {
+          'markerLights': markerLights,
+          'trafficLayer': trafficLayer,
+          'diagnostics': true,
+          'maximumFixAgeMs':
+              LocationAccuracyPolicy.maximumFixAge.inMilliseconds,
+          'networkPriorityMs':
+              PreferredLocationService.networkPriorityWindow.inMilliseconds,
+        },
       };
       await storage.put(id, 'manifest.json', jsonEncode(_manifest));
       _id = id;
@@ -118,6 +132,7 @@ class NavigationRecorder extends ChangeNotifier {
       _dropped.clear();
       _sampleTimes.clear();
       _rawTimes.clear();
+      _lastRawMeasurement.clear();
       _providers.clear();
       _acceptedTimes.clear();
       _latestRaw = null;
@@ -168,7 +183,11 @@ class NavigationRecorder extends ChangeNotifier {
     switch (event) {
       case 'raw_location' when source is String:
         _latestRaw = fields;
-        (_rawTimes[source] ??= Queue<int>()).add(now);
+        if (fields['measurementMs'] case final int timestamp
+            when timestamp > (_lastRawMeasurement[source] ?? 0)) {
+          _lastRawMeasurement[source] = timestamp;
+          (_rawTimes[source] ??= Queue<int>()).add(now);
+        }
       case 'location_decision' when fields['accepted'] == true:
         _latestAccepted = _latestRaw;
         _acceptedAt = now;
@@ -177,6 +196,14 @@ class NavigationRecorder extends ChangeNotifier {
         _providers[source] = fields['available'] == true;
       case 'navigation':
         _navigation = fields;
+      case 'visual':
+        if (fields['skippedSamples'] case final int count when count > 0) {
+          _dropped.update(
+            'visual',
+            (previous) => previous + count,
+            ifAbsent: () => count,
+          );
+        }
     }
     final sampleKey = '$event/${source ?? ''}';
     if (sampled && now - (_sampleTimes[sampleKey] ?? -250000) < 250000) {
@@ -192,6 +219,10 @@ class NavigationRecorder extends ChangeNotifier {
         if (fields.containsKey(key)) key: _finite(fields[key]),
     });
     final bytes = utf8.encode(line).length + 1;
+    if (event == 'route' && _bufferBytes + bytes > _bufferLimit) {
+      _countDrop(event);
+      return;
+    }
     if (_bytes + bytes > DiagnosticStorage.sessionLimit ||
         _bufferBytes + bytes > _bufferLimit) {
       _countDrop(event);
@@ -388,6 +419,7 @@ const _eventFields = <String, Set<String>>{
     'headlights',
     'durationMs',
     'speedMps',
+    'skippedSamples',
   },
   'frames': {'count', 'over16ms', 'maxSpanUs'},
 };
