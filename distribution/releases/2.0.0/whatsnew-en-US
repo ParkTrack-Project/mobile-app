@@ -3,3 +3,6 @@
 • Choose a navigation marker with or without lights. The map traffic switch is now in Navigation settings.
 • Navigation has a refreshed exit dialog and fewer positioning warnings during brief interruptions.
 • Recent searches can be cleared from the history header. Search shows loading previews.
+• Navigation recovers from a stale or incorrect location reference without restarting.
+• Off-route snapping and rerouting now use the authoritative 10/20/30 m thresholds, including overlapping U-turn segments.
+• Diagnostics stays available in production behind a three-second version-label hold and records richer opt-in field evidence.
