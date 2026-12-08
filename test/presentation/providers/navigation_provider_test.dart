@@ -41,6 +41,7 @@ void main() {
     container = ProviderContainer(
       overrides: [
         preferredLocationServiceProvider.overrideWithValue(location),
+        navigationClockProvider.overrideWithValue(() => timestamp),
         navigationProvider.overrideWith(() => navigation),
       ],
     );
@@ -78,37 +79,52 @@ void main() {
     return container.read(navigationProvider)!;
   }
 
-  test('snaps within 30 meters and releases past 40 meters', () async {
-    expect((await fix(35)).isSnapped, isTrue);
-    final offLine = await fix(41);
+  test('keeps the previous display mode between 10 and 20 meters', () async {
+    await start(
+      initialPosition: const Point(latitude: 15 / 111195, longitude: 0.001),
+    );
+    expect(container.read(navigationProvider)!.isSnapped, isTrue);
+    expect((await fix(20)).isSnapped, isTrue);
+    final offLine = await fix(20.1);
     expect(offLine.isSnapped, isFalse);
-    expect(offLine.currentPosition.latitude, greaterThan(0));
+    expect(offLine.currentPosition.latitude, 20.1 / 111195);
     expect(offLine.lines.first.points.first.latitude, 0);
-    expect((await fix(35)).isSnapped, isFalse);
-    final snapped = await fix(29);
+    expect((await fix(20)).isSnapped, isFalse);
+    expect((await fix(10.1)).isSnapped, isFalse);
+    final snapped = await fix(10);
     expect(snapped.isSnapped, isTrue);
     expect(snapped.currentPosition, snapped.lines.first.points.first);
   });
 
   test(
-    'keeps guidance unchanged for an identical stationary position',
+    'reports unavailable speed until repeated fixes establish a stop',
     () async {
       final stopped = await fix(0);
       expect(stopped.fixId, isNotNull);
-      final next = await fix(0);
+      expect(stopped.speedAvailable, isFalse);
+      expect((await fix(0)).speedAvailable, isFalse);
+      for (var index = 0; index < 3; index++) {
+        await fix(0);
+      }
       final later = await fix(0);
-      // The ETA can still advance by a displayed minute between these fixes.
-      expect(identical(next, stopped) || identical(later, next), isTrue);
-      expect(await fix(0, speed: 8, bearing: 90), isNot(same(stopped)));
+      expect(later.speedAvailable, isTrue);
+      expect(later.movement.stationary, isTrue);
+      expect((await fix(0, speed: 8, bearing: 90)).speedKmh, greaterThan(0));
     },
   );
 
-  test('requests one reroute on the first fix beyond 60 meters', () async {
-    expect((await fix(59)).isOffRoute, isFalse);
+  test('reroutes beyond 30 meters and displays the GPS fix', () async {
+    expect((await fix(30)).isOffRoute, isFalse);
     expect(navigation.requests, 0);
-    expect((await fix(61)).isRecalculating, isTrue);
+    final offRoute = await fix(30.1);
+    expect(offRoute.isRecalculating, isTrue);
+    expect(offRoute.isSnapped, isFalse);
+    expect(offRoute.currentPosition.latitude, 30.1 / 111195);
     expect(navigation.requests, 1);
-    expect((await fix(70)).isRecalculating, isTrue);
+    final pending = await fix(15);
+    expect(pending.isRecalculating, isTrue);
+    expect(pending.isSnapped, isFalse);
+    expect(pending.currentPosition.latitude, 15 / 111195);
     expect(navigation.requests, 1);
 
     navigation.stop();
@@ -158,6 +174,11 @@ void main() {
     final driving = await fix(0, speed: 12, bearing: 87);
     expect(driving.hasMoved, isTrue);
     expect(driving.heading, 87);
+    final repeatedCoordinate = await fix(0, bearing: 260);
+    expect(repeatedCoordinate.speedKmh, driving.speedKmh);
+    for (var index = 0; index < 3; index++) {
+      await fix(0, bearing: 260);
+    }
     final stopped = await fix(0, bearing: 260);
     expect(stopped.speedKmh, 0);
     expect(stopped.heading, 87);
@@ -166,12 +187,11 @@ void main() {
   test('coarse fixes hold guidance and never trigger rerouting', () async {
     final reliable = await fix(0);
     final lost = await fix(160, accuracy: 150);
-    expect(lost.locationUncertain, isTrue);
-    expect(lost.currentPosition, reliable.currentPosition);
+    expect(lost.locationUncertain, isFalse);
+    expect(lost.currentPosition, isNot(reliable.currentPosition));
     expect(lost.remainingMeters, reliable.remainingMeters);
     expect(lost.cursorForecast, isNull);
     expect(navigation.requests, 0);
-    expect((await fix(0, accuracy: 50)).locationUncertain, isTrue);
     expect((await fix(0, accuracy: 50)).locationUncertain, isFalse);
     expect((await fix(100, accuracy: 25)).isRecalculating, isTrue);
     expect(navigation.requests, 1);
@@ -207,18 +227,37 @@ void main() {
   });
 
   test(
-    'forecast is visual only and stops with the next stationary fix',
+    'failed reroute preserves the current route with a compact status',
     () async {
-      final moving = await fix(0, speed: 12, bearing: 90);
-      expect(moving.cursorForecast?.path.last.longitude, greaterThan(0.001));
-      expect(moving.currentPosition.longitude, closeTo(0.001, 1e-9));
-      expect(moving.isOffRoute, isFalse);
+      final active = await fix(0);
+      final pending = await fix(100);
+      expect(pending.route, same(active.route));
+      expect(pending.isRecalculating, isTrue);
+      await fix(102);
+      expect(navigation.requests, 1);
 
-      final stopped = await fix(0, bearing: 90);
-      expect(stopped.cursorForecast, isNull);
-      expect(stopped.fixId, isNot(moving.fixId));
+      navigation.response.completeError(TimeoutException('synthetic timeout'));
+      await Future<void>.delayed(Duration.zero);
+      final failed = container.read(navigationProvider)!;
+      expect(failed.route, same(active.route));
+      expect(failed.isRecalculating, isFalse);
+      expect(failed.rerouteFailed, isTrue);
     },
   );
+
+  test('forecast is visual only and stops after stationary evidence', () async {
+    final moving = await fix(0, speed: 12, bearing: 90);
+    expect(moving.cursorForecast?.path.last.longitude, greaterThan(0.001));
+    expect(moving.currentPosition.longitude, closeTo(0.001, 1e-9));
+    expect(moving.isOffRoute, isFalse);
+
+    for (var index = 0; index < 4; index++) {
+      await fix(0, bearing: 90);
+    }
+    final stopped = await fix(0, bearing: 90);
+    expect(stopped.cursorForecast, isNull);
+    expect(stopped.fixId, isNot(moving.fixId));
+  });
 }
 
 class _Location extends PreferredLocationService {

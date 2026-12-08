@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 
@@ -5,6 +6,7 @@ import 'package:web/web.dart' as web;
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 import '../utils/nav_math.dart';
+import '../network/api_exception.dart';
 import 'yandex_web_route_models.dart';
 import '../utils/navigation_lanes.dart';
 
@@ -38,7 +40,27 @@ Future<YandexRoute?> requestYandexWebRoute({
     cancellation?._controller.signal,
   ).toDart;
   final value = jsonDecode(response.toDart) as Map<String, dynamic>;
-  if (value['error'] case final String error) throw StateError(error);
+  if (value['error'] case final String error) {
+    if (error.contains('_NoSegment') || error.contains('_NoRoute')) {
+      throw const AppFailure(AppFailureKind.routeNoRoad);
+    }
+    if (error == 'routing_timeout') {
+      throw TimeoutException('Browser routing timed out');
+    }
+    if (error == 'routing_network') {
+      throw const AppFailure(AppFailureKind.network);
+    }
+    if (error.startsWith('invalid_') ||
+        error.endsWith('_invalid_json') ||
+        error == 'osrm_invalid_geometry') {
+      throw const FormatException('Invalid web routing data');
+    }
+    final status = RegExp(r'^osrm_http_(\d{3})_').firstMatch(error)?.group(1);
+    throw AppFailure(
+      AppFailureKind.routeLoad,
+      statusCode: status == null ? null : int.parse(status),
+    );
+  }
   final rawPoints = value['points'] as List<dynamic>? ?? const [];
   if (rawPoints.isEmpty && cancellation?._controller.signal.aborted == true) {
     return null;
