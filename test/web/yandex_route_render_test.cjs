@@ -61,14 +61,16 @@ test('shared geometry stays beneath the selected line and unrelated features are
   const untouched = [43, [[0, 0], [0.001, 0], [0.002, -0.001]]];
   const state = {
     navigationMapStyle: routeStyle, previewLines: lines,
-    alternatives: [alternative, untouched], alternativeColor: '#818b90',
+    alternatives: [alternative, untouched], alternativeColor: '#818b90', theme: 'light',
   };
   window.render(entry, state);
   const selected = entry.routeObjects[0];
   const gray = entry.alternativeFeatures.get(42).object;
   const retained = entry.alternativeFeatures.get(43).object;
   assert(gray.props.style.zIndex < selected.props.style.zIndex);
-  assert.equal(gray.props.style.stroke[0].color, '#818b90');
+  assert.equal(gray.props.style.stroke[0].color, '#ffffff');
+  assert.equal(gray.props.style.stroke[1].color, '#818b90');
+  assert(gray.props.style.stroke[0].width > gray.props.style.stroke[1].width);
   window.render(entry, { ...state, alternatives: [untouched], previewLines: lines.slice(0, 1) });
   assert(!entry.objects.has(gray));
   assert.equal(entry.routeObjects[0], selected);

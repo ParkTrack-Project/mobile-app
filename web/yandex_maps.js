@@ -1868,7 +1868,17 @@
       shown.add(id);
       const style = {
         zIndex: 24,
-        stroke: [{ color: state.alternativeColor, width: mapStyle.routeWidth * .8 }],
+        // Keep alternatives muted, but give each line a small under-stroke so
+        // diverging routes remain distinguishable at intersections. The
+        // selected route uses zIndex 28+ and therefore stays above it.
+        stroke: [
+          {
+            color: state.theme === 'dark' ? '#182631' : '#ffffff',
+            width: mapStyle.routeWidth * .98,
+            opacity: .8,
+          },
+          { color: state.alternativeColor, width: mapStyle.routeWidth * .8 },
+        ],
       };
       const existing = alternatives.get(id);
       if (existing) {
