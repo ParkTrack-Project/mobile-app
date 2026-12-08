@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
@@ -98,6 +99,7 @@ void main() {
 
   tearDown(() async {
     container.dispose();
+    location.quarantine.dispose();
     await location.positions.close();
   });
 
@@ -361,7 +363,7 @@ void main() {
   });
 
   test(
-    'rerouting clears the old signal and reevaluates replacement topology',
+    'signals survive location loss and reevaluate after confirmed deviation',
     () async {
       await navigation.startNavigation(
         zoneId: 1,
@@ -389,6 +391,14 @@ void main() {
       );
       final oldSignal = (await fix(0)).maneuverSignal;
       expect(oldSignal?.side, 'left');
+
+      location.quarantine.value = true;
+      final uncertain = container.read(navigationProvider)!;
+      expect(uncertain.locationUncertain, isTrue);
+      expect(uncertain.maneuverSignal, oldSignal);
+
+      location.quarantine.value = false;
+      expect((await fix(0)).maneuverSignal, oldSignal);
 
       final recalculating = await sustainedDeviation(70);
       expect(recalculating.isRecalculating, isTrue);
@@ -500,7 +510,14 @@ NavigationData _dataForProgress({
 
 class _Location extends PreferredLocationService {
   final positions = StreamController<Position>.broadcast();
+  final quarantine = ValueNotifier(false);
   Position? latest;
+
+  @override
+  ValueListenable<bool> get referenceQuarantine => quarantine;
+
+  @override
+  bool get quarantinedReference => quarantine.value;
 
   @override
   Position? get recentAcceptedPosition => latest;
