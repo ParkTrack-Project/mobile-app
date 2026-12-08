@@ -246,6 +246,36 @@ void main() {
   });
 
   test(
+    'an unjoined reroute waits for a materially different approach',
+    () async {
+      final deviation = await sustainedDeviation(70);
+      final entry = deviation.currentPosition;
+      navigation.response.complete(
+        YandexRoute(
+          points: [
+            entry,
+            Point(latitude: entry.latitude, longitude: entry.longitude + .001),
+            _route.last,
+          ],
+          durationSeconds: 100,
+          distanceMeters: 1200,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(navigationProvider)!.isSnapped, isFalse);
+      for (var index = 0; index < 17; index++) {
+        await fix(70 + 5.0 * index);
+      }
+      expect(container.read(navigationProvider)!.isOffRoute, isTrue);
+      expect(navigation.requests, 1);
+      for (var index = 0; index < 12; index++) {
+        await fix(155 + 10.0 * index);
+      }
+      expect(navigation.requests, 2);
+    },
+  );
+
+  test(
     'failed reroute preserves the current route with a compact status',
     () async {
       final active = await fix(0);

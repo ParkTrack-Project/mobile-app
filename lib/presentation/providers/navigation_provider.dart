@@ -172,6 +172,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int _locationRevision = 0;
   DateTime? _retryAfter;
   Point? _lastRerouteOrigin;
+  ({Point origin, double? course})? _unjoinedReroute;
   final _movementEstimator = NavigationMovementEstimator();
   NavigationMovement _movement = const NavigationMovement();
   Position? _movementFix;
@@ -333,6 +334,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _routeMatcher = NavigationRouteMatcher();
     _routeObservation = null;
     _deviationSince = null;
+    _unjoinedReroute = null;
     final origin = requestedOrigin;
     _departureApproach =
         origin != null &&
@@ -460,6 +462,23 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       return;
     }
     final deviationSince = _deviationSince ??= position.timestamp;
+    final unjoined = _unjoinedReroute;
+    if (unjoined != null) {
+      final travel = navDistanceM(unjoined.origin, current);
+      final course = _movement.heading;
+      final originalCourse = unjoined.course;
+      final changedDirection =
+          course != null &&
+          originalCourse != null &&
+          (_movement.speedMps ?? 0) >= 1.5 &&
+          ((course - originalCourse + 540) % 360 - 180).abs() >= 65;
+      // Repeatedly asking for a road entry from the same unjoined approach
+      // tends to return the same road. Retry as the approach itself changes.
+      if (travel < 3 * _offRouteMeters &&
+          !(changedDirection && travel > _offRouteMeters + position.accuracy)) {
+        return;
+      }
+    }
     if (position.timestamp.difference(deviationSince) >=
             const Duration(milliseconds: 600) &&
         !_recalculating &&
@@ -511,8 +530,16 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final observedMatch = observation.match;
     final offset = observedMatch.distanceFromRoute;
     final coarse = _positionAccuracy > LocationAccuracyPolicy.navigationStart;
+    if (_unjoinedReroute != null &&
+        !coarse &&
+        !observation.pendingRematch &&
+        offset <= 20 &&
+        prepared.progressAt(observedMatch) >= 12) {
+      _unjoinedReroute = null;
+    }
     _snapped =
         !coarse &&
+        _unjoinedReroute == null &&
         !observation.pendingRematch &&
         offset <= (_snapped ? _snapExitMeters : _snapEnterMeters);
     final approach = _departureApproach;
@@ -621,6 +648,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final destination = _destination;
     if (destination == null) return;
     _lastRerouteOrigin = from;
+    final requestCourse = _movement.heading;
     _recalculating = true;
     _rerouteFailed = false;
     try {
@@ -658,6 +686,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         maneuverPositions: route.maneuverPositions,
         requestedOrigin: route.requestedOrigin ?? from,
       );
+      _unjoinedReroute = (origin: from, course: requestCourse);
       if (kIsWeb) {
         debugPrint(
           '[ParkTrackRoute] reroute accepted: vertices=${route.points.length}, '
