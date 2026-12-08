@@ -116,6 +116,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   DateTime? _lastFixAt;
   double _speedKmh = 0;
   double _forecastSpeedMps = 0;
+  DateTime _now() => ref.read(navigationClockProvider)();
   CursorForecast? _cursorForecast;
   int? _cursorFixId;
   int? _firstUTurnIndex;
@@ -248,13 +249,10 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     bool? firstUTurnRight,
     required List<double> maneuverPositions,
     Point? requestedOrigin,
-    String change = 'start',
   }) {
-    final destination = _destination;
     NavigationTrace.sink?.call('route', {
       'operation': 'guidance',
       'status': 'installed',
-      'reason': change,
       'geometry': [
         for (final p in points) [p.latitude, p.longitude],
       ],
@@ -262,15 +260,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       'maneuvers': maneuverPositions,
       'duration': seconds,
       'distance': meters,
-      'zoneId': _zoneId,
-      'destination': destination == null
-          ? null
-          : [destination.latitude, destination.longitude],
-      'requestedOrigin': requestedOrigin == null
-          ? null
-          : [requestedOrigin.latitude, requestedOrigin.longitude],
-      'firstUTurnIndex': firstUTurnIndex,
-      'firstUTurnRight': firstUTurnRight,
     }, false);
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
@@ -602,7 +591,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         debugPrint(
           '[ParkTrackRoute] reroute start trigger=off_route source=$source '
           'accuracyM=${_positionAccuracy.round()} '
-          'ageMs=${fix == null ? null : _now().difference(fix).inMilliseconds}',
+          'ageMs=${fix == null ? null : DateTime.now().difference(fix).inMilliseconds}',
         );
       }
       final request =
@@ -613,21 +602,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       ).timeout(const Duration(seconds: 16));
       if (generation != _navigationGeneration ||
           locationRevision != _locationRevision) {
-        NavigationTrace.sink?.call('route', {
-          'operation': 'reroute',
-          'status': 'ignored',
-          'reason': 'obsolete_request',
-        }, false);
         return;
       }
-      if (state?.isOffRoute != true) {
-        NavigationTrace.sink?.call('route', {
-          'operation': 'reroute',
-          'status': 'ignored',
-          'reason': 'back_on_route',
-        }, false);
-        return;
-      }
+      if (state?.isOffRoute != true) return;
       if (route == null || !PreparedRoute(route.points).isValid) {
         throw const FormatException('Invalid reroute geometry');
       }
@@ -640,7 +617,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         firstUTurnRight: route.firstUTurnRight,
         maneuverPositions: route.maneuverPositions,
         requestedOrigin: route.requestedOrigin,
-        change: 'reroute',
       );
       if (kIsWeb) {
         debugPrint(

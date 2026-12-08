@@ -93,7 +93,6 @@ class NavigationRecorder extends ChangeNotifier {
   Future<void> start({
     required bool markerLights,
     required bool trafficLayer,
-    bool? networkProviderAvailable,
   }) async {
     if (_busy || recording) return;
     _busy = true;
@@ -149,12 +148,6 @@ class NavigationRecorder extends ChangeNotifier {
       });
       SchedulerBinding.instance.addTimingsCallback(_frames);
       NavigationTrace.sink = _record;
-      if (networkProviderAvailable != null) {
-        _record('provider', {
-          'source': 'android-network',
-          'available': networkProviderAvailable,
-        }, false);
-      }
     } catch (_) {
       error = 'start_failed';
     } finally {
@@ -190,7 +183,6 @@ class NavigationRecorder extends ChangeNotifier {
     switch (event) {
       case 'raw_location' when source is String:
         _latestRaw = fields;
-        _providers.putIfAbsent(source, () => true);
         if (fields['measurementMs'] case final int timestamp
             when timestamp > (_lastRawMeasurement[source] ?? 0)) {
           _lastRawMeasurement[source] = timestamp;
@@ -394,12 +386,6 @@ const _eventFields = <String, Set<String>>{
     'signal',
   },
   'route': {
-    'reason',
-    'destination',
-    'requestedOrigin',
-    'zoneId',
-    'firstUTurnIndex',
-    'firstUTurnRight',
     'geometry',
     'traffic',
     'maneuvers',

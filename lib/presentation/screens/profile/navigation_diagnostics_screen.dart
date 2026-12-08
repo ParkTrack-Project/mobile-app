@@ -6,7 +6,6 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../core/services/navigation_recorder.dart';
 import '../../providers/settings_provider.dart';
-import '../../providers/app_providers.dart';
 
 class NavigationDiagnosticsScreen extends ConsumerStatefulWidget {
   const NavigationDiagnosticsScreen({super.key});
@@ -77,9 +76,6 @@ class _NavigationDiagnosticsScreenState
                         await _recorder.start(
                           markerLights: settings.navigationMarkerLights,
                           trafficLayer: settings.trafficLayerVisible,
-                          networkProviderAvailable: ref
-                              .read(preferredLocationServiceProvider)
-                              .networkProviderAvailable,
                         );
                       }
                       if (mounted) {

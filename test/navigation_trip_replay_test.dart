@@ -6,10 +6,8 @@ import 'package:archive/archive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:mobile/core/network/api_exception.dart';
 import 'package:mobile/core/services/navigation_trace.dart';
 import 'package:mobile/core/services/preferred_location_service.dart';
-import 'package:mobile/core/services/yandex_web_route.dart';
 import 'package:mobile/core/utils/nav_math.dart';
 import 'package:mobile/presentation/providers/app_providers.dart';
 import 'package:mobile/presentation/providers/navigation_provider.dart';
@@ -30,8 +28,7 @@ void main() {
     final outputs = <Map<String, Object?>>[];
     var timeUs = 0;
     var wallUs = 0;
-    var fixes = 0;
-    int? measurementOrigin;
+    int? measurementOrigin = manifest['clockAnchorMs'] as int?;
     final epoch = DateTime.utc(2025);
     DateTime clock() => epoch.add(Duration(microseconds: timeUs));
     final input = StreamController<LocationInput>();
@@ -40,24 +37,12 @@ void main() {
       locationInput: input.stream,
       clock: clock,
     );
-    Completer<YandexRoute?>? pendingReroute;
-    void returnReroute(YandexRoute? route, {AppFailure? failure}) {
-      final request = pendingReroute;
-      pendingReroute = null;
-      if (request == null) return;
-      if (failure == null) {
-        request.complete(route);
-      } else {
-        request.completeError(failure);
-      }
-    }
-
     final container = ProviderContainer(
       overrides: [
         preferredLocationServiceProvider.overrideWithValue(service),
         navigationClockProvider.overrideWithValue(clock),
         navigationRerouteRequestProvider.overrideWithValue(
-          (_, _) => (pendingReroute = Completer<YandexRoute?>()).future,
+          (_, _) async => null,
         ),
       ],
     );
@@ -65,10 +50,7 @@ void main() {
     await tester.pump();
     NavigationTrace.sink = (event, fields, _) {
       if (timeUs >= start &&
-          (event == 'location_decision' ||
-              event == 'navigation' ||
-              event == 'provider' ||
-              event == 'route')) {
+          (event == 'location_decision' || event == 'navigation')) {
         outputs.add({
           'tUs': timeUs,
           'event': event,
@@ -87,7 +69,6 @@ void main() {
         final event = row['event'];
         if (event != 'raw_location' &&
             event != 'route' &&
-            event != 'provider' &&
             event != 'navigation') {
           continue;
         }
@@ -104,7 +85,6 @@ void main() {
         wallUs = eventUs;
         await tester.pump(elapsed);
         if (event == 'raw_location') {
-          fixes++;
           final received = row['receivedMs'] as int;
           final measured = row['measurementMs'] as int;
           measurementOrigin ??= received - eventUs ~/ 1000;
@@ -123,65 +103,45 @@ void main() {
             speedAccuracy: _number(row, 'speedAccuracy', 0),
             isMocked: row['mocked'] == true,
           );
-          final source = row['source'] as String;
-          final position = source.startsWith('android-')
-              ? AndroidProviderPosition({
-                  ...fix.toJson(),
-                  'provider': source.substring('android-'.length),
-                  'elapsed_realtime_ns': row['elapsedRealtimeNs'],
-                })
-              : fix;
-          input.add((position: position, source: source, available: null));
+          input.add((
+            position: fix,
+            network: row['source'] == 'android-network',
+            gps: row['source'] == 'android-gps',
+          ));
           await tester.pump();
-        } else if (event == 'provider') {
-          final source = row['source'];
-          final available = row['available'];
-          if (source is String && available is bool) {
-            input.add((position: null, source: source, available: available));
-            await tester.pump();
-          }
-        } else if (event == 'route' && row['operation'] == 'reroute') {
-          final status = row['status'];
-          if (status == 'failed' || status == 'ignored') {
-            final kind = AppFailureKind.values.asNameMap()[row['failure']];
-            returnReroute(
-              null,
-              failure: kind == null ? null : AppFailure(kind),
-            );
-            await tester.pump();
-          }
         } else if (event == 'route' &&
             row['operation'] == 'guidance' &&
             row['status'] == 'installed') {
-          final route = _recordedRoute(row);
-          if (route.points.length < 2) continue;
-          if (row['reason'] == 'reroute') {
-            returnReroute(route);
-            await tester.pump();
-            continue;
-          }
+          final points = (row['geometry'] as List).map((value) {
+            final pair = value as List;
+            return Point(
+              latitude: (pair[0] as num).toDouble(),
+              longitude: (pair[1] as num).toDouble(),
+            );
+          }).toList();
+          if (points.length < 2) continue;
           final initial = service.recentAcceptedPosition;
-          final destination = _point(row['destination']) ?? route.points.last;
           await notifier.startNavigation(
-            zoneId: row['zoneId'] as int? ?? 0,
-            route: route.points,
-            traffic: route.traffic,
-            firstUTurnIndex: route.firstUTurnIndex,
-            firstUTurnRight: route.firstUTurnRight,
-            requestedOrigin: route.requestedOrigin,
-            maneuverPositions: route.maneuverPositions,
-            totalSeconds: route.durationSeconds,
-            totalMeters: route.distanceMeters,
+            zoneId: 0,
+            route: points,
+            traffic: (row['traffic'] as List? ?? const [])
+                .map((name) => RouteTraffic.values.byName(name as String))
+                .toList(),
+            maneuverPositions: (row['maneuvers'] as List? ?? const [])
+                .map((number) => (number as num).toDouble())
+                .toList(),
+            totalSeconds: _number(row, 'duration', 0),
+            totalMeters: _number(row, 'distance', 0),
             initialPosition: initial == null
-                ? route.points.first
+                ? points.first
                 : Point(
                     latitude: initial.latitude,
                     longitude: initial.longitude,
                   ),
             initialFixAt: initial?.timestamp,
             initialAccuracy: initial?.accuracy ?? 0,
-            destLat: destination.latitude,
-            destLon: destination.longitude,
+            destLat: points.last.latitude,
+            destLon: points.last.longitude,
           );
         } else if (event == 'navigation' &&
             row['state'] == 'stopped' &&
@@ -195,11 +155,12 @@ void main() {
           output,
         ).writeAsStringSync('${outputs.map(jsonEncode).join('\n')}\n');
       }
-      expect(fixes, greaterThan(0));
+      expect(
+        outputs.where((row) => row['event'] == 'location_decision'),
+        isNotEmpty,
+      );
     } finally {
       NavigationTrace.sink = null;
-      returnReroute(null);
-      await tester.pump();
       container.dispose();
       unawaited(accepted.cancel());
       unawaited(input.close());
@@ -207,29 +168,6 @@ void main() {
     }
   }, skip: path == null);
 }
-
-YandexRoute _recordedRoute(Map<String, dynamic> row) => YandexRoute(
-  points: (row['geometry'] as List).map(_point).whereType<Point>().toList(),
-  durationSeconds: _number(row, 'duration', 0),
-  distanceMeters: _number(row, 'distance', 0),
-  traffic: (row['traffic'] as List? ?? const [])
-      .map((name) => RouteTraffic.values.byName(name as String))
-      .toList(),
-  maneuverPositions: (row['maneuvers'] as List? ?? const [])
-      .map((number) => (number as num).toDouble())
-      .toList(),
-  firstUTurnIndex: row['firstUTurnIndex'] as int?,
-  firstUTurnRight: row['firstUTurnRight'] as bool?,
-  requestedOrigin: _point(row['requestedOrigin']),
-);
-
-Point? _point(Object? value) => switch (value) {
-  [final num lat, final num lon] => Point(
-    latitude: lat.toDouble(),
-    longitude: lon.toDouble(),
-  ),
-  _ => null,
-};
 
 double _number(Map<String, dynamic> row, String name, [double? fallback]) =>
     (row[name] as num?)?.toDouble() ?? fallback ?? double.nan;
