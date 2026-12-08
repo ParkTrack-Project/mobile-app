@@ -5,7 +5,7 @@ import 'nav_math.dart';
 /// Supplies a zoom target to the existing navigation follow camera.
 class AdaptiveNavigationZoom {
   static const maximumFixAge = Duration(seconds: 5);
-  static const _updateInterval = Duration(milliseconds: 650);
+  static const _updateInterval = Duration(milliseconds: 450);
   static const _filterTime = Duration(milliseconds: 900);
   static const _speedFilterReset = Duration(seconds: 5);
   static const _minimumZoomChange = .16;
@@ -13,7 +13,7 @@ class AdaptiveNavigationZoom {
   static const _overviewSpeedKmh = 35.0;
   static const _maximumOverviewSpeedKmh = 95.0;
   static const _maximumZoomOut = 1.15;
-  static const _maximumZoomIn = .85;
+  static const _maximumZoomIn = 2.45;
 
   Duration? _lastFix;
   Duration? _lastChange;
@@ -71,14 +71,18 @@ class AdaptiveNavigationZoom {
       };
       final adjacentTurn =
           followingTurnSpacing != null && followingTurnSpacing < 110;
-      final window =
-          (math.max(3, _filteredSpeed / 3.6) * (adjacentTurn ? 13 : 10)).clamp(
-            55,
-            240,
+      final approachDistance =
+          (175 + _filteredSpeed * .75 + (adjacentTurn ? 12 : 0)).clamp(
+            175.0,
+            245.0,
           );
-      final approach = (1 - (turnDistance - 18) / window).clamp(0, 1);
+      final approach =
+          ((approachDistance - turnDistance) / (approachDistance - 38)).clamp(
+            0,
+            1,
+          );
       final detail = approach * approach * (3 - 2 * approach);
-      final availableHeight = (viewportHeight / 400).clamp(.65, 1.05);
+      final availableHeight = (viewportHeight / 420).clamp(.74, 1.12);
       final close =
           _maximumZoomIn *
           math.min(1, complexity + (adjacentTurn ? .12 : 0)) *
@@ -86,7 +90,9 @@ class AdaptiveNavigationZoom {
       zoomOffset += (close - zoomOffset) * detail;
     }
     final candidate = neutralZoom + zoomOffset;
-    if (_target == null || (candidate - _target!).abs() >= _minimumZoomChange) {
+    if (_target == null ||
+        (candidate - _target!).abs() >= _minimumZoomChange ||
+        (nextTurn == null && (candidate - _target!).abs() > .001)) {
       final previous = _target;
       _target = previous == null
           ? candidate
