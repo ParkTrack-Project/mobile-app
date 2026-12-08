@@ -1432,6 +1432,54 @@
     entry.navigationAnimationPositionAt = null;
   }
 
+  function scheduleNavigationFollow(entry) {
+    if (entry.navigationCameraFrame != null || !entry.navigationFollowCamera) return;
+    entry.navigationCameraFrame = requestAnimationFrame(now => {
+      entry.navigationCameraFrame = null;
+      if (!entry.map || entry.userGestureActive || !entry.latestState?.navigationFollowing) {
+        entry.navigationCameraTime = null;
+        return;
+      }
+      const desired = entry.navigationFollowCamera;
+      if (!desired) return;
+      const dt = Math.min(.07, Math.max(.015, (now - (entry.navigationCameraTime ?? now - 32)) / 1000));
+      entry.navigationCameraTime = now;
+      const marker = entry.navigationCoordinates || entry.navigationTarget || desired.center;
+      const center = [marker[0] + desired.offset[0], marker[1] + desired.offset[1]];
+      const bearing = entry.latestState.navigation?.[3] && entry.visualNavigationBearing != null
+        ? entry.visualNavigationBearing : desired.bearing;
+      const zoom = entry.map.zoom;
+      const from = entry.map.center;
+      const azimuth = mapAzimuthDegrees(entry.map);
+      const tilt = Number(entry.map.tilt || 0);
+      const angle = longitudeDelta(bearing, azimuth);
+      const longitude = longitudeDelta(center[0], from[0]);
+      const latitude = center[1] - from[1];
+      if (Math.hypot(longitude, latitude) < .000001 && Math.abs(angle) < .25 &&
+          Math.abs(zoom - desired.zoom) < .015 && Math.abs(tilt - desired.tilt) < .003) {
+        entry.navigationCameraTime = null;
+        return;
+      }
+      const positionBlend = 1 - Math.exp(-dt / .15);
+      const lensBlend = 1 - Math.exp(-dt / .32);
+      const step = (value, limit) => Math.max(-dt * limit, Math.min(dt * limit, value));
+      entry.map.update({
+        margin: desired.margin,
+        location: {
+          center: [from[0] + longitude * positionBlend, from[1] + latitude * positionBlend],
+          zoom: zoom + step((desired.zoom - zoom) * lensBlend, 1.65),
+          duration: 0,
+        },
+        camera: {
+          azimuth: cameraAzimuth(azimuth + step(angle * (1 - Math.exp(-dt / .16)), 185)),
+          tilt: tilt + step((desired.tilt - tilt) * lensBlend, .59),
+          duration: 0,
+        },
+      });
+      scheduleNavigationFollow(entry);
+    });
+  }
+
   function animateNavigationMarker(entry, target, state, handoff = false) {
     const fixId = state.navigationFixId ?? null;
     const correctionDuration = state.navigationCorrectionMs ?? 280;
@@ -1505,26 +1553,12 @@
       const dy = next[1] - current[1];
       if (state.navigationLeadLines?.length && state.navigationJitterMeters === 0 &&
           Math.hypot(dx, dy) > 0.0000001) {
-        const bearing = Math.atan2(dx, dy) * 180 / Math.PI;
-        entry.visualNavigationBearing = (bearing + 360) % 360;
+        const bearing = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+        const previous = entry.visualNavigationBearing ?? state.navigation?.[2] ?? bearing;
+        entry.visualNavigationBearing = (previous + longitudeDelta(bearing, previous) * .22 + 360) % 360;
         entry.navigationMarkerObject?.setHeading?.(entry.visualNavigationBearing);
       }
-      if (state.navigationFollowing && entry.latestState?.navigationFollowing &&
-          !entry.userGestureActive && entry.navigationFollowCamera &&
-          now >= entry.navigationFollowUntil &&
-          now - (entry.lastNavigationFollowFrame ?? -Infinity) >= 30) {
-        entry.lastNavigationFollowFrame = now;
-        const { zoom, tilt, azimuth } = entry.navigationFollowCamera;
-        entry.map.update({
-          location: { center: current, zoom, duration: 0 },
-          camera: {
-            azimuth: state.navigation[3] && entry.visualNavigationBearing != null
-              ? cameraAzimuth(entry.visualNavigationBearing) : azimuth,
-            tilt,
-            duration: 0,
-          },
-        });
-      }
+      if (state.navigationFollowing && !entry.userGestureActive) scheduleNavigationFollow(entry);
       entry.navigationAnimationFrame = elapsed < correctionMs + forecastMs
         ? requestAnimationFrame(tick)
         : null;
@@ -1559,6 +1593,9 @@
     entry.navigationFixId = null;
     entry.visualNavigationBearing = null;
     entry.navigationFollowCamera = null;
+    if (entry.navigationCameraFrame != null) cancelAnimationFrame(entry.navigationCameraFrame);
+    entry.navigationCameraFrame = null;
+    entry.navigationCameraTime = null;
   }
 
   function renderSafely(entry, component, renderComponent) {
@@ -2213,16 +2250,27 @@
       const entry = entries.get(id);
       if (entry && entry.map) {
         const duration = Math.max(0, Number(durationMilliseconds) || 0);
+        const margin = [top || 0, right || 0, bottom || 0, left || 0];
+        if (entry.latestState?.navigationFollowing && entry.navigationTarget) {
+          const [markerLon, markerLat] = entry.navigationTarget;
+          entry.navigationFollowCamera = {
+            center: [lon, lat],
+            offset: [longitudeDelta(lon, markerLon), lat - markerLat],
+            bearing: azimuth,
+            zoom,
+            tilt: 0,
+            margin,
+          };
+          entry.map.update({ margin });
+          scheduleNavigationFollow(entry);
+          return;
+        }
         const held = entry.navigationMarkerObject && entry.navigationJitterMeters > 0
           ? entry.navigationCoordinates : null;
         const center = entry.navigationAnimationPositionAt?.(performance.now() + duration) || held || [lon, lat];
         const camera = { azimuth: cameraAzimuth(azimuth), tilt: 0 };
-        entry.navigationFollowCamera = { zoom, ...camera };
-        const initial = !entry.navigationFollowUntil || duration >= 500;
-        if (initial) entry.navigationFollowUntil = performance.now() + duration;
-        if (!initial && entry.navigationAnimationFrame != null) return;
         entry.map.update({
-          margin: [top || 0, right || 0, bottom || 0, left || 0],
+          margin,
           location: { center, zoom, duration },
           camera: { ...camera, duration },
         });
