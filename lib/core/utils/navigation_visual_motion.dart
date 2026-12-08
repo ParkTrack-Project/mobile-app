@@ -28,6 +28,7 @@ class NavigationMotionPolicy {
     required double speedKmh,
     required bool sameRoute,
     required bool matchedPath,
+    bool? stationary,
   }) {
     if (!sameRoute ||
         fixTime == null ||
@@ -39,16 +40,16 @@ class NavigationMotionPolicy {
     final elapsed = previousFixTime == null
         ? _nominalGap
         : Duration(microseconds: fixTime - previousFixTime);
-    if (elapsed <= Duration.zero || elapsed > _maximumGap) return snap;
+    if (elapsed <= Duration.zero) return snap;
     final plausibleTravel = speedKmh / 3.6 * elapsed.inMicroseconds / 1000000;
     final threshold = matchedPath
         ? math.max(16, 8 + 2.2 * plausibleTravel)
         : _maximumDirectMotionMeters;
-    if (distanceMeters > threshold) return snap;
+    if (distanceMeters > math.max(threshold, 65)) return snap;
 
-    final stopped = speedKmh < _stationarySpeedKmh;
+    final stopped = stationary ?? speedKmh < _stationarySpeedKmh;
     final milliseconds =
-        (elapsed.inMilliseconds * (.48 + math.min(speedKmh, 100) / 400))
+        (elapsed.inMilliseconds * (.72 + math.min(speedKmh, 100) / 500))
             .round()
             .clamp(
               _minimumCorrectionMilliseconds,
@@ -57,7 +58,7 @@ class NavigationMotionPolicy {
     return NavigationMotionPolicy._(
       Duration(milliseconds: milliseconds),
       stopped ? _stationaryJitterMeters : 0,
-      !stopped,
+      !stopped && elapsed <= _maximumGap,
     );
   }
 
@@ -72,6 +73,8 @@ class NavigationMotionPath {
 
   final List<Point> points;
   final List<double> _meters;
+
+  double get length => _meters.last;
 
   static List<double> _distances(List<Point> points) {
     var distance = 0.0;
@@ -116,5 +119,104 @@ class NavigationMotionPath {
       ),
       nextIndex: first,
     );
+  }
+}
+
+typedef NavigationPose = ({Point point, RouteMatch? match});
+
+/// One transition from the last displayed pose. Route-bound samples carry
+/// their segment through rendering, so a crossing cannot rematch the marker.
+class NavigationPoseMotion {
+  NavigationPoseMotion({
+    required this.start,
+    required this.target,
+    required this.route,
+    required NavigationMotionPolicy policy,
+    CursorForecast? forecast,
+  }) {
+    final from = start.match;
+    final to = target.match;
+    if (route != null && to != null) {
+      _targetMeters = route!.progressAt(to);
+      if (from != null) {
+        final origin = route!.progressAt(from);
+        final chord = navDistanceM(start.point, target.point);
+        // A confirmed global rematch is a geographic correction. Traversing
+        // the intervening route would visualize movement that never occurred.
+        if ((_targetMeters - origin).abs() <= math.max(25, 2.5 * chord)) {
+          _startMeters = origin;
+        }
+      }
+    }
+
+    final forecastMeters =
+        forecast == null || !policy.allowForecast || to == null
+        ? 0.0
+        : NavigationMotionPath(forecast.path).length;
+    _endMeters = _targetMeters + forecastMeters;
+    if (forecastMeters > 0) {
+      _forecastDuration = forecast!.duration;
+      final origin = _startMeters;
+      if (origin != null && origin > _targetMeters && origin <= _endMeters) {
+        _forecastDuration *= (_endMeters - origin) / forecastMeters;
+        _targetMeters = origin;
+      }
+    }
+    if (start.point != target.point) {
+      _correctionDuration = policy.correction;
+    }
+    if (_startMeters == _targetMeters && _forecastDuration > Duration.zero) {
+      _correctionDuration = Duration.zero;
+    }
+    if (_startMeters == null && _correctionDuration > Duration.zero) {
+      _direct = NavigationMotionPath([start.point, target.point]);
+    }
+  }
+
+  final NavigationPose start;
+  final NavigationPose target;
+  final PreparedRoute? route;
+  double? _startMeters;
+  double _targetMeters = 0;
+  late final double _endMeters;
+  Duration _correctionDuration = Duration.zero;
+  Duration _forecastDuration = Duration.zero;
+  NavigationMotionPath? _direct;
+
+  Duration get duration => _correctionDuration + _forecastDuration;
+
+  RouteMatch? get tail {
+    final match = target.match;
+    if (match == null || route == null) return null;
+    return route!.matchAtProgress(
+      math.max(_startMeters ?? _targetMeters, _endMeters),
+      hintSegment: match.segment,
+    );
+  }
+
+  NavigationPose sample(double fraction) {
+    if (fraction <= 0 && duration > Duration.zero) return start;
+    final elapsed = fraction * duration.inMicroseconds;
+    final correction = _correctionDuration.inMicroseconds;
+    if (elapsed < correction) {
+      final t = elapsed / correction;
+      if (_direct case final direct?) {
+        return (point: direct.pointAt(t), match: null);
+      }
+      final origin = _startMeters!;
+      return _at(origin + (_targetMeters - origin) * t);
+    }
+    final forecast = _forecastDuration.inMicroseconds;
+    if (forecast == 0) return target;
+    final t = ((elapsed - correction) / forecast).clamp(0.0, 1.0);
+    return _at(_targetMeters + (_endMeters - _targetMeters) * t);
+  }
+
+  NavigationPose _at(double meters) {
+    final match = route!.matchAtProgress(
+      meters,
+      hintSegment: target.match!.segment,
+    );
+    return (point: match.projectedPoint, match: match);
   }
 }
