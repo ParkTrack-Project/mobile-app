@@ -247,7 +247,7 @@ void main() {
     expect(network.currentCalls, 0);
   });
 
-  test('brief network gaps never start the GPS stream', () async {
+  test('brief network gaps keep the fallback subscription warm', () async {
     final network = _FakeNetworkSource();
     final gps = StreamController<Position>.broadcast(sync: true);
     final platform = _FakeLocationPlatform(
@@ -278,7 +278,7 @@ void main() {
     network.add(fixes[2]);
     await Future<void>.delayed(const Duration(milliseconds: 20));
 
-    expect(platform.streamCalls, 0);
+    expect(platform.streamCalls, 1);
     expect(received, fixes);
 
     await subscription.cancel();
@@ -307,7 +307,7 @@ void main() {
     final navigation = service.watchCurrentPosition().listen(navFixes.add);
     await _flush();
 
-    expect(platform.streamCalls, 0);
+    expect(platform.streamCalls, 1);
     expect(network.watchCalls, 1);
     final liveFix = _position(1, 1);
     network.add(liveFix);
@@ -332,7 +332,7 @@ void main() {
     await network.close();
   });
 
-  test('starts GPS only after network has been silent for the grace', () async {
+  test('uses the first plausible fallback fix without a network fix', () async {
     final network = _FakeNetworkSource();
     final gps = StreamController<Position>.broadcast(sync: true);
     final platform = _FakeLocationPlatform(
@@ -351,10 +351,6 @@ void main() {
     final subscription = service.watchCurrentPosition().listen(received.add);
     await _flush();
 
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(platform.streamCalls, 0);
-
-    await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(platform.streamCalls, 1);
     gps.add(_position(2, 2));
     await _flush();
@@ -366,6 +362,7 @@ void main() {
   });
 
   test('falls back after the last good network fix goes quiet', () async {
+    var now = _fixAfter(0);
     final network = _FakeNetworkSource();
     final gps = StreamController<Position>.broadcast(sync: true);
     final platform = _FakeLocationPlatform(
@@ -379,19 +376,24 @@ void main() {
       networkStorage: _FakeLocationStorage(),
       preferAndroidNetwork: true,
       networkFallbackDelay: grace,
+      clock: () => now,
     );
-    final subscription = service.watchCurrentPosition().listen((_) {});
+    final received = <Position>[];
+    final subscription = service.watchCurrentPosition().listen(received.add);
     await _flush();
     network.add(_position(1, 1));
     await _flush();
 
     network.add(_position(1.1, 1.1, accuracy: 100));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(platform.streamCalls, 0);
-
     network.add(_position(1.2, 1.2, timestamp: _fixAfter(-60000)));
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    now = _fixAfter(1200);
+    final spoofed = _position(1.04, 1, timestamp: _fixAfter(1000));
+    final fallback = _position(1.00001, 1, timestamp: _fixAfter(1150));
+    gps.add(spoofed);
+    gps.add(fallback);
+    await _flush();
     expect(platform.streamCalls, 1);
+    expect(received, [_position(1, 1), fallback]);
 
     await subscription.cancel();
     await gps.close();
@@ -418,9 +420,9 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
 
     gps.add(_position(2, 2));
-    final recovered = _position(1, 1, timestamp: _fixAfter(1));
+    final recovered = _position(2.00001, 2, timestamp: _fixAfter(1));
     network.add(recovered);
-    gps.add(_position(3, 3));
+    gps.add(_position(2.00002, 2, timestamp: _fixAfter(2)));
     await _flush();
 
     expect(received, [_position(2, 2), recovered]);

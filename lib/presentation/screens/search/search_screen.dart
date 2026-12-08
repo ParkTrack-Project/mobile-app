@@ -2,9 +2,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import '../../providers/routing_provider.dart';
+import '../../providers/app_providers.dart';
+import '../map/widgets/parking_result_formatter.dart';
 import '../../../core/localization/app_localizations.dart';
 import 'place_search_models.dart';
 import 'place_search_service.dart';
@@ -406,12 +409,39 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 itemCount: _suggestions.length,
                 itemBuilder: (_, i) {
                   final item = _suggestions[i];
+                  final origin = ref
+                      .read(preferredLocationServiceProvider)
+                      .recentAcceptedPosition;
+                  final latitude = item.latitude;
+                  final longitude = item.longitude;
+                  final meters =
+                      origin == null ||
+                          latitude == null ||
+                          longitude == null ||
+                          !latitude.isFinite ||
+                          !longitude.isFinite
+                      ? null
+                      : Geolocator.distanceBetween(
+                          origin.latitude,
+                          origin.longitude,
+                          latitude,
+                          longitude,
+                        ).round();
                   return ListTile(
                     leading: Icon(Icons.place_outlined, color: theme.hintColor),
-                    title: Text(item.title),
+                    title: Text(
+                      item.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: meters == null
+                        ? null
+                        : Text(formatParkingDistance(meters, s) ?? ''),
                     subtitle: item.subtitle != null
                         ? Text(
                             item.subtitle!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: theme.hintColor,
                               fontSize: 13,

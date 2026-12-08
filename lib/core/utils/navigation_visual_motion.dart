@@ -28,6 +28,7 @@ class NavigationMotionPolicy {
     required double speedKmh,
     required bool sameRoute,
     required bool matchedPath,
+    bool? stationary,
   }) {
     if (!sameRoute ||
         fixTime == null ||
@@ -39,16 +40,16 @@ class NavigationMotionPolicy {
     final elapsed = previousFixTime == null
         ? _nominalGap
         : Duration(microseconds: fixTime - previousFixTime);
-    if (elapsed <= Duration.zero || elapsed > _maximumGap) return snap;
+    if (elapsed <= Duration.zero) return snap;
     final plausibleTravel = speedKmh / 3.6 * elapsed.inMicroseconds / 1000000;
     final threshold = matchedPath
         ? math.max(16, 8 + 2.2 * plausibleTravel)
         : _maximumDirectMotionMeters;
-    if (distanceMeters > threshold) return snap;
+    if (distanceMeters > math.max(threshold, 65)) return snap;
 
-    final stopped = speedKmh < _stationarySpeedKmh;
+    final stopped = stationary ?? speedKmh < _stationarySpeedKmh;
     final milliseconds =
-        (elapsed.inMilliseconds * (.48 + math.min(speedKmh, 100) / 400))
+        (elapsed.inMilliseconds * (.72 + math.min(speedKmh, 100) / 500))
             .round()
             .clamp(
               _minimumCorrectionMilliseconds,
@@ -57,7 +58,7 @@ class NavigationMotionPolicy {
     return NavigationMotionPolicy._(
       Duration(milliseconds: milliseconds),
       stopped ? _stationaryJitterMeters : 0,
-      !stopped,
+      !stopped && elapsed <= _maximumGap,
     );
   }
 

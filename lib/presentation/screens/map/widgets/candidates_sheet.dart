@@ -225,10 +225,22 @@ class _CandidatesSheetState extends ConsumerState<CandidatesSheet> {
                       Divider(height: 1, color: colors.outlineVariant),
                       Expanded(
                         child: switch (widget.panelState) {
-                          ParkingResultsPanelState.loading => ResultsSkeleton(
-                            key: const Key('parking_search_loading'),
-                            label: s.searching,
-                            parking: true,
+                          ParkingResultsPanelState.loading => Column(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: Text(
+                                  '${s.searching.replaceFirst(RegExp(r"[.…]+$"), '')}...',
+                                ),
+                              ),
+                              Expanded(
+                                child: ResultsSkeleton(
+                                  key: const Key('parking_search_loading'),
+                                  label: s.searching,
+                                  parking: true,
+                                ),
+                              ),
+                            ],
                           ),
                           ParkingResultsPanelState.routeBuilding => Align(
                             key: const Key('parking_route_building'),
