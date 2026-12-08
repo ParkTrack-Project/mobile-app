@@ -313,6 +313,7 @@ const _eventFields = <String, Set<String>>{
     'altitude',
     'altitudeAccuracy',
     'mocked',
+    'elapsedRealtimeNs',
   },
   'location_decision': {
     'source',

@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/services/location_warning_policy.dart';
+import '../../../../core/services/navigation_trace.dart';
 
 class WifiLocationHint extends ConsumerStatefulWidget {
   const WifiLocationHint({
@@ -107,6 +109,11 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
     }
     if (!mounted) return;
     _wifi = wifi;
+    NavigationTrace.sink?.call('location_settings', {
+      'wifiEnabled': wifi?['enabled'],
+      'wifiConnected': wifi?['connected'],
+      'precise': wifi?['precise'],
+    }, false);
     _update();
   }
 
@@ -135,19 +142,44 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
     final s = ref.watch(l10nProvider);
     final theme = Theme.of(context);
     final showWifi = warning == LocationWarning.wifiDisabled;
+    if (warning == LocationWarning.locationLost ||
+        (warning == LocationWarning.suspicious && !widget.hasUsableFix)) {
+      return Tooltip(
+        message: s.degradedPosition,
+        child: Material(
+          shape: const CircleBorder(),
+          color: theme.colorScheme.surfaceContainerHigh,
+          child: const Padding(
+            padding: EdgeInsets.all(8),
+            child: Icon(Icons.location_disabled, size: 18),
+          ),
+        ),
+      );
+    }
+    if (warning == LocationWarning.suspicious) return const SizedBox.shrink();
+    final showPrecise =
+        (warning == LocationWarning.lowAccuracy ||
+            warning == LocationWarning.networkDegraded) &&
+        _wifi?['precise'] == false;
+    if (!showPrecise &&
+        (warning == LocationWarning.lowAccuracy ||
+            warning == LocationWarning.networkDegraded)) {
+      return const SizedBox.shrink();
+    }
     final text = switch (warning) {
-      LocationWarning.lowAccuracy => s.lowLocationAccuracy,
-      LocationWarning.networkDegraded =>
-        widget.networkProviderAvailable() == false
-            ? s.networkPositionUnavailable
-            : s.networkPositionDegraded,
+      LocationWarning.lowAccuracy ||
+      LocationWarning.networkDegraded => s.preciseLocationRecommended,
       LocationWarning.wifiDisabled => s.wifiLocationHint,
-      LocationWarning.locationLost => s.temporaryLocationUnavailable,
+      LocationWarning.locationLost => s.degradedPosition,
       LocationWarning.suspicious => s.unreliablePosition,
       LocationWarning.permissionDenied => s.locationPermissionDenied,
       LocationWarning.servicesDisabled => s.locationServicesDisabled,
     };
-    final openSettings = showWifi ? _openWifiSettings : widget.openSettings;
+    final openSettings = showWifi
+        ? _openWifiSettings
+        : showPrecise
+        ? Geolocator.openAppSettings
+        : widget.openSettings;
     return Material(
       color: theme.colorScheme.surfaceContainerHigh,
       borderRadius: BorderRadius.circular(12),

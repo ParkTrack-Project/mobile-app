@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:math' show max, min;
 import 'package:flutter/foundation.dart'
     show debugPrint, kDebugMode, kIsWeb, protected;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
+import '../../core/utils/navigation_movement.dart';
 import '../../core/services/yandex_web_route.dart';
 import '../../core/services/preferred_location_service.dart';
 import '../../core/services/navigation_trace.dart';
@@ -16,8 +16,11 @@ class NavigationData {
   final int zoneId;
   final List<Point> route;
   final double remainingMeters;
+  final double confirmedProgressMeters;
   final int remainingSeconds;
   final double speedKmh;
+  final NavigationMovement movement;
+  final bool speedAvailable;
   final NavTurn? nextTurn;
   final bool isOffRoute;
   final bool isRecalculating;
@@ -39,8 +42,11 @@ class NavigationData {
     required this.zoneId,
     required this.route,
     required this.remainingMeters,
+    this.confirmedProgressMeters = 0,
     required this.remainingSeconds,
     required this.speedKmh,
+    this.movement = const NavigationMovement(),
+    this.speedAvailable = true,
     required this.currentPosition,
     required this.heading,
     this.hasMoved = false,
@@ -87,8 +93,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   static const _offRouteMeters = 30.0;
 
   StreamSubscription<Position>? _sub;
-  Timer? _arrivalTimer;
+  DateTime? _arrivalCandidateAt;
   Timer? _signalTimer;
+  Timer? _speedExpiry;
   DrivingSession? _drivingSession;
   YandexWebRouteCancellation? _webRouteCancellation;
 
@@ -101,6 +108,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   Point? _destination;
   int _zoneId = 0;
   int _navigationGeneration = 0;
+  bool completedByArrival = false;
   bool _snapped = false;
   bool _recalculating = false;
   bool _locationUncertain = false;
@@ -110,7 +118,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int _locationRevision = 0;
   DateTime? _retryAfter;
   Point? _lastRerouteOrigin;
-  Position? _headingOrigin;
+  final _movementEstimator = NavigationMovementEstimator();
+  NavigationMovement _movement = const NavigationMovement();
+  Position? _movementFix;
   double? _course;
   Point? _lastPosition;
   DateTime? _lastFixAt;
@@ -146,9 +156,10 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required double destLon,
   }) async {
     final generation = ++_navigationGeneration;
-    _arrivalTimer?.cancel();
+    completedByArrival = false;
     _signalTimer?.cancel();
-    _arrivalTimer = null;
+    _speedExpiry?.cancel();
+    _arrivalCandidateAt = null;
     final subscription = _sub;
     _sub = null;
     final session = _drivingSession;
@@ -161,7 +172,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
 
     _destination = Point(latitude: destLat, longitude: destLon);
     _zoneId = zoneId;
-    _headingOrigin = null;
+    _movementEstimator.reset();
+    _movement = const NavigationMovement();
+    _movementFix = null;
     _course = null;
     _snapped = true;
     _lastPosition = initialPosition;
@@ -213,9 +226,10 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         );
   }
 
-  void stop() {
+  void stop({bool arrived = false}) {
+    completedByArrival = arrived;
     NavigationTrace.sink?.call('navigation', {
-      'state': state?.hasArrived == true ? 'arrived' : 'stopped',
+      'state': arrived ? 'arrived' : 'stopped',
     }, false);
     _disposeResources();
     state = null;
@@ -223,9 +237,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
 
   void _disposeResources() {
     _navigationGeneration++;
-    _arrivalTimer?.cancel();
-    _arrivalTimer = null;
+    _arrivalCandidateAt = null;
     _signalTimer?.cancel();
+    _speedExpiry?.cancel();
     _signalTimer = null;
     _sub?.cancel();
     _sub = null;
@@ -285,6 +299,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _segmentIndex = 0;
     _cursorForecast = null;
     _cursorFixId = null;
+    _movementEstimator.routeChanged();
   }
 
   void setRouteMetadata(
@@ -325,9 +340,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
 
   void _onPosition(Position position) {
     final lastFixAt = _lastFixAt;
-    if ((lastFixAt != null &&
-            !position.timestamp.isAfter(lastFixAt) &&
-            !ref.read(preferredLocationServiceProvider).isAccepted(position)) ||
+    if ((lastFixAt != null && !position.timestamp.isAfter(lastFixAt)) ||
         !LocationAccuracyPolicy.isRecent(position, _now())) {
       return;
     }
@@ -340,39 +353,32 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       latitude: position.latitude,
       longitude: position.longitude,
     );
-    final previousPoint = _lastPosition;
     _lastPosition = current;
-    final speed = position.speed.isFinite ? max(0.0, position.speed) : 0.0;
-    _speedKmh = min(300.0, speed * 3.6);
-    _updateCourse(position, current, speed);
-    final previous = state;
-    final previousFixId = previous?.fixId;
-    final arrivalOffset =
-        (previous?.remainingSeconds ?? 0) * Duration.microsecondsPerSecond;
-    final arrivalMinute =
-        (position.timestamp.microsecondsSinceEpoch + arrivalOffset) ~/
-        Duration.microsecondsPerMinute;
-    final unchangedStop =
-        previous != null &&
-        previousFixId != null &&
-        (previousFixId + arrivalOffset) ~/ Duration.microsecondsPerMinute ==
-            arrivalMinute &&
-        !previous.locationUncertain &&
-        previous.cursorForecast == null &&
-        previous.speedKmh == 0 &&
-        _speedKmh == 0 &&
-        previousPoint == current &&
-        previous.heading == (_course ?? 0);
-    if (!unchangedStop) _publishPosition(current, fromFix: true);
+    _movementFix = position;
+    _publishPosition(current, fromFix: true);
+    _speedExpiry?.cancel();
+    _speedExpiry = Timer(const Duration(milliseconds: 2800), () {
+      _movement = const NavigationMovement();
+      _speedKmh = 0;
+      _cursorForecast = null;
+      _publishPosition(current);
+    });
 
     final nav = state;
     if (nav == null) return;
-    if (nav.hasArrived) {
-      _arrivalTimer ??= Timer(const Duration(seconds: 3), stop);
+    if (nav.hasArrived &&
+        position.accuracy <= 30 &&
+        _now().difference(position.timestamp) <= const Duration(seconds: 3)) {
+      final first = _arrivalCandidateAt ??= position.timestamp;
+      final elapsed = position.timestamp.difference(first);
+      if (elapsed > const Duration(seconds: 4)) {
+        _arrivalCandidateAt = position.timestamp;
+      } else if (elapsed >= const Duration(milliseconds: 600)) {
+        stop(arrived: true);
+      }
       return;
     }
-    _arrivalTimer?.cancel();
-    _arrivalTimer = null;
+    _arrivalCandidateAt = null;
 
     final retryAfter = _retryAfter;
     final lastRerouteOrigin = _lastRerouteOrigin;
@@ -402,55 +408,17 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (_locationUncertain) return;
     _locationUncertain = true;
     _locationRevision++;
-    _arrivalTimer?.cancel();
-    _arrivalTimer = null;
+    _arrivalCandidateAt = null;
     _webRouteCancellation?.cancel();
     _cursorForecast = null;
     _cursorFixId = null;
-    _headingOrigin = null;
+    _movementEstimator.reset();
+    _movement = const NavigationMovement();
+    _movementFix = null;
     _speedKmh = 0;
     _forecastSpeedMps = 0;
     if (_lastPosition case final position?) _publishPosition(position);
   }
-
-  void _updateCourse(Position position, Point current, double speed) {
-    final origin = _headingOrigin;
-    if (origin == null || !position.timestamp.isAfter(origin.timestamp)) {
-      _headingOrigin ??= position;
-      if (speed >= 1.2 && _hasTravelBearing(position)) {
-        _course = position.heading;
-      }
-      return;
-    }
-
-    final previous = Point(
-      latitude: origin.latitude,
-      longitude: origin.longitude,
-    );
-    final displacement = navDistanceM(previous, current);
-    final elapsed = position.timestamp.difference(origin.timestamp);
-    final measuredSpeed = displacement * 1000000 / elapsed.inMicroseconds;
-    final error = max(
-      origin.accuracy.isFinite ? origin.accuracy : 20.0,
-      position.accuracy.isFinite ? position.accuracy : 20.0,
-    );
-    if (speed >= 1.2 && _hasTravelBearing(position)) {
-      _course = position.heading;
-      _headingOrigin = position;
-    } else if (displacement >= max(3.0, error) && measuredSpeed >= 1.2) {
-      _course = navBearingDeg(previous, current);
-      _headingOrigin = position;
-      if (speed == 0) _speedKmh = min(300.0, measuredSpeed * 3.6);
-    } else if (elapsed > const Duration(seconds: 4)) {
-      _headingOrigin = position;
-    }
-  }
-
-  bool _hasTravelBearing(Position position) =>
-      position.heading.isFinite &&
-      position.heading >= 0 &&
-      position.heading < 360 &&
-      (position.headingAccuracy <= 45 || !position.headingAccuracy.isFinite);
 
   void _publishPosition(Point point, {bool fromFix = false}) {
     final prepared = _preparedRoute;
@@ -499,6 +467,15 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         ? remaining / prepared.totalDistance
         : 0.0;
     if (fromFix) {
+      final fix = _movementFix!;
+      _movement = _movementEstimator.update(
+        fix,
+        point,
+        source: ref.read(preferredLocationServiceProvider).sourceOf(fix),
+        progress: _snapped ? prepared.totalDistance - remaining : null,
+      );
+      _speedKmh = (_movement.speedMps ?? 0) * 3.6;
+      _course = _movement.heading ?? _course;
       _cursorFixId = _lastFixAt?.microsecondsSinceEpoch;
       final measuredSpeed = _speedKmh / 3.6;
       _forecastSpeedMps = measuredSpeed < 0.7 || _forecastSpeedMps == 0
@@ -523,8 +500,14 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       cursorForecast: _cursorForecast,
       fixId: _cursorFixId,
       remainingMeters: remaining,
+      confirmedProgressMeters: _confirmedMatch == null
+          ? 0
+          : prepared.totalDistance -
+                prepared.remainingDistance(_confirmedMatch!),
       remainingSeconds: (_totalSeconds * fraction).round(),
       speedKmh: _speedKmh,
+      speedAvailable: _movement.speedMps != null,
+      movement: _movement,
       currentPosition: _snapped ? match.projectedPoint : point,
       heading: _course ?? 0,
       hasMoved: _course != null,
@@ -532,7 +515,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       isNearDestination:
           !coarse &&
           !approaching &&
-          navDistanceM(point, prepared.points.last) < 30,
+          navDistanceM(point, _destination ?? prepared.points.last) < 30,
       nextTurn: approaching ? null : prepared.nextTurn(match),
       isOffRoute: offRoute,
       isRecalculating: _recalculating,
@@ -555,7 +538,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       'remainingMeters': remaining,
       'offsetMeters': offset,
       'snapped': next.isSnapped,
-      'speedKmh': next.speedKmh,
+      'speedKmh': next.speedAvailable ? next.speedKmh : null,
+      'acceleration': next.movement.accelerationMps2,
       'heading': next.heading,
       'fixId': next.fixId,
       'offRoute': next.isOffRoute,
