@@ -388,6 +388,44 @@ void main() {
     },
   );
 
+  test('a confirmed route supersedes an in-flight automatic reroute', () async {
+    await fix(0);
+    final progressed = await fix(0, longitude: .0011, speed: 10, bearing: 90);
+    expect(progressed.sessionTravelledMeters, greaterThan(0));
+    final pending = await sustainedDeviation(70);
+    expect(pending.isRecalculating, isTrue);
+    final accepted = location.latest!;
+    const destination = Point(latitude: .002, longitude: .01);
+    final replacement = YandexRoute(
+      points: [pending.currentPosition, destination],
+      durationSeconds: 100,
+      distanceMeters: 1000,
+    );
+    expect(
+      navigation.replaceGuidedRoute(
+        replacement,
+        accepted,
+        parkingDestination: (zoneId: 2, point: destination),
+      ),
+      isTrue,
+    );
+    final replaced = container.read(navigationProvider)!;
+    expect(replaced.zoneId, 2);
+    expect(navigation.destination, destination);
+    expect(replaced.sessionTravelledMeters, pending.sessionTravelledMeters);
+    navigation.response.complete(
+      const YandexRoute(
+        points: _route,
+        durationSeconds: 80,
+        distanceMeters: 1000,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(navigationProvider)!.route, replacement.points);
+    expect(container.read(navigationProvider)!.zoneId, 2);
+    expect(container.read(navigationProvider)!.isRecalculating, isFalse);
+  });
+
   test(
     'failed reroute preserves the current route with a compact status',
     () async {

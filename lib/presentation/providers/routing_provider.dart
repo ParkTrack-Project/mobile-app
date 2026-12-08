@@ -296,7 +296,10 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
     return points;
   }
 
-  void showDestinationRoutePreview(RouteGeometry geometry) {
+  void showDestinationRoutePreview(
+    RouteGeometry geometry, {
+    int zoneId = destinationRouteZoneId,
+  }) {
     if (geometry.points.length < 2) {
       throw ArgumentError.value(
         geometry.points,
@@ -313,7 +316,7 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
       ActiveRoute(
         routeId: 0,
         status: 'ready',
-        selectedZoneId: destinationRouteZoneId,
+        selectedZoneId: zoneId,
         routePolyline: geometry.points,
         routeDistanceMeters: geometry.distanceMeters,
         routeDurationSeconds: geometry.durationSeconds,

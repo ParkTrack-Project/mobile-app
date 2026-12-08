@@ -69,6 +69,17 @@ void main() {
     expect(route?.routePolyline, points);
     expect(route?.routeDistanceMeters, 1200);
     expect(route?.routeDurationSeconds, 180);
+
+    container.read(routingProvider.notifier).showDestinationRoutePreview((
+      points: points.reversed.toList(),
+      distanceMeters: 1300,
+      durationSeconds: 190,
+    ), zoneId: 51);
+    final replacement = container
+        .read(routingProvider)
+        .maybeWhen(routePreview: (value) => value, orElse: () => null);
+    expect(replacement?.selectedZoneId, 51);
+    expect(replacement?.routePolyline, points.reversed.toList());
   });
 
   test('uses backend route geometry before the browser fallback', () async {

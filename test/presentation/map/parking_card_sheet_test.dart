@@ -8,6 +8,29 @@ import 'package:mobile/presentation/providers/time_selector_provider.dart';
 import 'package:mobile/presentation/screens/map/widgets/parking_card_sheet.dart';
 
 void main() {
+  testWidgets('route preview keeps parking details and exposes both actions', (
+    tester,
+  ) async {
+    var routeRequests = 0;
+    var returns = 0;
+    await _pumpCard(
+      tester,
+      zone: _zone(),
+      onBuildRoute: () => routeRequests++,
+      onReturnToRoute: () => returns++,
+    );
+    final primary = find.widgetWithText(FilledButton, 'Route here');
+    expect(primary, findsOneWidget);
+    expect(find.textContaining('42'), findsWidgets);
+    await tester.ensureVisible(primary);
+    await tester.tap(primary);
+    final secondary = find.widgetWithText(TextButton, 'Return to route');
+    await tester.ensureVisible(secondary);
+    await tester.tap(secondary);
+    expect(routeRequests, 1);
+    expect(returns, 1);
+  });
+
   testWidgets('loading card holds its space and allows returning to results', (
     tester,
   ) async {
@@ -322,6 +345,8 @@ Future<void> _pumpCard(
   WidgetTester tester, {
   required Zone zone,
   TimeSelectorNotifier? timeNotifier,
+  VoidCallback? onBuildRoute,
+  VoidCallback? onReturnToRoute,
 }) async {
   final notifier = timeNotifier ?? TimeSelectorNotifier();
   await tester.pumpWidget(
@@ -338,7 +363,8 @@ Future<void> _pumpCard(
               height: 700,
               child: ParkingCardSheet(
                 zone: zone,
-                onBuildRoute: () {},
+                onBuildRoute: onBuildRoute ?? () {},
+                onReturnToRoute: onReturnToRoute,
                 onClose: () {},
               ),
             ),

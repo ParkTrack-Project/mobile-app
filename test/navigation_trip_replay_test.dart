@@ -307,13 +307,23 @@ void main() {
             }
           }
           final initial = service.recentAcceptedPosition;
+          final destination = _point(row['destination']) ?? route.points.last;
+          final parkingReplacement = row['reason'] == 'parking_replacement';
           if (row['reason'] == 'selection' ||
+              parkingReplacement ||
               (checkpoints && row['reason'] == 'reroute')) {
-            if (initial != null) notifier.replaceGuidedRoute(route, initial);
+            if (initial != null) {
+              notifier.replaceGuidedRoute(
+                route,
+                initial,
+                parkingDestination: parkingReplacement
+                    ? (zoneId: row['zoneId'] as int? ?? 0, point: destination)
+                    : null,
+              );
+            }
             await tester.pump();
             continue;
           }
-          final destination = _point(row['destination']) ?? route.points.last;
           await notifier.startNavigation(
             zoneId: row['zoneId'] as int? ?? 0,
             route: route.points,
