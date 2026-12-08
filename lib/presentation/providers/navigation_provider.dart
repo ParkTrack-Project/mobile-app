@@ -140,6 +140,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   double? _course;
   Point? _lastPosition;
   DateTime? _lastFixAt;
+  DateTime _now() => ref.read(navigationClockProvider)();
   double _speedKmh = 0;
   double _forecastSpeedMps = 0;
   CursorForecast? _cursorForecast;
@@ -232,7 +233,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         '[ParkTrackRoute] start: vertices=${route.length}, '
         'namedManeuvers=${outgoingStreetNames.length}, trafficEdges=${traffic.length}, '
         'providerDeparture=${requestedOrigin != null}, '
-        'fixAgeMs=${initialFixAt == null ? null : DateTime.now().difference(initialFixAt).inMilliseconds}',
+        'fixAgeMs=${initialFixAt == null ? null : _now().difference(initialFixAt).inMilliseconds}',
       );
     }
 
