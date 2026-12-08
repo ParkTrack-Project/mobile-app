@@ -577,6 +577,20 @@ Uint8List _zip((String, String) data) => ZipEncoder().encodeBytes(
 // Each producer supplies normalized fields. URLs, errors, request and response
 // bodies, headers, account fields and Wi-Fi identifiers are never serialized.
 const _eventFields = <String, Set<String>>{
+  'turnSignal': {
+    'maneuver',
+    'direction',
+    'routePosition',
+    'remainingMeters',
+    'reliableSpeedMps',
+    'estimatedSeconds',
+    'intermediateSameSideTurnsMeters',
+    'activationReason',
+    'active',
+    'routeRevision',
+    'guidanceManeuver',
+  },
+  'turnSignalLighting': {'signalKey', 'side', 'phase', 'red', 'amber'},
   'raw_location': {
     'source',
     'measurementMs',

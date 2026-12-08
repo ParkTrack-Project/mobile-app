@@ -1,9 +1,33 @@
 # Maneuver indicators
 
-The Web OSRM route fallback can signal maneuvers supported by its explicit route instructions and aligned intersection data. Every traversed step must supply valid topology. The parser reads legally accessible exits from all step intersections, including intersections omitted from the maneuver instructions. A same-side opportunity keeps the indicator off until route progress confirms the driver has passed it.
+A turn signal activates when continuity-aware route matching confirms there is
+no earlier accessible turn on the same side and the next eligible maneuver is
+less than 50 m away along the route or less than 8 s away at the current reliable
+speed. Zero or unavailable speed uses the distance threshold. The signal stays
+active until the maneuver is passed, the route changes, or guidance determines
+that the maneuver is no longer applicable.
 
-The activation threshold uses filtered speed and remaining route distance. Typical lead times are 3–5 seconds, with a strict 10-second ceiling and a passing margin of five meters plus the reported position uncertainty for prior turns. Stops, stale or unreliable fixes, route replacement, completion and source ambiguity clear the command. MapKit Full, Yandex Web routes and ParkTrack backend geometry do not prove that there are no intervening turns, so their maneuver lights remain off. OSRM coverage still depends on up-to-date OpenStreetMap road access data.
+The renderer uses 333 ms phases. Startup retains control of the lamps during its
+animation. After startup, amber alternates with darkness on the signaling side
+while the opposite lamp retains normal braking. Clearing the signal restores
+the current red intensity on both sides.
 
-The renderer reuses the startup amber lamps at 90 flashes per minute, with one third of a second for each amber and dark phase. Startup owns the lights until it completes. The red tail and brake light on the active side stay off throughout signaling and return when the signal ends. The opposite lamp retains its existing state. The animation expires without new accepted fixes.
+## Web
 
-Tests use simulated fixes and service fixtures for intervening opposite- and same-side choices, closely spaced turns, speed and activation thresholds, stops, rerouting and stale or missing data. Renderer tests use a controlled clock.
+The existing OSRM fallback supplies legal exits at intersections along each step,
+including intersections between instructions and mapped entrances. Coverage and
+restrictions depend on the OSRM driving profile and its OpenStreetMap data.
+Incomplete or misaligned topology, and U-turns with an ambiguous side, suppress
+activation. Yandex Web routes and ParkTrack backend geometry lack equivalent
+topology. [OSRM intersection data](https://project-osrm.org/docs/v26.4.0/http#intersection-object)
+
+The navigation recording includes `turnSignal` decisions and
+`turnSignalLighting` render transitions. Chromium WebGL fixtures captured both
+sides through amber ON, OFF and red restoration while braking.
+
+## Android
+
+MapKit driving routes lack the legal-exit topology needed for activation. The
+Android emulator verified both sides with fixture commands through the native
+marker overlay. The `ParkTrackTurnSignal` logcat tag records actual rendered
+lighting transitions.

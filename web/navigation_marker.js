@@ -523,34 +523,26 @@
 
   class ManeuverSignalLighting {
     static interval = 1000 / 3; // Two phases per flash at 90 flashes per minute.
-    static fixLifetime = 2500;
     #key;
     #side;
-    #fix;
-    #expires = 0;
     #started;
 
-    update(now, command, fix) {
+    update(command) {
       const [key, side] = Array.isArray(command) ? command : [];
-      if (typeof key !== 'string' || (side !== 'left' && side !== 'right') ||
-          !Number.isFinite(fix)) {
+      if (typeof key !== 'string' || (side !== 'left' && side !== 'right')) {
         const wasActive = this.#key !== undefined;
-        this.#key = this.#side = this.#fix = this.#started = undefined;
-        this.#expires = 0;
+        this.#key = this.#side = this.#started = undefined;
         return wasActive;
       }
-      if (key === this.#key && side === this.#side && fix === this.#fix) return false;
-      const changed = key !== this.#key || side !== this.#side || now >= this.#expires;
-      if (changed) this.#started = undefined;
+      if (key === this.#key && side === this.#side) return false;
+      this.#started = undefined;
       this.#key = key;
       this.#side = side;
-      this.#fix = fix;
-      this.#expires = now + ManeuverSignalLighting.fixLifetime;
-      return changed;
+      return true;
     }
 
     apply(now, visual, startupOwnsLighting) {
-      if (startupOwnsLighting || now >= this.#expires || this.#key === undefined) return visual;
+      if (startupOwnsLighting || this.#key === undefined) return visual;
       this.#started ??= now;
       const phase = Math.floor((now - this.#started) / ManeuverSignalLighting.interval);
       const amber = phase % 2 === 0 ? 1 : 0;
@@ -560,10 +552,14 @@
     }
 
     nextVisualChange(now) {
-      if (this.#started === undefined || now >= this.#expires) return Infinity;
+      if (this.#started === undefined) return Infinity;
       const interval = ManeuverSignalLighting.interval;
       const nextHalfCycle = Math.floor((now - this.#started) / interval) + 1;
-      return Math.min(this.#expires, this.#started + nextHalfCycle * interval);
+      return this.#started + nextHalfCycle * interval;
+    }
+
+    get command() {
+      return this.#key === undefined ? null : { key: this.#key, side: this.#side };
     }
   }
 
@@ -650,7 +646,7 @@
     renderer.canvas.remove();
   }
 
-  function createOverlay(api, map, container, startup, onError, lightsEnabled = true) {
+  function createOverlay(api, map, container, startup, onError, lightsEnabled = true, onLighting) {
     startup ??= new NavigationMarkerStartup();
     const flight = new NavigationMarkerFlight();
     const bodyRoll = new NavigationMarkerRoll();
@@ -697,6 +693,7 @@
     };
     let landingCompleted;
     const maneuverSignal = new ManeuverSignalLighting();
+    let lastLighting;
     let unlitVisual = visualState(visual, lightsOff);
     const turnMs = 150;
 
@@ -803,6 +800,24 @@
         mesh.state = flight.apply(now, takeoffElapsed, lightVisual);
         mesh.displayedBodyRoll = bodyRoll.angle(now);
         coverage.draw(null, width, height, mesh, matrix, 0, 0, scale, angle, 1);
+        const signal = lightsEnabled && !flight.landing && !startupOwnsLighting
+          ? maneuverSignal.command : null;
+        const {turnSignalLeftIntensity, turnSignalRightIntensity} = mesh.state;
+        const phase = !signal ? 'inactive'
+          : turnSignalLeftIntensity > 0 || turnSignalRightIntensity > 0 ? 'on' : 'off';
+        const lighting = signal ? `${signal.key}/${signal.side}/${phase}` : null;
+        if (lighting !== lastLighting) {
+          if (lighting || lastLighting) {
+            const brakeGain = 1 + .62 * mesh.state.brakeIntensity;
+            onLighting?.({
+              signalKey: signal?.key, side: signal?.side, phase,
+              amber: [turnSignalLeftIntensity, turnSignalRightIntensity],
+              red: [mesh.state.rearLightLeftIntensity * brakeGain,
+                mesh.state.rearLightRightIntensity * brakeGain],
+            });
+          }
+          lastLighting = lighting;
+        }
         if (startup.waitingForVisibility && (!skipStartupLights || independentTakeoffAt === null) &&
             bodyIsVisible(matrix, 0, 0, scale, angle, 1, width, height, mesh.state.hoverHeight)) {
           canvas.style.visibility = '';
@@ -894,18 +909,17 @@
           independentTakeoffAt = now - Math.max(0, startup.takeoffElapsed(now));
         }
         skipStartupLights = true;
-        if (!enabled) maneuverSignal.update(now, null, null);
         requestRender();
       },
-      setManeuverSignal(command, fix) {
-        if (lightsEnabled && maneuverSignal.update(performance.now(), command, fix)) requestRender();
+      setManeuverSignal(command) {
+        if (maneuverSignal.update(command) && lightsEnabled) requestRender();
       },
       beginLanding(completed) {
         if (!point || document.hidden || (!skipStartupLights && startup.running)) return false;
         const now = performance.now();
         if (!flight.land(now, elapsedTakeoff(now), lightsEnabled)) return false;
         landingCompleted = completed;
-        maneuverSignal.update(now, null, null);
+        maneuverSignal.update(null);
         requestRender();
         return true;
       },

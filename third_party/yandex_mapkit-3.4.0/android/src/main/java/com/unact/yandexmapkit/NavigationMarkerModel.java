@@ -64,7 +64,7 @@ final class NavigationMarkerModel {
       roll = value(model, "bodyRoll");
       front = value(model, "frontLightIntensity");
       internal = value(model, "internalLightIntensity");
-      Object side = update.get("turnSignalSide");
+      final Object side = update.get("turnSignalSide");
       turnSide = side instanceof Number ? Integer.signum(((Number) side).intValue())
           : previous == null ? 0 : previous.turnSide;
       rearLeft = turnSide < 0 ? 0 : value(model, "rearLightLeftIntensity");

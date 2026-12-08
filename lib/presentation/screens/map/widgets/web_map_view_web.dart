@@ -472,9 +472,12 @@ class _WebMapViewState extends State<WebMapView> {
         heading.toDartDouble,
       )).toJS,
       ((JSString pose) {
+        final data = jsonDecode(pose.toDart) as Map<String, dynamic>;
         NavigationTrace.sink?.call(
-          'visual',
-          (jsonDecode(pose.toDart) as Map<String, dynamic>),
+          data['kind'] == 'turnSignalLighting'
+              ? 'turnSignalLighting'
+              : 'visual',
+          data,
           false,
         );
       }).toJS,

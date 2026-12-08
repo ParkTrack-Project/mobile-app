@@ -263,7 +263,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   Map<double, String> _outgoingStreetNames = const {};
   List<RouteLaneSign> _routeLaneSigns = const [];
   RouteLaneIndex? _laneIndex;
-  SignalCommand? _signalCommand;
+  ManeuverSignalTracker? _signalTracker;
   int _signalRouteRevision = 0;
 
   @override
@@ -283,6 +283,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     double initialAccuracy = 0,
     Point? requestedOrigin,
     List<double> maneuverPositions = const [],
+    List<SignalIntersection> signalTopology = const [],
     required double totalSeconds,
     required double totalMeters,
     required double destLat,
@@ -341,6 +342,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       routeLaneSigns: routeLaneSigns,
       requestedOrigin: requestedOrigin,
       maneuverPositions: maneuverPositions,
+      signalTopology: signalTopology,
     );
     _publishPosition(initialPosition);
     _armLocationSignalTimeout();
@@ -403,7 +405,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _outgoingStreetNames = const {};
     _routeLaneSigns = const [];
     _laneIndex = null;
-    _signalCommand = null;
+    _signalTracker = null;
   }
 
   Point? get destination => _destination;
@@ -463,6 +465,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       firstUTurnIndex: route.firstUTurnIndex,
       firstUTurnRight: route.firstUTurnRight,
       maneuverPositions: route.maneuverPositions,
+      signalTopology: route.signalTopology,
       requestedOrigin: route.requestedOrigin,
       outgoingStreetNames: route.outgoingStreetNames,
       routeLaneSigns: route.routeLaneSigns,
@@ -483,6 +486,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required List<RouteLaneSign> routeLaneSigns,
     Point? requestedOrigin,
     required List<double> maneuverPositions,
+    required List<SignalIntersection> signalTopology,
     String change = 'start',
   }) {
     if (change != 'start') _accountConfirmedProgress();
@@ -542,7 +546,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _preparedRoute = prepared;
     _setLaneSigns(prepared, routeLaneSigns);
     _signalRouteRevision++;
-    _signalCommand = null;
+    _signalTracker = ManeuverSignalTracker(prepared, signalTopology);
     _confirmedMatch = null;
     _routeProgressAccounted = 0;
     _routeMatcher = NavigationRouteMatcher();
@@ -588,6 +592,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     List<double> maneuverPositions = const [],
     Map<double, String>? outgoingStreetNames,
     List<RouteLaneSign>? routeLaneSigns,
+    List<SignalIntersection>? signalTopology,
   }) {
     final current = _lastPosition;
     if (!identical(state?.route, route) ||
@@ -595,7 +600,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
             firstUTurnIndex == null &&
             maneuverPositions.isEmpty &&
             outgoingStreetNames == null &&
-            routeLaneSigns == null) ||
+            routeLaneSigns == null &&
+            signalTopology == null) ||
         current == null) {
       return;
     }
@@ -608,7 +614,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _route = List.unmodifiable(equivalentGeometry);
       _cursorForecast = null;
       _cursorFixId = null;
-      _signalCommand = null;
     }
     if (outgoingStreetNames != null || equivalentGeometry != null) {
       _outgoingStreetNames = Map.unmodifiable(outgoingStreetNames ?? const {});
@@ -623,6 +628,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       maneuverPositions: _maneuverPositions,
     );
     _preparedRoute = prepared;
+    if (equivalentGeometry != null || signalTopology != null) {
+      _signalRouteRevision++;
+      _signalTracker = ManeuverSignalTracker(
+        prepared,
+        signalTopology ?? const [],
+      );
+    }
     _setLaneSigns(
       prepared,
       routeLaneSigns ??
@@ -687,7 +699,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _lastMovementSource = null;
       _brakeLights.reset();
       _headlight.reset();
-      _signalCommand = null;
       _lastRerouteOrigin = null;
       _retryAfter = null;
       _unjoinedReroute = null;
@@ -787,7 +798,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _cursorForecast = null;
     _cursorFixId = null;
     _speedExpiry?.cancel();
-    _signalCommand = null;
     _brakeLights.reset();
     _headlight.reset();
     _movementEstimator.reset();
@@ -917,14 +927,28 @@ class NavigationNotifier extends Notifier<NavigationData?> {
             offset <= 22
         ? _laneIndex?.forTurn(remaining, nextTurn.distanceMeters)
         : null;
-    if (fromFix && _snapped) {
-      _signalCommand = maneuverSignalFor(
-        nextTurn,
-        prepared.firstUpcomingManeuverIndex(match),
-        previous: _signalCommand,
-      );
-    }
-    final signal = approaching ? null : _signalCommand;
+    final trace = NavigationTrace.sink;
+    _signalTracker?.update(
+      remaining: remaining,
+      speedMps: _movement.speedMps,
+      reliableMatch:
+          _lastFixAt != null &&
+          _positionAccuracy <= LocationAccuracyPolicy.navigationPreferred &&
+          _snapped &&
+          !observation.pendingRematch,
+      applicable:
+          !approaching && !_locationUncertain && !offRoute && !_recalculating,
+      trace: trace == null
+          ? null
+          : (data) => trace('turnSignal', {
+              ...data,
+              'remainingMeters':
+                  data['remainingMeters'] ?? nextTurn?.distanceMeters,
+              'routeRevision': _signalRouteRevision,
+              'guidanceManeuver': nextTurn?.direction.name,
+            }, false),
+    );
+    final signal = _signalTracker?.command;
     final next = NavigationData(
       zoneId: _zoneId,
       route: _route,
@@ -939,7 +963,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           ? null
           : (
               key: '$_signalRouteRevision/${signal.decision}',
-              side: signal.side,
+              side: signal.side.name,
             ),
       remainingMeters: remaining,
       confirmedProgressMeters: _confirmedMatch == null
@@ -1126,6 +1150,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         routeLaneSigns: route.routeLaneSigns,
         requestedOrigin: route.requestedOrigin ?? from,
         maneuverPositions: route.maneuverPositions,
+        signalTopology: route.signalTopology,
         change: 'reroute',
       );
       _unjoinedReroute = (origin: from, course: requestCourse);

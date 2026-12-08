@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:mobile/core/services/preferred_location_service.dart';
 import 'package:mobile/core/services/yandex_web_route.dart';
+import 'package:mobile/core/utils/maneuver_signal.dart';
 import 'package:mobile/core/utils/nav_math.dart';
 import 'package:mobile/presentation/providers/app_providers.dart';
 import 'package:mobile/presentation/providers/navigation_provider.dart';
@@ -358,6 +359,67 @@ void main() {
     expect(rerouted.fixId, isNull);
     expect(rerouted.isRecalculating, isFalse);
   });
+
+  test(
+    'rerouting clears the old signal and reevaluates replacement topology',
+    () async {
+      await navigation.startNavigation(
+        zoneId: 1,
+        route: const [
+          Point(latitude: 0, longitude: 0),
+          Point(latitude: 0, longitude: .0013),
+          Point(latitude: .002, longitude: .0013),
+          Point(latitude: 0, longitude: .01),
+        ],
+        initialPosition: const Point(latitude: 0, longitude: .001),
+        initialFixAt: timestamp,
+        totalSeconds: 100,
+        totalMeters: 1200,
+        destLat: 0,
+        destLon: .01,
+        signalTopology: const [
+          (
+            position: 1,
+            left: false,
+            right: false,
+            maneuver: 'turn left',
+            side: SignalSide.left,
+          ),
+        ],
+      );
+      final oldSignal = (await fix(0)).maneuverSignal;
+      expect(oldSignal?.side, 'left');
+
+      final recalculating = await sustainedDeviation(70);
+      expect(recalculating.isRecalculating, isTrue);
+      expect(recalculating.maneuverSignal, isNull);
+      final start = recalculating.currentPosition;
+      navigation.response.complete(
+        YandexRoute(
+          points: [
+            start,
+            Point(latitude: start.latitude, longitude: start.longitude + .0002),
+            const Point(latitude: 0, longitude: .01),
+          ],
+          durationSeconds: 100,
+          distanceMeters: 1200,
+          signalTopology: const [
+            (
+              position: 1,
+              left: false,
+              right: false,
+              maneuver: 'turn right',
+              side: SignalSide.right,
+            ),
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final replacement = container.read(navigationProvider)!.maneuverSignal;
+      expect(replacement?.side, 'right');
+      expect(replacement?.key, isNot(oldSignal?.key));
+    },
+  );
 
   test(
     'an unjoined reroute can recalculate promptly after a new deviation',
