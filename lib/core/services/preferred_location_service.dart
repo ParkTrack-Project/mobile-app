@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -205,6 +206,8 @@ class PreferredLocationService {
            (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
 
   static const networkPriorityWindow = Duration(milliseconds: 850);
+  static const _networkEvidenceAge = Duration(milliseconds: 2500);
+  static const _networkComparisonWindow = Duration(milliseconds: 1500);
   static const _logPrefix = '[ParkTrackLocation]';
 
   final LocationPlatformClient _platform;
@@ -224,6 +227,8 @@ class PreferredLocationService {
   Future<void>? _locationAccess;
   Position? _accepted;
   Position? _lastNetwork;
+  Position? _conflictingNetwork;
+  final _fallbackHistory = Queue<Position>();
   final _sources = Expando<String>();
   final _lastMeasuredBySource = <String, DateTime>{};
   DateTime? _lastPersisted;
@@ -472,6 +477,10 @@ class PreferredLocationService {
   }
 
   void _setNetworkAvailability(bool available) {
+    if (!available) {
+      _lastNetwork = null;
+      _conflictingNetwork = null;
+    }
     if (_networkProviderAvailable == available) return;
     _networkProviderAvailable = available;
     NavigationTrace.sink?.call('provider', {
@@ -687,36 +696,129 @@ class PreferredLocationService {
     }
     _lastMeasuredBySource[source] = position.timestamp;
     final previous = _accepted;
-    if (previous != null && !position.timestamp.isAfter(previous.timestamp)) {
-      return decide('older_than_accepted');
+    final advances =
+        previous == null || position.timestamp.isAfter(previous.timestamp);
+    final age = now.difference(position.timestamp);
+    var networkCorroborated = false;
+    if (_preferAndroidNetwork && network) {
+      if (_networkProviderAvailable == false) {
+        return decide('network_provider_unavailable');
+      }
+      if (age > _networkEvidenceAge) return decide('network_measurement_stale');
+      final precise =
+          position.accuracy <= LocationAccuracyPolicy.navigationPreferred;
+      if (!precise &&
+          previous != null &&
+          now.difference(previous.timestamp) <= _networkEvidenceAge &&
+          previous.accuracy < position.accuracy) {
+        return decide('network_accuracy_insufficient');
+      }
+      final aligned = _nearestFallback(position.timestamp);
+      if (aligned != null && !_consistentWithNetwork(position, aligned)) {
+        final conflict = _conflictingNetwork;
+        networkCorroborated =
+            precise &&
+            conflict != null &&
+            position.timestamp.difference(conflict.timestamp) <=
+                const Duration(seconds: 9) &&
+            _consistentWithNetwork(conflict, position);
+        _conflictingNetwork = precise ? position : null;
+        if (!networkCorroborated) return decide('network_conflict_unconfirmed');
+        _reliability.value = LocationReliability.suspicious;
+      } else {
+        _conflictingNetwork = null;
+      }
+      if (!advances) {
+        if (precise &&
+            (aligned != null || _consistentWithNetwork(position, previous))) {
+          _lastNetwork = position;
+        }
+        return decide(
+          networkCorroborated
+              ? 'delayed_network_conflict_corroborated'
+              : 'delayed_network_evidence',
+        );
+      }
     }
+
     final trusted = _lastNetwork;
-    if (!network &&
-        trusted != null &&
-        position.timestamp.difference(trusted.timestamp) <
-            const Duration(seconds: 12) &&
-        !_plausible(trusted, position)) {
-      _reliability.value = LocationReliability.suspicious;
-      return decide('contradicted_by_network');
+    if (!network && _preferAndroidNetwork) {
+      if (trusted != null &&
+          (position.timestamp.difference(trusted.timestamp)).abs() <=
+              _networkEvidenceAge &&
+          !_consistentWithNetwork(trusted, position)) {
+        _reliability.value = LocationReliability.suspicious;
+        return decide('contradicted_by_network');
+      }
+      // Fused and GPS can be derived from the same observation. This history
+      // is one fallback stream for comparison with independent network data.
+      while (_fallbackHistory.isNotEmpty &&
+          (_fallbackHistory.length >= 24 ||
+              now.difference(_fallbackHistory.first.timestamp) >
+                  const Duration(seconds: 5))) {
+        _fallbackHistory.removeFirst();
+      }
+      if (position.accuracy <= LocationAccuracyPolicy.navigationStart &&
+          age <= _networkEvidenceAge) {
+        _fallbackHistory.add(position);
+      }
     }
-    if (previous != null && !_plausible(previous, position)) {
+    if (!advances) return decide('older_than_accepted');
+    if (previous != null &&
+        !networkCorroborated &&
+        !_plausible(previous, position)) {
       if (!network) _reliability.value = LocationReliability.suspicious;
       _debugLog('rejected source=${network ? 'network' : 'platform'} jump');
       return decide('implausible_displacement');
     }
-    if (network) {
-      _lastNetwork = position;
-    } else if (trusted != null &&
+    if (!network &&
+        trusted != null &&
         _networkProviderAvailable != false &&
+        identical(previous, trusted) &&
         now.difference(trusted.timestamp) < networkPriorityWindow) {
       return decide('preferred_network_fix');
     }
+    if (network) _lastNetwork = position;
     _accepted = position;
     _sources[position] = source;
     _reliability.value = _preferAndroidNetwork && !network
         ? LocationReliability.networkUnavailable
         : LocationReliability.normal;
     return decide('accepted', accepted: true);
+  }
+
+  Position? _nearestFallback(DateTime time) {
+    Position? nearest;
+    var gap = _networkComparisonWindow;
+    for (final sample in _fallbackHistory) {
+      final difference = time.difference(sample.timestamp).abs();
+      if (difference < gap) {
+        nearest = sample;
+        gap = difference;
+      }
+    }
+    return nearest;
+  }
+
+  bool _consistentWithNetwork(Position network, Position other) {
+    final seconds =
+        network.timestamp.difference(other.timestamp).inMilliseconds.abs() /
+        1000;
+    final speed =
+        other.speed.isFinite &&
+            other.speedAccuracy.isFinite &&
+            other.speedAccuracy <= .8
+        ? other.speed.clamp(0, 52)
+        : 25.0;
+    final tolerance =
+        network.accuracy + other.accuracy + 12 + (speed + 5) * seconds;
+    return Geolocator.distanceBetween(
+          network.latitude,
+          network.longitude,
+          other.latitude,
+          other.longitude,
+        ) <=
+        tolerance;
   }
 
   bool _plausible(Position previous, Position next) {
