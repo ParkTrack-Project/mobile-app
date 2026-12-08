@@ -28,7 +28,7 @@ void main() {
     final outputs = <Map<String, Object?>>[];
     var timeUs = 0;
     var wallUs = 0;
-    int? measurementOrigin = manifest['clockAnchorMs'] as int?;
+    int? measurementOrigin;
     final epoch = DateTime.utc(2025);
     DateTime clock() => epoch.add(Duration(microseconds: timeUs));
     final input = StreamController<LocationInput>();
@@ -103,10 +103,18 @@ void main() {
             speedAccuracy: _number(row, 'speedAccuracy', 0),
             isMocked: row['mocked'] == true,
           );
+          final source = row['source'] as String;
+          final position = source.startsWith('android-')
+              ? AndroidProviderPosition({
+                  ...fix.toJson(),
+                  'provider': source.substring('android-'.length),
+                  'elapsed_realtime_ns': row['elapsedRealtimeNs'],
+                })
+              : fix;
           input.add((
-            position: fix,
-            network: row['source'] == 'android-network',
-            gps: row['source'] == 'android-gps',
+            position: position,
+            network: source == 'android-network',
+            gps: source == 'android-gps',
           ));
           await tester.pump();
         } else if (event == 'route' &&
