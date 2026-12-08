@@ -759,9 +759,6 @@
       setManeuverSignal(command, fix) {
         if (maneuverSignal.update(performance.now(), command, fix)) requestRender();
       },
-      setManeuverSignal(command, fix) {
-        if (maneuverSignal.update(performance.now(), command, fix)) instance?.requestRender();
-      },
       destroy() {
         destroyed = true;
         if (frame !== null) cancelAnimationFrame(frame);

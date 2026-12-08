@@ -1574,7 +1574,8 @@
     entry.navigationFixId = fixId;
     entry.navigationCorrectionMs = correctionDuration;
     entry.navigationJitterMeters = state.navigationJitterMeters ?? 0;
-    if ((!handoff && (fixId == null || correctionDuration <= 0)) || globalThis.document?.hidden) {
+    if (!state.navigationLeadLines?.length) entry.visualNavigationBearing = null;
+    if ((!handoff && correctionDuration <= 0) || globalThis.document?.hidden) {
       setNavigationCoordinates(entry, target);
       return;
     }
@@ -1872,7 +1873,9 @@
           entry.navigationTarget = start;
         }
         entry.navigationMarkerObject.setLightsEnabled(state.navigationMarkerLights !== false);
-        entry.navigationMarkerObject.setHeading(navigationHeading);
+        if (entry.visualNavigationBearing == null) {
+          entry.navigationMarkerObject.setHeading(navigationHeading);
+        }
         entry.navigationMarkerObject.setManeuverSignal?.(state.navigationSignal, state.navigationFixId);
         animateNavigationMarker(entry, coordinates, state, Boolean(navigationEntry));
       } catch (error) {
