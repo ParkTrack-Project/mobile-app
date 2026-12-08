@@ -89,8 +89,18 @@ class AppStrings {
   String get enableWifi =>
       identical(this, ru) ? 'Включить Wi-Fi' : 'Enable Wi-Fi';
   String get wifiLocationHint => identical(this, ru)
-      ? 'Wi-Fi улучшает точность геолокации'
-      : 'Wi-Fi improves location accuracy';
+      ? 'Включите Wi-Fi для более точного определения местоположения'
+      : 'Enable Wi-Fi for more accurate positioning';
+  String get speedUnavailable =>
+      identical(this, ru) ? 'Скорость недоступна' : 'Speed unavailable';
+  String get degradedPosition => identical(this, ru)
+      ? 'Показано последнее местоположение'
+      : 'Showing the last location';
+  String get preciseLocationRecommended => identical(this, ru)
+      ? 'Разрешите точное определение местоположения'
+      : 'Allow precise location';
+  String get paidParkingConfirmation =>
+      identical(this, ru) ? 'Платная парковка' : 'Paid parking';
 
   final String appTitle;
   final String findParking;

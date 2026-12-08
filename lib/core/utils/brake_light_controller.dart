@@ -16,6 +16,27 @@ class BrakeLightController {
   double _lastSpeed = 0;
   double intensity = 0;
 
+  double observe({
+    required DateTime time,
+    required double? speed,
+    required double? acceleration,
+  }) {
+    if (speed == null || acceleration == null) {
+      reset();
+      return intensity;
+    }
+    if (acceleration <= -.72) {
+      _brakingSince ??= time;
+      if (time.difference(_brakingSince!) >= minimumBraking) {
+        intensity = ((-acceleration - .35) / 2.5).clamp(.32, 1);
+      }
+    } else if (acceleration > -.32 && speed > .45) {
+      _brakingSince = null;
+      intensity = 0;
+    }
+    return intensity;
+  }
+
   void reset() {
     _previousTime = null;
     _brakingSince = null;

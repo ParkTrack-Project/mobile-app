@@ -42,6 +42,8 @@ dependencies:
   url_launcher: ^6.3.1
   share_plus: ^11.1.0
   package_info_plus: ^8.3.1
+  archive: ^4.0.9
+  path_provider: ^2.1.5
 
   cupertino_icons: ^1.0.8
   pointer_interceptor: ^0.10.1+2
@@ -62,6 +64,8 @@ flutter:
   assets:
     - assets/destination_marker.png
     - assets/destination_marker.svg
+    - assets/destination_marker_dark.png
+    - assets/destination_marker_dark.svg
     - assets/navigation_marker.glb
     - assets/navigation_marker_unlit.glb
     - assets/navigation_marker_preview_lit.png

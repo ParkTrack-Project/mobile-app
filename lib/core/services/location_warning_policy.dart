@@ -50,9 +50,7 @@ class LocationWarningPolicy {
       false => LocationWarning.permissionDenied,
       null when suspicious && (locating || !hasUsableFix) =>
         LocationWarning.suspicious,
-      null
-          when !hasUsableFix &&
-              (locating || now.difference(startedAt) >= startupGrace) =>
+      null when !hasUsableFix && now.difference(startedAt) >= startupGrace =>
         LocationWarning.locationLost,
       null when locating && _coarse && networkDegraded =>
         wifiEnabled == false

@@ -49,6 +49,14 @@ class HeadlightReach {
       reset();
       return;
     }
+    observe(time, speed);
+  }
+
+  void observe(DateTime time, double? speed) {
+    if (speed == null) {
+      reset();
+      return;
+    }
     final previous = _previous;
     if (previous != null && !time.isAfter(previous)) return;
     _previous = time;

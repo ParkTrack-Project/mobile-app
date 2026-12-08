@@ -9,6 +9,8 @@ import '../../providers/auth_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/utils/map_traffic_support.dart';
+import '../../../core/services/navigation_recorder.dart';
+import 'navigation_diagnostics_screen.dart';
 import '../../widgets/content_skeleton.dart';
 
 class ProfileScreen extends ConsumerWidget {
@@ -92,65 +94,33 @@ class ProfileScreen extends ConsumerWidget {
 
             const Divider(),
 
-            _buildSectionHeader(s.navigationSettings),
-            SwitchListTile(
-              secondary: const Icon(Icons.traffic_outlined),
-              title: Text(s.trafficOnMap),
-              subtitle: Text(
-                mapTrafficSupported
-                    ? s.trafficOnMapDescription
-                    : s.trafficLayerUnavailable,
-              ),
-              value: mapTrafficSupported && settings.trafficLayerVisible,
-              onChanged: mapTrafficSupported
-                  ? ref.read(settingsProvider.notifier).setTrafficLayerVisible
-                  : null,
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    s.navigationMarkerAppearance,
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final stacked =
-                          constraints.maxWidth <
-                          300 * MediaQuery.textScalerOf(context).scale(1);
-                      final width = stacked
-                          ? constraints.maxWidth
-                          : (constraints.maxWidth - 8) / 2;
-                      return Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final enabled in [true, false])
-                            SizedBox(
-                              width: width,
-                              child: _MarkerOption(
-                                enabled: enabled,
-                                selected:
-                                    enabled == settings.navigationMarkerLights,
-                                label: enabled
-                                    ? s.markerWithLights
-                                    : s.markerWithoutLights,
-                                onTap: () => ref
-                                    .read(settingsProvider.notifier)
-                                    .setNavigationMarkerLights(enabled),
-                              ),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
-                ],
+            ListTile(
+              leading: const Icon(Icons.navigation_outlined),
+              title: Text(s.navigationSettings),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const NavigationSettingsPage(),
+                ),
               ),
             ),
             const Divider(),
+
+            if (navigationDiagnosticsEnabled)
+              ListTile(
+                leading: const Icon(Icons.monitor_heart_outlined),
+                title: Text(
+                  Localizations.localeOf(context).languageCode == 'ru'
+                      ? 'Диагностика'
+                      : 'Diagnostics',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const NavigationDiagnosticsScreen(),
+                  ),
+                ),
+              ),
 
             // --- Information Section ---
             _buildSectionHeader(s.info),
@@ -394,6 +364,84 @@ class ProfileScreen extends ConsumerWidget {
             child: Text(s.logout, style: const TextStyle(color: Colors.red)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class NavigationSettingsPage extends ConsumerWidget {
+  const NavigationSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final s = ref.watch(l10nProvider);
+    return PointerInterceptor(
+      intercepting: kIsWeb,
+      child: Scaffold(
+        appBar: AppBar(title: Text(s.navigationSettings)),
+        body: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          children: [
+            SwitchListTile(
+              secondary: const Icon(Icons.traffic_outlined),
+              title: Text(s.trafficOnMap),
+              subtitle: Text(
+                mapTrafficSupported
+                    ? s.trafficOnMapDescription
+                    : s.trafficLayerUnavailable,
+              ),
+              value: mapTrafficSupported && settings.trafficLayerVisible,
+              onChanged: mapTrafficSupported
+                  ? ref.read(settingsProvider.notifier).setTrafficLayerVisible
+                  : null,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s.navigationMarkerAppearance,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final stacked =
+                          constraints.maxWidth <
+                          300 * MediaQuery.textScalerOf(context).scale(1);
+                      final width = stacked
+                          ? constraints.maxWidth
+                          : (constraints.maxWidth - 8) / 2;
+                      return Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final enabled in [true, false])
+                            SizedBox(
+                              width: width,
+                              child: _MarkerOption(
+                                enabled: enabled,
+                                selected:
+                                    enabled == settings.navigationMarkerLights,
+                                label: enabled
+                                    ? s.markerWithLights
+                                    : s.markerWithoutLights,
+                                onTap: () => ref
+                                    .read(settingsProvider.notifier)
+                                    .setNavigationMarkerLights(enabled),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

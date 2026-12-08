@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/network/api_exception.dart';
+import '../../core/services/navigation_trace.dart';
 import '../../domain/models/route_result.dart';
 import '../screens/map/route_camera.dart';
 import 'app_providers.dart';
@@ -124,6 +125,11 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
     required Future<void> Function() retry,
   }) {
     final failure = AppFailure.from(error, fallback: fallback);
+    NavigationTrace.sink?.call('route', {
+      'operation': 'planning',
+      'status': 'failed',
+      'failure': failure.kind.name,
+    }, false);
     final cached = _stableState;
     if (failure.isRecoverable && cached != null) {
       state = cached;
