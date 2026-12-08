@@ -42,6 +42,7 @@ final class NavigationMarkerModel {
     final float[] values;
     final float hover, radius, softness, pitch, roll, internal, rearLeft, rearRight,
         turnLeft, turnRight;
+    final int turnSide;
 
     VisualState(NavigationMarkerModel model, VisualState previous, Map<?, ?> update) {
       values = new float[model.controls.length];
@@ -59,8 +60,12 @@ final class NavigationMarkerModel {
       pitch = value(model, "bodyPitch");
       roll = value(model, "bodyRoll");
       internal = value(model, "internalLightIntensity");
-      rearLeft = value(model, "rearLightLeftIntensity");
-      rearRight = value(model, "rearLightRightIntensity");
+      Object requestedSide = update.get("turnSignalSide");
+      turnSide = requestedSide instanceof Number
+          ? Integer.signum(((Number) requestedSide).intValue())
+          : previous == null ? 0 : previous.turnSide;
+      rearLeft = turnSide < 0 ? 0 : value(model, "rearLightLeftIntensity");
+      rearRight = turnSide > 0 ? 0 : value(model, "rearLightRightIntensity");
       turnLeft = value(model, "turnSignalLeftIntensity");
       turnRight = value(model, "turnSignalRightIntensity");
     }

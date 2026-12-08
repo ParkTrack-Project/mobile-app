@@ -198,6 +198,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
     lights.put("rearLightRightIntensity", startup.rear);
     lights.put("turnSignalLeftIntensity", startup.amber);
     lights.put("turnSignalRightIntensity", startup.amber);
+    lights.put("turnSignalSide", 0);
     frameVisual = new NavigationMarkerModel.VisualState(model, visual, lights);
   }
 

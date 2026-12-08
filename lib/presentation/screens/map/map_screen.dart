@@ -1145,6 +1145,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
         unawaited(
           controller
               .setAndroidNavigationMarkerVisualState(
+                turnSignalSide: signal?.side == 'left'
+                    ? -1
+                    : signal?.side == 'right'
+                    ? 1
+                    : 0,
                 turnSignalLeftIntensity: on && signal?.side == 'left' ? 1 : 0,
                 turnSignalRightIntensity: on && signal?.side == 'right' ? 1 : 0,
               )
