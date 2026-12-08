@@ -392,7 +392,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     List<MapObject> labels,
     List<Point>? preview,
     List<NavigationRouteLine>? previewLines,
-    List<NavigationRouteLine>? route,
     int? highlight,
     bool dark,
   })?
@@ -1166,8 +1165,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final animation = _navigationMarkerAnimation ??= AnimationController(
       vsync: this,
     )..addListener(_sampleNavigationMarker);
+    final nav = ref.read(navigationProvider);
+    final route = nav?.isSnapped == true ? nav?.preparedRoute : null;
+    final end = nav?.routeMatch;
+    final origin = route == null || end == null
+        ? null
+        : route.match(start, hintSegment: end.segment);
     final correctionPath = NavigationMotionPath(
-      routePath.isEmpty ? [start, target] : [start, ...routePath.skip(1)],
+      origin != null &&
+              origin.distanceFromRoute <= 4 &&
+              route != null &&
+              end != null
+          ? [start, ...route.pathBetweenMatches(origin, end)]
+          : routePath.isEmpty
+          ? [start, target]
+          : [start, ...routePath.skip(1)],
     );
     final forecastPath = forecastMs == 0
         ? null
@@ -3114,7 +3126,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     final routingState = ref.watch(routingProvider);
     final destination = ref.watch(destinationProvider);
-    final navState = ref.watch(navigationProvider);
+    if (kIsWeb) {
+      ref.watch(navigationProvider);
+    } else {
+      ref.watch(
+        navigationProvider.select(
+          (nav) => nav == null
+              ? null
+              : (route: nav.route, uncertain: nav.locationUncertain),
+        ),
+      );
+    }
+    final navState = ref.read(navigationProvider);
     final isNavigating = navState != null;
     final isRoutingLoading =
         _parkingLocationLoading ||
@@ -3266,6 +3289,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
             _navigationMotionPath,
             nav.cursorForecast,
           );
+          _dynamicMapRevision.value++;
         }
       }
       if (prev == null) {
@@ -3531,7 +3555,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
         labels: zoneLabels,
         preview: isNavigating ? null : _routePolyline,
         previewLines: isNavigating ? null : _previewLines,
-        route: isNavigating ? _navigationTailLines : null,
         highlight: _activeRouteZoneId == selectedMarkerZoneId
             ? null
             : _activeRouteZoneId,
@@ -3548,15 +3571,20 @@ class _MapScreenState extends ConsumerState<MapScreen>
           ]),
         if (input.previewLines case final lines? when lines.isNotEmpty)
           ...routeLine('route_polyline', lines),
-        if (input.route case final lines? when lines.isNotEmpty)
-          ...routeLine('navigation_route', lines),
         if (input.highlight case final zoneId?)
           ...buildHighlightZone(mapZones, zoneId, brightness: markerBrightness),
         ...zoneLabels,
       ];
     }
 
+    List<NavigationRouteLine>? cachedTail;
+    var tailObjects = <PolylineMapObject>[];
     List<MapObject> dynamicMapObjects() {
+      final navState = ref.read(navigationProvider);
+      if (!identical(cachedTail, _navigationTailLines)) {
+        cachedTail = _navigationTailLines;
+        tailObjects = routeLine('navigation_route', _navigationTailLines);
+      }
       final showManeuvers = _showManeuvers(
         navState,
         viewport.width - MediaQuery.paddingOf(context).horizontal,
@@ -3575,6 +3603,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           ? _currentAzimuth
           : _deviceHeading ?? _validUserHeading(managedPosition) ?? 0;
       return <MapObject>[
+        if (navState != null) ...tailObjects,
         if (_navigationTailStart case final end?
             when navState?.isSnapped == true)
           if (navState?.preparedRoute case final route?)
@@ -3628,7 +3657,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
             direction: managedHeading,
             icon: _managedUserLocationIcon,
           ),
-        if (isNavigating && _navigationModel != null)
+        if (navState != null && _navigationModel != null)
           PlacemarkMapObject(
             mapId: const MapObjectId('nav_arrow'),
             point: _navigationMarkerPoint ?? navState.currentPosition,
@@ -3859,6 +3888,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 liveMapObjectsListenable: _dynamicMapRevision,
                 liveMapObjectsBuilder: dynamicMapObjects,
                 androidNavigationMarker: () {
+                  final navState = ref.read(navigationProvider);
                   if (navState == null) return null;
                   return AndroidNavigationMarker(
                     point: _navigationMarkerPoint ?? navState.currentPosition,

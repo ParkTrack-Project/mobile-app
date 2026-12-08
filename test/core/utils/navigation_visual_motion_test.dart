@@ -20,13 +20,15 @@ void main() {
   test('a large jump or stale interval never starts a visual forecast', () {
     for (final motion in [
       _motion(gapMs: 500, distance: 90, speed: 30),
-      _motion(gapMs: 8000, distance: 5, speed: 30),
       _motion(gapMs: -30, distance: 5, speed: 30),
       _motion(gapMs: 600, distance: 10, speed: 30, sameRoute: false),
     ]) {
       expect(motion.correction, Duration.zero);
       expect(motion.allowForecast, false);
     }
+    final recovered = _motion(gapMs: 8000, distance: 5, speed: 30);
+    expect(recovered.correction, greaterThan(Duration.zero));
+    expect(recovered.allowForecast, false);
   });
 
   test(

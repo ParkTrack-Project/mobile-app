@@ -120,6 +120,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   final _movementEstimator = NavigationMovementEstimator();
   NavigationMovement _movement = const NavigationMovement();
   Position? _movementFix;
+  String? _lastMovementSource;
+  DateTime _now() => ref.read(navigationClockProvider)();
   double? _course;
   Point? _lastPosition;
   DateTime? _lastFixAt;
@@ -173,6 +175,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _movementEstimator.reset();
     _movement = const NavigationMovement();
     _movementFix = null;
+    _lastMovementSource = null;
     _course = null;
     _snapped = true;
     _lastPosition = initialPosition;
@@ -325,7 +328,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   void _onPosition(Position position) {
     final lastFixAt = _lastFixAt;
     if ((lastFixAt != null && !position.timestamp.isAfter(lastFixAt)) ||
-        !LocationAccuracyPolicy.isRecent(position, DateTime.now())) {
+        !LocationAccuracyPolicy.isRecent(position, _now())) {
       return;
     }
     if (!LocationAccuracyPolicy.isValid(position)) return;
@@ -337,6 +340,14 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       latitude: position.latitude,
       longitude: position.longitude,
     );
+    final source = ref
+        .read(preferredLocationServiceProvider)
+        .sourceOf(position);
+    final switchedOnRoute =
+        state?.isSnapped == true &&
+        _lastMovementSource != null &&
+        _lastMovementSource != source;
+    _lastMovementSource = source;
     _lastPosition = current;
     _movementFix = position;
     _publishPosition(current, fromFix: true);
@@ -352,8 +363,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (nav == null) return;
     if (nav.hasArrived &&
         position.accuracy <= 30 &&
-        DateTime.now().difference(position.timestamp) <=
-            const Duration(seconds: 3)) {
+        _now().difference(position.timestamp) <= const Duration(seconds: 3)) {
       final first = _arrivalCandidateAt ??= position.timestamp;
       final elapsed = position.timestamp.difference(first);
       if (elapsed > const Duration(seconds: 4)) {
@@ -373,8 +383,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _rerouteFailed = false;
     }
     if (nav.isOffRoute &&
+        !switchedOnRoute &&
         !_recalculating &&
-        (retryAfter == null || !DateTime.now().isBefore(retryAfter)) &&
+        (retryAfter == null || !_now().isBefore(retryAfter)) &&
         (lastRerouteOrigin == null ||
             navDistanceM(lastRerouteOrigin, current) >= 40)) {
       unawaited(_recalculate(current));
@@ -580,7 +591,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       }
     } finally {
       if (generation == _navigationGeneration) {
-        _retryAfter = DateTime.now().add(const Duration(seconds: 5));
+        _retryAfter = _now().add(const Duration(seconds: 5));
         _recalculating = false;
         _publishPosition(_lastPosition ?? from);
       }
@@ -640,3 +651,7 @@ final navigationProvider =
     NotifierProvider<NavigationNotifier, NavigationData?>(
       NavigationNotifier.new,
     );
+
+final navigationClockProvider = Provider<DateTime Function()>(
+  (ref) => DateTime.now,
+);
