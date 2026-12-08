@@ -9,6 +9,8 @@ import '../../providers/auth_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/utils/map_traffic_support.dart';
+import '../../../core/services/navigation_recorder.dart';
+import 'navigation_diagnostics_screen.dart';
 import '../../widgets/content_skeleton.dart';
 
 class ProfileScreen extends ConsumerWidget {
@@ -103,6 +105,22 @@ class ProfileScreen extends ConsumerWidget {
               ),
             ),
             const Divider(),
+
+            if (navigationDiagnosticsEnabled)
+              ListTile(
+                leading: const Icon(Icons.monitor_heart_outlined),
+                title: Text(
+                  Localizations.localeOf(context).languageCode == 'ru'
+                      ? 'Диагностика'
+                      : 'Diagnostics',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const NavigationDiagnosticsScreen(),
+                  ),
+                ),
+              ),
 
             // --- Information Section ---
             _buildSectionHeader(s.info),
