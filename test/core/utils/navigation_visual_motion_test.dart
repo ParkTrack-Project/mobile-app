@@ -1,4 +1,6 @@
+import 'package:flutter/animation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/core/utils/nav_math.dart';
 import 'package:mobile/core/utils/navigation_visual_motion.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
@@ -56,6 +58,43 @@ void main() {
     expect(after.latitude, closeTo(.001, 0.00001));
     expect(path.tailAt(.75), [after, c]);
     expect(path.pointAt(1), c);
+  });
+
+  testWidgets('a completed correction keeps its endpoint on later restarts', (
+    tester,
+  ) async {
+    final route = PreparedRoute(const [
+      Point(latitude: 0, longitude: 0),
+      Point(latitude: 0, longitude: .002),
+    ]);
+    NavigationPose poseAt(double meters) {
+      final match = route.matchAtProgress(meters, hintSegment: 0);
+      return (point: match.projectedPoint, match: match);
+    }
+
+    var displayed = poseAt(95);
+    late NavigationPoseMotion motion;
+    final animation = AnimationController(vsync: const TestVSync());
+    animation.addListener(() => displayed = motion.sample(animation.value));
+    addTearDown(animation.dispose);
+    for (final target in [90.0, 86.0, 81.0]) {
+      final origin = displayed;
+      motion = NavigationPoseMotion(
+        start: origin,
+        target: poseAt(target),
+        route: route,
+        policy: _motion(gapMs: 1000, distance: 5, speed: 5),
+      );
+      animation.duration = motion.duration;
+      animation.forward(from: 0);
+      expect(displayed, origin);
+      await tester.pump();
+      await tester.pump(motion.duration * .5);
+      expect(route.progressAt(displayed.match!), greaterThan(target));
+      await tester.pump(motion.duration);
+      expect(animation.lastElapsedDuration, isNull);
+      expect(route.progressAt(displayed.match!), closeTo(target, 1e-6));
+    }
   });
 }
 

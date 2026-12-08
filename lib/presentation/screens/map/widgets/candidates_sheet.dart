@@ -14,6 +14,7 @@ import '../../../providers/parking_address_provider.dart';
 import '../../../providers/time_selector_provider.dart';
 import 'parking_zone_layer.dart';
 import 'parking_result_formatter.dart';
+import 'route_calculation_indicator.dart';
 
 enum CandidateAction { go, openExternal }
 
@@ -245,7 +246,9 @@ class _CandidatesSheetState extends ConsumerState<CandidatesSheet> {
                           ParkingResultsPanelState.routeBuilding => Align(
                             key: const Key('parking_route_building'),
                             alignment: Alignment.topCenter,
-                            child: RouteSummarySkeleton(label: s.routeBuilding),
+                            child: RouteCalculationIndicator(
+                              label: s.routeBuilding,
+                            ),
                           ),
                           ParkingResultsPanelState.error => _PanelMessage(
                             key: const Key('parking_search_error'),
