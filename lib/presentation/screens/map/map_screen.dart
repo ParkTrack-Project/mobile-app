@@ -281,7 +281,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Timer? _navigationCameraTransition;
   bool _navigationFrameScheduled = false;
   AnimationController? _navigationMarkerAnimation;
-  Point Function(int elapsedMs)? _navigationMotionSample;
+  NavigationPoseMotion? _navigationPoseMotion;
   NavigationMotionPolicy _navigationMotionPolicy = NavigationMotionPolicy.snap;
   RouteMatch? _navigationTailStart;
   List<NavigationRouteLine> _navigationTailLines = const [];
@@ -290,7 +290,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   int _lastNavigationCameraMs = -100;
   bool _navigationFollowMovePending = false;
   bool _navigationVisualSuspended = false;
-  Point? _navigationMarkerPoint;
+  NavigationPose? _navigationPose;
+  Point? get _navigationMarkerPoint => _navigationPose?.point;
   AnimationController? _navigationHeadingAnimation;
   double? _navigationHeadingTarget;
   List<Point> _navigationMotionPath = const [];
@@ -638,9 +639,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
       _navigationMarkerAnimation?.stop();
       _navigationHeadingAnimation?.stop();
       _navigationHeadingTarget = null;
-      _navigationMotionSample = null;
+      _navigationPoseMotion = null;
       _navigationMotionPolicy = NavigationMotionPolicy.snap;
-      _navigationMarkerPoint = ref.read(navigationProvider)?.currentPosition;
+      final nav = ref.read(navigationProvider);
+      if (nav != null) {
+        _navigationPose = (
+          point: nav.currentPosition,
+          match: nav.isSnapped ? nav.routeMatch : null,
+        );
+      }
       _queueNavigationPoseUpdate();
     } else if (state == AppLifecycleState.resumed) {
       _navigationVisualSuspended = false;
@@ -1135,72 +1142,38 @@ class _MapScreenState extends ConsumerState<MapScreen>
     unawaited(_moveNavigationCamera(seconds: 0.9, recenter: true));
   }
 
-  void _animateNavigationMarker(
-    Point target,
-    List<Point> routePath,
-    CursorForecast? forecast,
-  ) {
-    final start = _navigationMarkerPoint ?? target;
+  void _animateNavigationMarker(NavigationData nav, NavigationData? previous) {
+    final motion = nav.poseMotionFrom(
+      previous,
+      _navigationPose ??
+          (previous == null && _displayedUserPoint != null
+              ? (point: _displayedUserPoint!, match: null)
+              : null),
+      suspended: _navigationVisualSuspended,
+    );
     _navigationMarkerAnimation?.stop();
-    _navigationMotionSample = null;
-    _navigationMarkerPoint ??= target;
-    final policy = _navigationMotionPolicy;
-    if (policy.correction == Duration.zero) {
-      _navigationMarkerPoint = target;
+    _navigationPoseMotion = motion;
+    _navigationTailStart = motion.tail;
+    _navigationTailLines = motion.route != null && _navigationTailStart != null
+        ? motion.route!.remainingLines(_navigationTailStart!)
+        : nav.lines;
+    if (motion.duration == Duration.zero) {
+      _navigationPose = motion.sample(1);
       _queueNavigationPoseUpdate();
       return;
     }
-    if (policy.jitterMeters > 0 &&
-        navDistanceM(start, target) < policy.jitterMeters) {
-      return;
-    }
-    final resumed = forecast == null || !policy.allowForecast
-        ? null
-        : resumeCursorForecast(forecast, start);
-    final approachMs = start == target || resumed?.path.first == start
-        ? 0
-        : policy.correction.inMilliseconds;
-    final forecastMs = resumed?.duration.inMilliseconds ?? 0;
-    final totalMs = approachMs + forecastMs;
-    if (totalMs == 0) return;
     final animation = _navigationMarkerAnimation ??= AnimationController(
       vsync: this,
     )..addListener(_sampleNavigationMarker);
-    final nav = ref.read(navigationProvider);
-    final route = nav?.isSnapped == true ? nav?.preparedRoute : null;
-    final end = nav?.routeMatch;
-    final origin = route == null || end == null
-        ? null
-        : route.match(start, hintSegment: end.segment);
-    final correctionPath = NavigationMotionPath(
-      origin != null &&
-              origin.distanceFromRoute <= 4 &&
-              route != null &&
-              end != null
-          ? [start, ...route.pathBetweenMatches(origin, end)]
-          : routePath.isEmpty
-          ? [start, target]
-          : [start, ...routePath.skip(1)],
-    );
-    final forecastPath = forecastMs == 0
-        ? null
-        : NavigationMotionPath(resumed!.path);
-    _navigationMotionSample = (elapsedMs) {
-      if (elapsedMs < approachMs) {
-        return correctionPath.pointAt(elapsedMs / approachMs);
-      }
-      return forecastPath?.pointAt((elapsedMs - approachMs) / forecastMs) ??
-          target;
-    };
-    animation.duration = Duration(milliseconds: totalMs);
+    animation.duration = motion.duration;
     animation.forward(from: 0);
   }
 
   void _sampleNavigationMarker() {
-    final sample = _navigationMotionSample;
-    if (sample == null) return;
-    final elapsed = _navigationMarkerAnimation!.lastElapsedDuration;
-    _navigationMarkerPoint = sample(elapsed?.inMilliseconds ?? 0);
+    final motion = _navigationPoseMotion;
+    if (motion == null) return;
+    // At completion Flutter clears lastElapsedDuration before this listener.
+    _navigationPose = motion.sample(_navigationMarkerAnimation!.value);
     _queueNavigationPoseUpdate();
   }
 
@@ -1230,14 +1203,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   double _visualNavigationHeading(NavigationData nav) {
     final route = nav.preparedRoute;
-    final match = nav.routeMatch;
-    final point = _navigationMarkerPoint;
-    if (nav.isSnapped &&
-        nav.speedKmh >= 2 &&
-        route != null &&
-        match != null &&
-        point != null) {
-      return route.bearingAt(route.match(point, hintSegment: match.segment));
+    final match = _navigationPose?.match;
+    if (nav.isSnapped && nav.speedKmh >= 2 && route != null && match != null) {
+      return route.bearingAt(match);
     }
     return (_navigationHeadingAnimation?.value ?? _navigationHeading(nav)) %
         360;
@@ -3240,12 +3208,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
         final lastNavigationPoint = _navigationMarkerPoint;
         _navigationMarkerAnimation?.dispose();
         _navigationMarkerAnimation = null;
-        _navigationMotionSample = null;
+        _navigationPoseMotion = null;
         _navigationMotionPolicy = NavigationMotionPolicy.snap;
         _navigationHeadingAnimation?.dispose();
         _navigationHeadingAnimation = null;
         _navigationHeadingTarget = null;
-        _navigationMarkerPoint = null;
+        _navigationPose = null;
         _navigationMotionPath = const [];
         _cachedManeuverInput = null;
         _cachedManeuvers = const [];
@@ -3290,14 +3258,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
               (prev == null || identical(prev.route, nav.route)),
           matchedPath: _navigationMotionPath.length >= 2,
         );
-        _prepareNavigationLines(nav, prev);
-        if (!kIsWeb) {
-          if (prev == null) _navigationMarkerPoint = _displayedUserPoint;
-          _animateNavigationMarker(
-            nav.currentPosition,
-            _navigationMotionPath,
-            nav.cursorForecast,
-          );
+        if (kIsWeb) {
+          _prepareNavigationLines(nav, prev);
+        } else {
+          _animateNavigationMarker(nav, prev);
           _dynamicMapRevision.value++;
         }
       }
@@ -3616,13 +3580,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
         if (_navigationTailStart case final end?
             when navState?.isSnapped == true)
           if (navState?.preparedRoute case final route?)
-            if (_navigationMarkerPoint case final marker?)
+            if ((_navigationPose?.match ?? navState?.routeMatch)
+                case final marker?)
               ...routeLine(
                 'navigation_route_head',
-                route.linesBetween(
-                  route.match(marker, hintSegment: end.segment),
-                  end,
-                ),
+                route.linesBetween(marker, end),
               ),
         for (final maneuver
             in showManeuvers
