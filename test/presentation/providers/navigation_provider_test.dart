@@ -41,6 +41,7 @@ void main() {
     container = ProviderContainer(
       overrides: [
         preferredLocationServiceProvider.overrideWithValue(location),
+        navigationClockProvider.overrideWithValue(() => timestamp),
         navigationProvider.overrideWith(() => navigation),
       ],
     );
@@ -96,15 +97,19 @@ void main() {
   });
 
   test(
-    'keeps guidance unchanged for an identical stationary position',
+    'reports unavailable speed until repeated fixes establish a stop',
     () async {
       final stopped = await fix(0);
       expect(stopped.fixId, isNotNull);
-      final next = await fix(0);
+      expect(stopped.speedAvailable, isFalse);
+      expect((await fix(0)).speedAvailable, isFalse);
+      for (var index = 0; index < 3; index++) {
+        await fix(0);
+      }
       final later = await fix(0);
-      // The ETA can still advance by a displayed minute between these fixes.
-      expect(identical(next, stopped) || identical(later, next), isTrue);
-      expect(await fix(0, speed: 8, bearing: 90), isNot(same(stopped)));
+      expect(later.speedAvailable, isTrue);
+      expect(later.movement.stationary, isTrue);
+      expect((await fix(0, speed: 8, bearing: 90)).speedKmh, greaterThan(0));
     },
   );
 
@@ -169,6 +174,11 @@ void main() {
     final driving = await fix(0, speed: 12, bearing: 87);
     expect(driving.hasMoved, isTrue);
     expect(driving.heading, 87);
+    final repeatedCoordinate = await fix(0, bearing: 260);
+    expect(repeatedCoordinate.speedKmh, driving.speedKmh);
+    for (var index = 0; index < 3; index++) {
+      await fix(0, bearing: 260);
+    }
     final stopped = await fix(0, bearing: 260);
     expect(stopped.speedKmh, 0);
     expect(stopped.heading, 87);
@@ -226,7 +236,7 @@ void main() {
       await fix(102);
       expect(navigation.requests, 1);
 
-    navigation.response.completeError(TimeoutException('synthetic timeout'));
+      navigation.response.completeError(TimeoutException('synthetic timeout'));
       await Future<void>.delayed(Duration.zero);
       final failed = container.read(navigationProvider)!;
       expect(failed.route, same(active.route));
@@ -235,19 +245,19 @@ void main() {
     },
   );
 
-  test(
-    'forecast is visual only and stops with the next stationary fix',
-    () async {
-      final moving = await fix(0, speed: 12, bearing: 90);
-      expect(moving.cursorForecast?.path.last.longitude, greaterThan(0.001));
-      expect(moving.currentPosition.longitude, closeTo(0.001, 1e-9));
-      expect(moving.isOffRoute, isFalse);
+  test('forecast is visual only and stops after stationary evidence', () async {
+    final moving = await fix(0, speed: 12, bearing: 90);
+    expect(moving.cursorForecast?.path.last.longitude, greaterThan(0.001));
+    expect(moving.currentPosition.longitude, closeTo(0.001, 1e-9));
+    expect(moving.isOffRoute, isFalse);
 
-      final stopped = await fix(0, bearing: 90);
-      expect(stopped.cursorForecast, isNull);
-      expect(stopped.fixId, isNot(moving.fixId));
-    },
-  );
+    for (var index = 0; index < 4; index++) {
+      await fix(0, bearing: 90);
+    }
+    final stopped = await fix(0, bearing: 90);
+    expect(stopped.cursorForecast, isNull);
+    expect(stopped.fixId, isNot(moving.fixId));
+  });
 }
 
 class _Location extends PreferredLocationService {

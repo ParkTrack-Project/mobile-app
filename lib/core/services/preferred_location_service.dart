@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../storage/location_storage.dart';
+import 'browser_location.dart';
+import 'navigation_trace.dart';
 
 abstract final class LocationAccuracyPolicy {
   static const mapCenter = 300.0;
@@ -32,6 +34,32 @@ abstract final class LocationAccuracyPolicy {
 
 enum LocationReliability { normal, networkUnavailable, suspicious }
 
+typedef LocationInput = ({Position position, bool network, bool gps});
+
+class AndroidProviderPosition extends Position {
+  AndroidProviderPosition(Map<dynamic, dynamic> data)
+    : provider = data['provider'] as String,
+      elapsedRealtimeNs = data['elapsed_realtime_ns'] as int?,
+      super(
+        longitude: (data['longitude'] as num).toDouble(),
+        latitude: (data['latitude'] as num).toDouble(),
+        timestamp: DateTime.fromMillisecondsSinceEpoch(
+          data['timestamp'] as int,
+        ),
+        accuracy: (data['accuracy'] as num).toDouble(),
+        altitude: (data['altitude'] as num).toDouble(),
+        altitudeAccuracy: (data['altitude_accuracy'] as num).toDouble(),
+        heading: (data['heading'] as num).toDouble(),
+        headingAccuracy: (data['heading_accuracy'] as num).toDouble(),
+        speed: (data['speed'] as num).toDouble(),
+        speedAccuracy: (data['speed_accuracy'] as num).toDouble(),
+        isMocked: data['is_mocked'] as bool,
+      );
+
+  final String provider;
+  final int? elapsedRealtimeNs;
+}
+
 abstract interface class LocationPlatformClient {
   Future<bool> isLocationServiceEnabled();
 
@@ -56,8 +84,8 @@ class GeolocatorLocationPlatformClient implements LocationPlatformClient {
   static final _androidGps =
       const EventChannel('com.parktrack.mobile/gps_location')
           .receiveBroadcastStream()
-          .where((value) => value is Map && value['provider'] == 'gps')
-          .map(Position.fromMap);
+          .where((value) => value is Map && value.containsKey('latitude'))
+          .map((value) => AndroidProviderPosition(value as Map));
 
   @override
   Future<bool> isLocationServiceEnabled() =>
@@ -81,7 +109,9 @@ class GeolocatorLocationPlatformClient implements LocationPlatformClient {
   @override
   Stream<Position> getPositionStream({
     required LocationSettings locationSettings,
-  }) => !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+  }) => kIsWeb
+      ? watchBrowserLocation()
+      : defaultTargetPlatform == TargetPlatform.android
       ? _androidGps
       : Geolocator.getPositionStream(locationSettings: locationSettings);
 }
@@ -117,7 +147,7 @@ class AndroidNetworkPositionSource implements NetworkPositionSource {
     final providerAvailable = value['provider_available'] as bool? ?? true;
     final position =
         value['provider'] == 'network' && value.containsKey('latitude')
-        ? Position.fromMap(value)
+        ? AndroidProviderPosition(value)
         : null;
     return NetworkPositionUpdate(
       providerAvailable: providerAvailable,
@@ -133,7 +163,7 @@ class AndroidNetworkPositionSource implements NetworkPositionSource {
       );
       if (value == null) return null;
       if (value is! Map || value['provider'] != 'network') return null;
-      return Position.fromMap(value);
+      return AndroidProviderPosition(value);
     } on MissingPluginException {
       return null;
     } on PlatformException {
@@ -154,11 +184,15 @@ class PreferredLocationService {
     LocationPositionStorage? storage,
     LocationPositionStorage? networkStorage,
     bool? preferAndroidNetwork,
+    Stream<LocationInput>? locationInput,
+    DateTime Function()? clock,
     this.networkFallbackDelay = const Duration(seconds: 5),
     this.networkTimeout = const Duration(seconds: 5),
     this.fallbackTimeout = const Duration(seconds: 5),
     this.acquisitionTimeout = LocationAccuracyPolicy.acquisitionTimeout,
   }) : _platform = platform,
+       _locationInput = locationInput,
+       _clock = clock ?? DateTime.now,
        _networkSource = networkSource,
        _storage = storage ?? LocationStorage(),
        _networkStorage =
@@ -170,11 +204,12 @@ class PreferredLocationService {
            preferAndroidNetwork ??
            (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
 
-  static const _fallbackStreamRetryDelay = Duration(seconds: 1);
-  static const _liveFixMaxAge = Duration(seconds: 15);
+  static const networkPriorityWindow = Duration(milliseconds: 850);
   static const _logPrefix = '[ParkTrackLocation]';
 
   final LocationPlatformClient _platform;
+  final Stream<LocationInput>? _locationInput;
+  final DateTime Function() _clock;
   final NetworkPositionSource _networkSource;
   final LocationPositionStorage _storage;
   final LocationPositionStorage _networkStorage;
@@ -189,23 +224,28 @@ class PreferredLocationService {
   Future<void>? _locationAccess;
   Position? _accepted;
   Position? _lastNetwork;
-  bool _fallbackSuspect = false;
-  bool _acceptedFromGps = false;
+  final _sources = Expando<String>();
+  final _lastMeasuredBySource = <String, DateTime>{};
+  DateTime? _lastPersisted;
+  DateTime? _lastNetworkPersisted;
   bool? _networkProviderAvailable;
   final _reliability = ValueNotifier(LocationReliability.normal);
 
   ValueListenable<LocationReliability> get reliability => _reliability;
   bool? get networkProviderAvailable => _networkProviderAvailable;
 
-  String get acceptedSource => _accepted == null
-      ? 'none'
-      : identical(_accepted, _lastNetwork)
-      ? 'android-network'
-      : _acceptedFromGps
-      ? 'android-gps'
-      : kIsWeb
-      ? 'browser'
-      : 'platform-provider-unexposed';
+  String get acceptedSource =>
+      _accepted == null ? 'none' : sourceOf(_accepted!);
+
+  String sourceOf(Position fix) =>
+      _sources[fix] ?? (kIsWeb ? 'browser' : 'platform-provider-unexposed');
+
+  Position? get recentAcceptedPosition {
+    final fix = _accepted;
+    return fix != null && LocationAccuracyPolicy.isRecent(fix, _clock())
+        ? fix
+        : null;
+  }
 
   bool isAccepted(Position position) => identical(_accepted, position);
 
@@ -246,7 +286,7 @@ class PreferredLocationService {
 
     Future<void> start() async {
       try {
-        await _ensureLocationAccess();
+        if (_locationInput == null) await _ensureLocationAccess();
         if (result.isCompleted) return;
         consider(_accepted);
         if (result.isCompleted) return;
@@ -276,6 +316,9 @@ class PreferredLocationService {
   }
 
   Future<Position> getCurrentPosition() async {
+    if (_locationInput != null) {
+      return acquirePosition(maximumAccuracy: LocationAccuracyPolicy.mapCenter);
+    }
     await _ensureLocationAccess();
 
     if (_preferAndroidNetwork) {
@@ -351,6 +394,7 @@ class PreferredLocationService {
   }
 
   Future<Position?> getLastKnownPosition() async {
+    if (_locationInput != null) return _accepted;
     if (_preferAndroidNetwork) {
       try {
         final trustedNetwork = await _networkStorage.read();
@@ -390,11 +434,20 @@ class PreferredLocationService {
 
   Stream<Position> _watchCurrentPosition(Future<void>? previousStop) async* {
     await previousStop;
+    final input = _locationInput;
+    if (input != null) {
+      yield* input
+          .where(
+            (fix) => _accept(fix.position, network: fix.network, gps: fix.gps),
+          )
+          .map((fix) => fix.position);
+      return;
+    }
     await _ensureLocationAccess();
     final settings = _preferAndroidNetwork
         ? AndroidSettings(
             accuracy: LocationAccuracy.high,
-            intervalDuration: const Duration(milliseconds: 500),
+            intervalDuration: const Duration(milliseconds: 400),
           )
         : const LocationSettings(accuracy: LocationAccuracy.medium);
 
@@ -408,7 +461,7 @@ class PreferredLocationService {
         .getPositionStream(locationSettings: settings)
         .where((position) => _accept(position, network: false))
         .map((position) {
-          unawaited(_remember(position));
+          _persistLive(position);
           return position;
         });
   }
@@ -417,156 +470,64 @@ class PreferredLocationService {
     late final StreamController<Position> controller;
     StreamSubscription<NetworkPositionUpdate>? networkSubscription;
     StreamSubscription<Position>? fallbackSubscription;
-    Timer? fallbackTimer;
-    Timer? fallbackRetryTimer;
-    var fallbackGeneration = 0;
-    var fallbackActive = false;
-    var cancelled = false;
-
-    void emit(Position position) {
-      controller.add(position);
-    }
-
-    Future<void> cancelFallbackSubscription() async {
-      final subscription = fallbackSubscription;
-      fallbackSubscription = null;
-      if (subscription != null) await subscription.cancel();
-    }
-
-    void startFallback(int generation) {
-      if (cancelled ||
-          generation != fallbackGeneration ||
-          fallbackSubscription != null) {
-        return;
-      }
-      fallbackActive = true;
-      if (!_fallbackSuspect) {
-        _reliability.value = LocationReliability.networkUnavailable;
-      }
-      _debugLog('watch fallback start generation=$generation');
-      fallbackSubscription = _platform
-          .getPositionStream(locationSettings: fallbackSettings)
-          .listen(
-            (position) {
-              if (cancelled ||
-                  !fallbackActive ||
-                  generation != fallbackGeneration ||
-                  !_isFreshAndroidFix(position) ||
-                  !_accept(
-                    position,
-                    network: false,
-                    gps: _platform is GeolocatorLocationPlatformClient,
-                  )) {
-                _debugLog('watch fallback rejected=${_describe(position)}');
-                return;
-              }
-              _debugLog(
-                'watch source=$acceptedSource result=${_describe(position)}',
-              );
-              unawaited(_remember(position));
-              emit(position);
-            },
-            onError: (Object error, StackTrace stackTrace) {
-              if (cancelled || generation != fallbackGeneration) return;
-              _debugLog('watch fallback error=$error retry=true');
-              fallbackSubscription = null;
-              if (error is PlatformException &&
-                  (error.code == 'PERMISSION_DENIED' ||
-                      error.code == 'GPS_PROVIDER_UNAVAILABLE')) {
-                return;
-              }
-              fallbackRetryTimer?.cancel();
-              fallbackRetryTimer = Timer(_fallbackStreamRetryDelay, () {
-                startFallback(generation);
-              });
-            },
-            onDone: () {
-              if (cancelled || generation != fallbackGeneration) return;
-              _debugLog('watch fallback done retry=true');
-              fallbackSubscription = null;
-              fallbackRetryTimer?.cancel();
-              fallbackRetryTimer = Timer(_fallbackStreamRetryDelay, () {
-                startFallback(generation);
-              });
-            },
-            cancelOnError: true,
-          );
-    }
-
-    void armFallback({DateTime? lastNetworkFixAt}) {
-      if (fallbackActive || (fallbackTimer?.isActive ?? false)) return;
-      fallbackTimer?.cancel();
-      fallbackRetryTimer?.cancel();
-      fallbackActive = false;
-      final generation = ++fallbackGeneration;
-      final untilStale = lastNetworkFixAt == null
-          ? networkFallbackDelay
-          : lastNetworkFixAt.add(_liveFixMaxAge).difference(DateTime.now());
-      final delay = untilStale < networkFallbackDelay
-          ? untilStale
-          : networkFallbackDelay;
-      fallbackTimer = Timer(delay, () {
-        _debugLog(
-          'watch fallback armed reason=no_network_fix '
-          'delayMs=${delay.inMilliseconds}',
-        );
-        startFallback(generation);
-      });
-    }
 
     void onNetworkUpdate(NetworkPositionUpdate update) {
-      if (cancelled) return;
+      if (_networkProviderAvailable != update.providerAvailable) {
+        NavigationTrace.sink?.call('provider', {
+          'source': 'android-network',
+          'available': update.providerAvailable,
+        }, false);
+      }
       _networkProviderAvailable = update.providerAvailable;
       final position = update.position;
-      if (update.providerAvailable &&
-          _isFreshAndroidFix(position) &&
-          _accept(position!, network: true)) {
-        _debugLog(
-          'watch source=network providerAvailable=${update.providerAvailable} '
-          'result=${_describe(position)}',
-        );
-        fallbackTimer?.cancel();
-        fallbackRetryTimer?.cancel();
-        fallbackActive = false;
-        fallbackGeneration++;
-        unawaited(cancelFallbackSubscription());
-        unawaited(_rememberNetwork(position));
-        emit(position);
-        armFallback(lastNetworkFixAt: position.timestamp);
-        return;
-      }
-      if (!update.providerAvailable) {
-        _debugLog('watch network providerAvailable=false fallback=true');
-        armFallback();
-        return;
+      if (position != null && _accept(position, network: true)) {
+        _persistLive(position, network: true);
+        controller.add(position);
       }
     }
 
     Future<void> cancelAll() async {
-      cancelled = true;
-      fallbackTimer?.cancel();
-      fallbackRetryTimer?.cancel();
-      fallbackGeneration++;
-      await networkSubscription?.cancel();
-      networkSubscription = null;
-      await cancelFallbackSubscription();
+      await Future.wait([
+        if (networkSubscription != null) networkSubscription!.cancel(),
+        if (fallbackSubscription != null) fallbackSubscription!.cancel(),
+      ]);
     }
 
     void start() {
       _networkProviderAvailable = null;
-      armFallback();
       networkSubscription = _networkSource.watchPositions().listen(
         onNetworkUpdate,
-        onError: (Object error, StackTrace stackTrace) {
-          if (error is PlatformException &&
-              error.code == 'NETWORK_PROVIDER_UNAVAILABLE') {
-            _networkProviderAvailable = false;
-          }
-          _debugLog('watch network error=$error fallbackGraceContinues=true');
-          // A silent network stream keeps the five-second GPS grace period
-          // active and can recover if the Android provider resumes.
-        },
+        onError: (Object _) => onNetworkUpdate(
+          const NetworkPositionUpdate(providerAvailable: false),
+        ),
       );
+      final seen = <String>{};
+      fallbackSubscription = _platform
+          .getPositionStream(locationSettings: fallbackSettings)
+          .listen(
+            (position) {
+              if (position is AndroidProviderPosition &&
+                  seen.add(position.provider)) {
+                NavigationTrace.sink?.call('provider', {
+                  'source': 'android-${position.provider}',
+                  'available': true,
+                }, false);
+              }
+              if (_accept(position, network: false, gps: true)) {
+                _persistLive(position);
+                controller.add(position);
+              }
+            },
+            onError: (Object error, StackTrace stack) {
+              if (error is PlatformException &&
+                  error.code == 'PERMISSION_DENIED') {
+                controller.addError(
+                  const PermissionDeniedException(null),
+                  stack,
+                );
+              }
+            },
+          );
     }
 
     controller = StreamController<Position>(
@@ -583,6 +544,9 @@ class PreferredLocationService {
 
   Future<void> _requestLocationAccess() async {
     final serviceEnabled = await _platform.isLocationServiceEnabled();
+    NavigationTrace.sink?.call('location_settings', {
+      'enabled': serviceEnabled,
+    }, false);
     _debugLog('access serviceEnabled=$serviceEnabled');
     if (!serviceEnabled) {
       throw const LocationServiceDisabledException();
@@ -594,6 +558,9 @@ class PreferredLocationService {
       permission = await _platform.requestPermission();
       _debugLog('access requestedPermission=$permission');
     }
+    NavigationTrace.sink?.call('location_permission', {
+      'permission': permission.name,
+    }, false);
     if (permission == LocationPermission.denied ||
         permission == LocationPermission.deniedForever) {
       throw const PermissionDeniedException(null);
@@ -650,53 +617,119 @@ class PreferredLocationService {
       LocationAccuracyPolicy.isRecent(position!, DateTime.now());
 
   bool _accept(Position position, {required bool network, bool gps = false}) {
-    final now = DateTime.now();
-    if (!_isValid(position) ||
-        !LocationAccuracyPolicy.isRecent(position, now) ||
-        (_preferAndroidNetwork && position.isMocked)) {
-      return false;
+    final now = _clock();
+    final trace = NavigationTrace.sink;
+    final source = position is AndroidProviderPosition
+        ? 'android-${position.provider}'
+        : network
+        ? 'android-network'
+        : gps
+        ? 'android-gps'
+        : kIsWeb
+        ? 'browser'
+        : 'platform-provider-unexposed';
+    trace?.call('raw_location', {
+      'source': source,
+      'measurementMs': position.timestamp.millisecondsSinceEpoch,
+      'receivedMs': now.millisecondsSinceEpoch,
+      'ageMs': now.difference(position.timestamp).inMilliseconds,
+      'latitude': position.latitude,
+      'longitude': position.longitude,
+      'accuracy': position.accuracy,
+      'speed': position.speed,
+      'speedValid': position.speed.isFinite && position.speed >= 0,
+      'speedAccuracy': position.speedAccuracy,
+      'heading': position.heading,
+      'headingAccuracy': position.headingAccuracy,
+      'altitude': position.altitude,
+      'altitudeAccuracy': position.altitudeAccuracy,
+      'mocked': position.isMocked,
+      'elapsedRealtimeNs': position is AndroidProviderPosition
+          ? position.elapsedRealtimeNs
+          : null,
+    }, false);
+    bool decide(String reason, {bool accepted = false}) {
+      trace?.call('location_decision', {
+        'source': source,
+        'measurementMs': position.timestamp.millisecondsSinceEpoch,
+        'accepted': accepted,
+        'reason': reason,
+        'reliability': _reliability.value.name,
+      }, false);
+      return accepted;
     }
-    final previous = network ? _lastNetwork : _accepted;
+
+    if (!_isValid(position)) return decide('invalid_coordinates_or_accuracy');
+    if (!LocationAccuracyPolicy.isRecent(position, now)) {
+      return decide('measurement_outside_freshness_window');
+    }
+    if (_preferAndroidNetwork && position.isMocked) {
+      return decide('mock_location');
+    }
+    final measured = _lastMeasuredBySource[source];
+    if (measured != null && !position.timestamp.isAfter(measured)) {
+      return decide('duplicate_or_out_of_order');
+    }
+    _lastMeasuredBySource[source] = position.timestamp;
+    final previous = _accepted;
     if (previous != null && !position.timestamp.isAfter(previous.timestamp)) {
-      return false;
+      return decide('older_than_accepted');
+    }
+    final trusted = _lastNetwork;
+    if (!network &&
+        trusted != null &&
+        position.timestamp.difference(trusted.timestamp) <
+            const Duration(seconds: 12) &&
+        !_plausible(trusted, position)) {
+      _reliability.value = LocationReliability.suspicious;
+      return decide('contradicted_by_network');
     }
     if (previous != null && !_plausible(previous, position)) {
-      if (!network) {
-        if (_preferAndroidNetwork) _fallbackSuspect = true;
-        _reliability.value = LocationReliability.suspicious;
-      }
+      if (!network) _reliability.value = LocationReliability.suspicious;
       _debugLog('rejected source=${network ? 'network' : 'platform'} jump');
-      return false;
+      return decide('implausible_displacement');
     }
     if (network) {
       _lastNetwork = position;
-      _fallbackSuspect = false;
-    } else {
-      final trusted = _lastNetwork;
-      if (_fallbackSuspect ||
-          (trusted != null && LocationAccuracyPolicy.isRecent(trusted, now))) {
-        return false;
-      }
+    } else if (trusted != null &&
+        _networkProviderAvailable != false &&
+        now.difference(trusted.timestamp) < networkPriorityWindow) {
+      return decide('preferred_network_fix');
     }
     _accepted = position;
-    _acceptedFromGps = gps;
+    _sources[position] = source;
     _reliability.value = _preferAndroidNetwork && !network
         ? LocationReliability.networkUnavailable
         : LocationReliability.normal;
-    return true;
+    return decide('accepted', accepted: true);
   }
 
   bool _plausible(Position previous, Position next) {
     final seconds =
         next.timestamp.difference(previous.timestamp).inMilliseconds / 1000;
-    final tolerance = math.min(500.0, previous.accuracy + next.accuracy);
+    final tolerance = math.min(110.0, previous.accuracy + next.accuracy);
     final distance = Geolocator.distanceBetween(
       previous.latitude,
       previous.longitude,
       next.latitude,
       next.longitude,
     );
-    return distance <= 80 + tolerance + 65 * seconds;
+    return distance <= 25 + tolerance + 52 * seconds;
+  }
+
+  void _persistLive(Position position, {bool network = false}) {
+    final now = _clock();
+    const interval = Duration(seconds: 10);
+    if (_lastPersisted == null || now.difference(_lastPersisted!) >= interval) {
+      _lastPersisted = now;
+      unawaited(_remember(position));
+    }
+    if (network &&
+        (_lastNetworkPersisted == null ||
+            now.difference(_lastNetworkPersisted!) >= interval)) {
+      _lastNetworkPersisted = now;
+      unawaited(_write(_networkStorage, position));
+    }
   }
 
   Future<void> _rememberNetwork(Position position) async {

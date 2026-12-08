@@ -79,14 +79,21 @@ class NavigationSpeed extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final speed = ref.watch(navigationProvider.select((nav) => nav?.speedKmh));
-    if (speed == null) return const SizedBox.shrink();
+    final reading = ref.watch(
+      navigationProvider.select(
+        (nav) => nav == null
+            ? null
+            : (speed: nav.speedKmh, available: nav.speedAvailable),
+      ),
+    );
+    if (reading == null) return const SizedBox.shrink();
+    final speed = reading.available ? reading.speed.round() : null;
     final s = ref.watch(l10nProvider);
-    final textColor = speed > 90
+    final textColor = (speed ?? 0) > 90
         ? Colors.red.shade600
         : Theme.of(context).colorScheme.onSurface;
     return Semantics(
-      label: '${speed.round()} ${s.speedLabel}',
+      label: speed == null ? s.speedUnavailable : '$speed ${s.speedLabel}',
       excludeSemantics: true,
       child: Material(
         elevation: 3,
@@ -101,7 +108,7 @@ class NavigationSpeed extends ConsumerWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(
-                  speed.round().toString(),
+                  speed?.toString() ?? '—',
                   style: TextStyle(
                     color: textColor,
                     fontSize: 24,
@@ -386,19 +393,32 @@ class _NavBottomBar extends ConsumerWidget {
                       ],
                     ),
                     if (nav.preparedRoute case final route?
-                        when nav.remainingMeters > 0)
+                        when route.totalDistance > 0)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: RepaintBoundary(
-                          child: CustomPaint(
-                            size: const Size.fromHeight(4),
-                            painter: _TrafficStrip(
-                              runs: route.trafficOverview,
-                              remaining: nav.remainingMeters,
-                              dark:
-                                  Theme.of(context).brightness ==
-                                  Brightness.dark,
-                              unknown: colors.outlineVariant,
+                          child: TweenAnimationBuilder<double>(
+                            key: ObjectKey(nav.route),
+                            duration: const Duration(milliseconds: 220),
+                            tween: Tween(
+                              end:
+                                  (nav.confirmedProgressMeters /
+                                          route.totalDistance)
+                                      .clamp(0, 1),
+                            ),
+                            builder: (context, progress, _) => CustomPaint(
+                              size: const Size.fromHeight(9),
+                              painter: _TrafficStrip(
+                                runs: route.trafficOverview,
+                                total: route.totalDistance,
+                                progress: progress,
+                                dark:
+                                    Theme.of(context).brightness ==
+                                    Brightness.dark,
+                                unknown: colors.outlineVariant,
+                                arrow: colors.onSurface,
+                                arrowBorder: colors.surface,
+                              ),
                             ),
                           ),
                         ),
@@ -431,45 +451,66 @@ class _NavBottomBar extends ConsumerWidget {
 class _TrafficStrip extends CustomPainter {
   const _TrafficStrip({
     required this.runs,
-    required this.remaining,
+    required this.total,
+    required this.progress,
     required this.dark,
     required this.unknown,
+    required this.arrow,
+    required this.arrowBorder,
   });
 
   final List<RouteTrafficRun> runs;
-  final double remaining;
+  final double total;
+  final double progress;
   final bool dark;
   final Color unknown;
+  final Color arrow;
+  final Color arrowBorder;
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.clipRRect(
-      RRect.fromRectAndRadius(
-        Offset.zero & size,
-        Radius.circular(size.height / 2),
-      ),
-    );
+    final bar = Rect.fromLTWH(0, (size.height - 4) / 2, size.width, 4);
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(bar, const Radius.circular(2)));
     final paint = Paint()..isAntiAlias = false;
     var left = 0.0;
     for (final run in runs) {
-      if (run.endRemainingMeters >= remaining) continue;
-      final right = size.width * (1 - run.endRemainingMeters / remaining);
+      final right = size.width * (1 - run.endRemainingMeters / total);
       paint.color = switch (run.traffic) {
         RouteTraffic.unknown => unknown,
         RouteTraffic.jam => Color(dark ? 0xffbd7956 : run.traffic.argb),
         _ => Color(run.traffic.colorFor(dark: dark)),
       };
-      canvas.drawRect(Rect.fromLTRB(left, 0, right, size.height), paint);
+      canvas.drawRect(Rect.fromLTRB(left, bar.top, right, bar.bottom), paint);
       left = right;
     }
+    canvas.restore();
+    if (size.width < 10) return;
+    final x = 5 + progress * (size.width - 10);
+    final path = Path()
+      ..moveTo(x - 4, .75)
+      ..lineTo(x + 4, size.height / 2)
+      ..lineTo(x - 4, size.height - .75)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = arrowBorder
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    canvas.drawPath(path, Paint()..color = arrow);
   }
 
   @override
   bool shouldRepaint(_TrafficStrip oldDelegate) =>
       oldDelegate.runs != runs ||
-      oldDelegate.remaining != remaining ||
+      oldDelegate.total != total ||
+      oldDelegate.progress != progress ||
       oldDelegate.dark != dark ||
-      oldDelegate.unknown != unknown;
+      oldDelegate.unknown != unknown ||
+      oldDelegate.arrow != arrow ||
+      oldDelegate.arrowBorder != arrowBorder;
 }
 
 class _StatCell extends StatelessWidget {
