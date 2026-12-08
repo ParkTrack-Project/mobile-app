@@ -242,10 +242,6 @@ class _NavBottomBar extends ConsumerWidget {
   final NavigationData nav;
   final VoidCallback onFinish;
 
-  double _sessionProgress() {
-    return navigationSessionProgress(nav);
-  }
-
   Future<void> _confirmFinish(BuildContext context, AppStrings s) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -390,19 +386,23 @@ class _NavBottomBar extends ConsumerWidget {
                           child: TweenAnimationBuilder<double>(
                             key: ObjectKey(nav.route),
                             duration: const Duration(milliseconds: 220),
-                            tween: Tween(end: _sessionProgress()),
+                            tween: Tween(
+                              end:
+                                  (nav.confirmedProgressMeters /
+                                          route.totalDistance)
+                                      .clamp(0, 1),
+                            ),
                             builder: (context, progress, _) => CustomPaint(
                               size: const Size.fromHeight(9),
                               painter: _TrafficStrip(
                                 runs: route.trafficOverview,
                                 total: route.totalDistance,
                                 progress: progress,
-                                travelledFraction: _sessionProgress(),
                                 dark:
                                     Theme.of(context).brightness ==
                                     Brightness.dark,
                                 unknown: colors.outlineVariant,
-                                arrow: AppColors.primary,
+                                arrow: colors.onSurface,
                                 arrowBorder: colors.surface,
                               ),
                             ),
@@ -439,7 +439,6 @@ class _TrafficStrip extends CustomPainter {
     required this.runs,
     required this.total,
     required this.progress,
-    required this.travelledFraction,
     required this.dark,
     required this.unknown,
     required this.arrow,
@@ -449,7 +448,6 @@ class _TrafficStrip extends CustomPainter {
   final List<RouteTrafficRun> runs;
   final double total;
   final double progress;
-  final double travelledFraction;
   final bool dark;
   final Color unknown;
   final Color arrow;
@@ -461,14 +459,9 @@ class _TrafficStrip extends CustomPainter {
     canvas.save();
     canvas.clipRRect(RRect.fromRectAndRadius(bar, const Radius.circular(2)));
     final paint = Paint()..isAntiAlias = false;
-    paint.color = unknown;
-    canvas.drawRect(bar, paint);
-    var left = size.width * travelledFraction;
+    var left = 0.0;
     for (final run in runs) {
-      final right =
-          size.width *
-          (travelledFraction +
-              (1 - travelledFraction) * (1 - run.endRemainingMeters / total));
+      final right = size.width * (1 - run.endRemainingMeters / total);
       paint.color = switch (run.traffic) {
         RouteTraffic.unknown => unknown,
         RouteTraffic.jam => Color(dark ? 0xffbd7956 : run.traffic.argb),
@@ -490,15 +483,9 @@ class _TrafficStrip extends CustomPainter {
       Paint()
         ..color = arrowBorder
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 3
-        ..strokeJoin = StrokeJoin.round,
+        ..strokeWidth = 2,
     );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = arrow
-        ..strokeJoin = StrokeJoin.round,
-    );
+    canvas.drawPath(path, Paint()..color = arrow);
   }
 
   @override
@@ -506,7 +493,6 @@ class _TrafficStrip extends CustomPainter {
       oldDelegate.runs != runs ||
       oldDelegate.total != total ||
       oldDelegate.progress != progress ||
-      oldDelegate.travelledFraction != travelledFraction ||
       oldDelegate.dark != dark ||
       oldDelegate.unknown != unknown ||
       oldDelegate.arrow != arrow ||

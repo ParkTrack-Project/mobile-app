@@ -9,15 +9,5 @@ Future<YandexRoute?> requestYandexWebRoute({
   required double fromLongitude,
   required double toLatitude,
   required double toLongitude,
-  double? heading,
   YandexWebRouteCancellation? cancellation,
 }) async => null;
-
-Future<List<YandexRoute>> requestYandexWebRoutes({
-  required double fromLatitude,
-  required double fromLongitude,
-  required double toLatitude,
-  required double toLongitude,
-  double? heading,
-  YandexWebRouteCancellation? cancellation,
-}) async => const [];
