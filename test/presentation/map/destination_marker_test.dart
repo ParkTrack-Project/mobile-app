@@ -28,4 +28,34 @@ void main() {
     frame.image.dispose();
     codec.dispose();
   });
+
+  test(
+    'dark and light pins share their body colors and dark has a clean edge',
+    () async {
+      Future<ui.Image> pin(bool dark) async {
+        final codec = await ui.instantiateImageCodec(
+          await buildDestinationPinBitmap(dark: dark),
+        );
+        final image = (await codec.getNextFrame()).image;
+        codec.dispose();
+        return image;
+      }
+
+      final light = await pin(false);
+      final dark = await pin(true);
+      final lightPixels = (await light.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!;
+      final darkPixels = (await dark.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!;
+      int pixel(data, int x, int y) => data.getUint32((y * 128 + x) * 4) as int;
+      expect(pixel(darkPixels, 64, 58), pixel(lightPixels, 64, 58));
+      expect(pixel(darkPixels, 64, 84), pixel(lightPixels, 64, 84));
+      expect(pixel(darkPixels, 64, 15), 0xffffffff);
+      expect(pixel(darkPixels, 1, 1), 0);
+      dark.dispose();
+      light.dispose();
+    },
+  );
 }

@@ -3,30 +3,37 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../../../../core/localization/app_localizations.dart';
+import '../../../../core/services/location_warning_policy.dart';
+import '../../../../core/services/navigation_trace.dart';
 
 class WifiLocationHint extends ConsumerStatefulWidget {
   const WifiLocationHint({
     super.key,
     required this.visible,
     this.checkWifi = true,
-    this.status,
-    this.preferWifi = false,
+    required this.hasUsableFix,
+    required this.locating,
+    required this.suspicious,
+    required this.networkDegraded,
+    required this.networkProviderAvailable,
+    this.accuracy,
+    this.servicesDisabled,
     this.openSettings,
-    this.statusIcon = Icons.location_searching,
-    this.stale = false,
-    this.cooldown = const Duration(minutes: 3),
   });
 
   final bool visible;
   final bool checkWifi;
-  final String? status;
-  final bool preferWifi;
+  final bool hasUsableFix;
+  final bool locating;
+  final bool suspicious;
+  final bool networkDegraded;
+  final bool? Function() networkProviderAvailable;
+  final double? accuracy;
+  final bool? servicesDisabled;
   final VoidCallback? openSettings;
-  final IconData statusIcon;
-  final bool stale;
-  final Duration cooldown;
 
   @override
   ConsumerState<WifiLocationHint> createState() => _WifiLocationHintState();
@@ -35,22 +42,45 @@ class WifiLocationHint extends ConsumerStatefulWidget {
 class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
     with WidgetsBindingObserver {
   static const _location = MethodChannel('com.parktrack.mobile/location');
-  final _dismissed = <String, DateTime>{};
-  Timer? _initialCheck;
+  final _policy = LocationWarningPolicy();
   Timer? _poll;
-  bool _wifiDisabled = false;
-  bool _showStale = false;
+  Timer? _policyClock;
+  Map<String, bool?>? _wifi;
+  LocationWarning? _warning;
   bool _checking = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _initialCheck = Timer(const Duration(seconds: 12), () {
-      setState(() => _showStale = true);
+    _warning = _evaluate();
+    _policyClock = Timer.periodic(const Duration(seconds: 1), (_) => _update());
+    if (widget.checkWifi) {
       unawaited(_refresh());
       _poll = Timer.periodic(const Duration(seconds: 10), (_) => _refresh());
-    });
+    }
+  }
+
+  LocationWarning? _evaluate() => _policy.update(
+    DateTime.now(),
+    hasUsableFix: widget.hasUsableFix,
+    locating: widget.locating,
+    suspicious: widget.suspicious,
+    networkDegraded: widget.networkDegraded,
+    wifiEnabled: _wifi?['enabled'],
+    accuracy: widget.accuracy,
+    servicesDisabled: widget.servicesDisabled,
+  );
+
+  void _update() {
+    final warning = _evaluate();
+    if (warning != _warning) setState(() => _warning = warning);
+  }
+
+  @override
+  void didUpdateWidget(covariant WifiLocationHint oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _warning = _evaluate();
   }
 
   @override
@@ -65,10 +95,10 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
       return;
     }
     _checking = true;
-    var disabled = false;
+    Map<String, bool?>? wifi;
     try {
       if (widget.checkWifi) {
-        disabled = await _location.invokeMethod<bool>('isWifiEnabled') == false;
+        wifi = await _location.invokeMapMethod<String, bool?>('getWifiStatus');
       }
     } on PlatformException {
       // Wi-Fi state is optional.
@@ -78,14 +108,13 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
       _checking = false;
     }
     if (!mounted) return;
-    final now = DateTime.now();
-    if (disabled != _wifiDisabled ||
-        _dismissed.values.any((time) => !now.isBefore(time))) {
-      setState(() {
-        _wifiDisabled = disabled;
-        _dismissed.removeWhere((_, time) => !now.isBefore(time));
-      });
-    }
+    _wifi = wifi;
+    NavigationTrace.sink?.call('location_settings', {
+      'wifiEnabled': wifi?['enabled'],
+      'wifiConnected': wifi?['connected'],
+      'precise': wifi?['precise'],
+    }, false);
+    _update();
   }
 
   Future<void> _openWifiSettings() async {
@@ -101,28 +130,56 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _initialCheck?.cancel();
+    _policyClock?.cancel();
     _poll?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.visible) return const SizedBox.shrink();
+    final warning = _warning;
+    if (!widget.visible || warning == null) return const SizedBox.shrink();
     final s = ref.watch(l10nProvider);
     final theme = Theme.of(context);
-    final showWifi =
-        _wifiDisabled && (widget.status == null || widget.preferWifi);
-    final text = showWifi
-        ? s.wifiLocationHint
-        : widget.status ??
-              (widget.stale && _showStale
-                  ? s.temporaryLocationUnavailable
-                  : null);
-    if (text == null || _dismissed.containsKey(text)) {
+    final showWifi = warning == LocationWarning.wifiDisabled;
+    if (warning == LocationWarning.locationLost ||
+        (warning == LocationWarning.suspicious && !widget.hasUsableFix)) {
+      return Tooltip(
+        message: s.degradedPosition,
+        child: Material(
+          shape: const CircleBorder(),
+          color: theme.colorScheme.surfaceContainerHigh,
+          child: const Padding(
+            padding: EdgeInsets.all(8),
+            child: Icon(Icons.location_disabled, size: 18),
+          ),
+        ),
+      );
+    }
+    if (warning == LocationWarning.suspicious) return const SizedBox.shrink();
+    final showPrecise =
+        (warning == LocationWarning.lowAccuracy ||
+            warning == LocationWarning.networkDegraded) &&
+        _wifi?['precise'] == false;
+    if (!showPrecise &&
+        (warning == LocationWarning.lowAccuracy ||
+            warning == LocationWarning.networkDegraded)) {
       return const SizedBox.shrink();
     }
-    final openSettings = showWifi ? _openWifiSettings : widget.openSettings;
+    final text = switch (warning) {
+      LocationWarning.lowAccuracy ||
+      LocationWarning.networkDegraded => s.preciseLocationRecommended,
+      LocationWarning.wifiDisabled => s.wifiLocationHint,
+      LocationWarning.locationLost => s.degradedPosition,
+      LocationWarning.suspicious => s.unreliablePosition,
+      LocationWarning.permissionDenied => s.locationPermissionDenied,
+      LocationWarning.servicesDisabled => s.locationServicesDisabled,
+    };
+    final openSettings = showWifi
+        ? _openWifiSettings
+        : showPrecise
+        ? Geolocator.openAppSettings
+        : widget.openSettings;
     return Material(
       color: theme.colorScheme.surfaceContainerHigh,
       borderRadius: BorderRadius.circular(12),
@@ -134,7 +191,7 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
           children: [
             const SizedBox(width: 10),
             Icon(
-              showWifi ? Icons.wifi_off_rounded : widget.statusIcon,
+              showWifi ? Icons.wifi_off_rounded : Icons.location_searching,
               size: 18,
             ),
             const SizedBox(width: 8),
@@ -146,9 +203,10 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
                 icon: const Icon(Icons.settings_outlined, size: 18),
               ),
             IconButton(
-              onPressed: () => setState(() {
-                _dismissed[text] = DateTime.now().add(widget.cooldown);
-              }),
+              onPressed: () {
+                _policy.dismiss(warning, DateTime.now());
+                _update();
+              },
               tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
               icon: const Icon(Icons.close, size: 18),
             ),

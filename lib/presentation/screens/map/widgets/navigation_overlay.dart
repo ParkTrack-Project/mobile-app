@@ -21,7 +21,7 @@ class NavigationTurnCard extends ConsumerWidget {
     );
     final strings = ref.watch(l10nProvider);
     final status = nav.locationUncertain
-        ? strings.navigationSignalLost
+        ? null
         : nav.isRecalculating
         ? strings.recalculating
         : nav.rerouteFailed
@@ -70,14 +70,21 @@ class NavigationSpeed extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final speed = ref.watch(navigationProvider.select((nav) => nav?.speedKmh));
-    if (speed == null) return const SizedBox.shrink();
+    final reading = ref.watch(
+      navigationProvider.select(
+        (nav) => nav == null
+            ? null
+            : (speed: nav.speedKmh, available: nav.speedAvailable),
+      ),
+    );
+    if (reading == null) return const SizedBox.shrink();
+    final speed = reading.available ? reading.speed.round() : null;
     final s = ref.watch(l10nProvider);
-    final textColor = speed > 90
+    final textColor = (speed ?? 0) > 90
         ? Colors.red.shade600
         : Theme.of(context).colorScheme.onSurface;
     return Semantics(
-      label: '${speed.round()} ${s.speedLabel}',
+      label: speed == null ? s.speedUnavailable : '$speed ${s.speedLabel}',
       excludeSemantics: true,
       child: Material(
         elevation: 3,
@@ -92,7 +99,7 @@ class NavigationSpeed extends ConsumerWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(
-                  speed.round().toString(),
+                  speed?.toString() ?? '—',
                   style: TextStyle(
                     color: textColor,
                     fontSize: 24,
@@ -151,11 +158,8 @@ class _TurnCard extends ConsumerWidget {
         borderRadius: BorderRadius.circular(18),
         elevation: 3,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: Row(
             children: [
               Icon(
                 approachDistance != null
@@ -167,28 +171,37 @@ class _TurnCard extends ConsumerWidget {
                 color: Colors.white,
                 size: 54,
               ),
-              if (distance != null)
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Text(
-                    distance,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 34,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (distance != null)
+                      Text(
+                        distance,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 32,
+                          height: 1.05,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    if (approachDistance != null ||
+                        direction == TurnDirection.arrive)
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                  ],
                 ),
-              if (approachDistance != null || direction == TurnDirection.arrive)
-                Text(
-                  label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+              ),
             ],
           ),
         ),
@@ -227,30 +240,69 @@ class _NavBottomBar extends ConsumerWidget {
   final NavigationData nav;
   final VoidCallback onFinish;
 
-  void _confirmFinish(BuildContext context, AppStrings s) {
-    showDialog(
+  Future<void> _confirmFinish(BuildContext context, AppStrings s) async {
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => PointerInterceptor(
+      builder: (dialogContext) => PointerInterceptor(
         intercepting: kIsWeb,
-        child: AlertDialog(
-          title: Text(s.finishConfirmTitle),
-          content: Text(s.finishConfirmContent),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(s.cancel),
+        child: Dialog(
+          constraints: const BoxConstraints(maxWidth: 360),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.flag_outlined,
+                      color: Theme.of(dialogContext).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        s.finishConfirmTitle,
+                        style: Theme.of(dialogContext).textTheme.titleLarge,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton.tonal(
+                      autofocus: true,
+                      onPressed: () => Navigator.of(dialogContext).pop(false),
+                      child: Text(s.continueNavigation),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Theme.of(
+                          dialogContext,
+                        ).colorScheme.error,
+                        foregroundColor: Theme.of(
+                          dialogContext,
+                        ).colorScheme.onError,
+                      ),
+                      child: Text(s.finish),
+                    ),
+                  ],
+                ),
+              ],
             ),
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(context);
-                onFinish();
-              },
-              child: Text(s.finish),
-            ),
-          ],
+          ),
         ),
       ),
     );
+    if (confirmed == true && context.mounted) onFinish();
   }
 
   @override
@@ -325,19 +377,32 @@ class _NavBottomBar extends ConsumerWidget {
                       ],
                     ),
                     if (nav.preparedRoute case final route?
-                        when nav.remainingMeters > 0)
+                        when route.totalDistance > 0)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: RepaintBoundary(
-                          child: CustomPaint(
-                            size: const Size.fromHeight(4),
-                            painter: _TrafficStrip(
-                              runs: route.trafficOverview,
-                              remaining: nav.remainingMeters,
-                              dark:
-                                  Theme.of(context).brightness ==
-                                  Brightness.dark,
-                              unknown: colors.outlineVariant,
+                          child: TweenAnimationBuilder<double>(
+                            key: ObjectKey(nav.route),
+                            duration: const Duration(milliseconds: 220),
+                            tween: Tween(
+                              end:
+                                  (nav.confirmedProgressMeters /
+                                          route.totalDistance)
+                                      .clamp(0, 1),
+                            ),
+                            builder: (context, progress, _) => CustomPaint(
+                              size: const Size.fromHeight(9),
+                              painter: _TrafficStrip(
+                                runs: route.trafficOverview,
+                                total: route.totalDistance,
+                                progress: progress,
+                                dark:
+                                    Theme.of(context).brightness ==
+                                    Brightness.dark,
+                                unknown: colors.outlineVariant,
+                                arrow: colors.onSurface,
+                                arrowBorder: colors.surface,
+                              ),
                             ),
                           ),
                         ),
@@ -370,45 +435,66 @@ class _NavBottomBar extends ConsumerWidget {
 class _TrafficStrip extends CustomPainter {
   const _TrafficStrip({
     required this.runs,
-    required this.remaining,
+    required this.total,
+    required this.progress,
     required this.dark,
     required this.unknown,
+    required this.arrow,
+    required this.arrowBorder,
   });
 
   final List<RouteTrafficRun> runs;
-  final double remaining;
+  final double total;
+  final double progress;
   final bool dark;
   final Color unknown;
+  final Color arrow;
+  final Color arrowBorder;
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.clipRRect(
-      RRect.fromRectAndRadius(
-        Offset.zero & size,
-        Radius.circular(size.height / 2),
-      ),
-    );
+    final bar = Rect.fromLTWH(0, (size.height - 4) / 2, size.width, 4);
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(bar, const Radius.circular(2)));
     final paint = Paint()..isAntiAlias = false;
     var left = 0.0;
     for (final run in runs) {
-      if (run.endRemainingMeters >= remaining) continue;
-      final right = size.width * (1 - run.endRemainingMeters / remaining);
+      final right = size.width * (1 - run.endRemainingMeters / total);
       paint.color = switch (run.traffic) {
         RouteTraffic.unknown => unknown,
         RouteTraffic.jam => Color(dark ? 0xffbd7956 : run.traffic.argb),
         _ => Color(run.traffic.colorFor(dark: dark)),
       };
-      canvas.drawRect(Rect.fromLTRB(left, 0, right, size.height), paint);
+      canvas.drawRect(Rect.fromLTRB(left, bar.top, right, bar.bottom), paint);
       left = right;
     }
+    canvas.restore();
+    if (size.width < 10) return;
+    final x = 5 + progress * (size.width - 10);
+    final path = Path()
+      ..moveTo(x - 4, .75)
+      ..lineTo(x + 4, size.height / 2)
+      ..lineTo(x - 4, size.height - .75)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = arrowBorder
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    canvas.drawPath(path, Paint()..color = arrow);
   }
 
   @override
   bool shouldRepaint(_TrafficStrip oldDelegate) =>
       oldDelegate.runs != runs ||
-      oldDelegate.remaining != remaining ||
+      oldDelegate.total != total ||
+      oldDelegate.progress != progress ||
       oldDelegate.dark != dark ||
-      oldDelegate.unknown != unknown;
+      oldDelegate.unknown != unknown ||
+      oldDelegate.arrow != arrow ||
+      oldDelegate.arrowBorder != arrowBorder;
 }
 
 class _StatCell extends StatelessWidget {
