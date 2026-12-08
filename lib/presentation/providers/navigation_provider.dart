@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart'
-    show debugPrint, kDebugMode, kIsWeb, protected;
+    show debugPrint, kDebugMode, kIsWeb, protected, ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
@@ -207,6 +207,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   static const _offRouteMeters = NavigationRoutePolicy.rerouteDistanceMeters;
 
   StreamSubscription<Position>? _sub;
+  ValueListenable<bool>? _referenceQuarantine;
   DateTime? _arrivalCandidateAt;
   Timer? _signalTimer;
   final _brakeLights = BrakeLightController();
@@ -297,6 +298,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _headlight.reset();
     final subscription = _sub;
     _sub = null;
+    _referenceQuarantine?.removeListener(_onLocationReliability);
+    _referenceQuarantine = null;
     final session = _drivingSession;
     _drivingSession = null;
     _webRouteCancellation?.cancel();
@@ -350,20 +353,19 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     }
 
     String? lastLocationError;
-    _sub = ref
-        .read(preferredLocationServiceProvider)
-        .watchCurrentPosition()
-        .listen(
-          _onPosition,
-          onError: (Object error) {
-            if (kIsWeb && lastLocationError != error.toString()) {
-              lastLocationError = error.toString();
-              debugPrint(
-                '[ParkTrackRoute] location stream: $lastLocationError',
-              );
-            }
-          },
-        );
+    final service = ref.read(preferredLocationServiceProvider);
+    _referenceQuarantine = service.referenceQuarantine
+      ..addListener(_onLocationReliability);
+    _onLocationReliability();
+    _sub = service.watchCurrentPosition().listen(
+      _onPosition,
+      onError: (Object error) {
+        if (kIsWeb && lastLocationError != error.toString()) {
+          lastLocationError = error.toString();
+          debugPrint('[ParkTrackRoute] location stream: $lastLocationError');
+        }
+      },
+    );
   }
 
   void stop({bool arrived = false}) {
@@ -386,6 +388,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _headlight.reset();
     _sub?.cancel();
     _sub = null;
+    _referenceQuarantine?.removeListener(_onLocationReliability);
+    _referenceQuarantine = null;
     _drivingSession?.close();
     _drivingSession = null;
     _webRouteCancellation?.cancel();
@@ -621,8 +625,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   }
 
   void _onPosition(Position position) {
+    final locationService = ref.read(preferredLocationServiceProvider);
+    final recoveryRevision = locationService.recoveryRevision;
+    final recovered = recoveryRevision != _seenRecoveryRevision;
     final lastFixAt = _lastFixAt;
-    if ((lastFixAt != null && !position.timestamp.isAfter(lastFixAt)) ||
+    if ((!recovered &&
+            lastFixAt != null &&
+            !position.timestamp.isAfter(lastFixAt)) ||
         !LocationAccuracyPolicy.isRecent(position, _now())) {
       return;
     }
@@ -639,10 +648,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       latitude: position.latitude,
       longitude: position.longitude,
     );
-    final locationService = ref.read(preferredLocationServiceProvider);
     final source = locationService.sourceOf(position);
-    final recoveryRevision = locationService.recoveryRevision;
-    if (recoveryRevision != _seenRecoveryRevision) {
+    if (recovered) {
       _seenRecoveryRevision = recoveryRevision;
       _locationRevision++;
       _routeMatcher = NavigationRouteMatcher();
@@ -653,6 +660,12 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _movementFix = null;
       _course = null;
       _cursorForecast = null;
+      _departureApproach = null;
+      _deviationSince = null;
+      _lastMovementSource = null;
+      _brakeLights.reset();
+      _headlight.reset();
+      _signalCommand = null;
       _lastRerouteOrigin = null;
       _retryAfter = null;
       _unjoinedReroute = null;
@@ -751,12 +764,22 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _webRouteCancellation?.cancel();
     _cursorForecast = null;
     _cursorFixId = null;
+    _speedExpiry?.cancel();
+    _signalCommand = null;
+    _brakeLights.reset();
+    _headlight.reset();
     _movementEstimator.reset();
     _movement = const NavigationMovement();
     _movementFix = null;
     _speedKmh = 0;
     _forecastSpeedMps = 0;
     if (_lastPosition case final position?) _publishPosition(position);
+  }
+
+  void _onLocationReliability() {
+    if (ref.read(preferredLocationServiceProvider).quarantinedReference) {
+      _suspendLocationGuidance();
+    }
   }
 
   void _publishPosition(Point point, {bool fromFix = false}) {

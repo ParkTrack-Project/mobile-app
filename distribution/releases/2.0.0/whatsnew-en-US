@@ -5,5 +5,5 @@
 • Recent searches can be cleared from the history header. Search shows loading previews.
 • Navigation recovers from a stale or incorrect location reference without restarting.
 • Off-route snapping and rerouting now use the authoritative 10/20/30 m thresholds, including overlapping U-turn segments.
-• Hold the version label for two seconds to open diagnostics. Navigation settings are in the General section.
+• Hold the version label for three seconds to open diagnostics. Navigation settings are in the General section.
 • The status and system navigation bars are black during guidance in the light theme.

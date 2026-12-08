@@ -387,7 +387,7 @@ class _VersionHoldLabel extends StatefulWidget {
 }
 
 class _VersionHoldLabelState extends State<_VersionHoldLabel> {
-  static const _holdDuration = Duration(seconds: 2);
+  static const _holdDuration = Duration(seconds: 3);
   static const _cancelDistance = 12.0;
 
   Timer? _timer;

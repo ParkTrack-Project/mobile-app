@@ -64,7 +64,7 @@ void main() {
     var timeUs = 0;
     var wallUs = 0;
     var fixes = 0;
-    int? measurementOrigin;
+    int? measurementOrigin = manifest['clockAnchorMs'] as int?;
     final epoch = DateTime.utc(2025);
     DateTime clock() => epoch.add(Duration(microseconds: timeUs));
     final input = StreamController<LocationInput>();
@@ -73,7 +73,11 @@ void main() {
         .firstOrNull;
     final initialLocation = initialState?['location'];
     final initialAccepted = initialLocation is Map
-        ? _snapshotPosition(initialLocation['accepted'])
+        ? _snapshotPosition(
+            initialLocation['accepted'],
+            epoch,
+            measurementOrigin,
+          )
         : null;
     final initialAcceptedSource = initialLocation is Map
         ? _snapshotSource(initialLocation['accepted'])
@@ -84,7 +88,29 @@ void main() {
       clock: clock,
       initialAcceptedPosition: initialAccepted,
       initialAcceptedSource: initialAcceptedSource,
+      initialNetworkPosition: initialLocation is Map
+          ? _snapshotPosition(
+              initialLocation['network'],
+              epoch,
+              measurementOrigin,
+            )
+          : null,
     );
+    // Older Android archives stored the measurement boot time only. Estimate
+    // the boot-to-replay offset from ordinary wall-age observations.
+    final bootOrigins = [
+      for (final row in rows)
+        if (row['event'] == 'raw_location' &&
+            row['elapsedRealtimeNs'] is int &&
+            row['ageMs'] is int &&
+            (row['ageMs'] as int).abs() <= 3000)
+          (row['elapsedRealtimeNs'] as int) +
+              (row['ageMs'] as int) * 1000000 -
+              (row['tUs'] as int) * 1000,
+    ]..sort();
+    final bootOrigin = bootOrigins.isEmpty
+        ? null
+        : bootOrigins[bootOrigins.length ~/ 2];
     Completer<YandexRoute?>? pendingReroute;
     void returnReroute(YandexRoute? route, {AppFailure? failure}) {
       final request = pendingReroute;
@@ -152,6 +178,7 @@ void main() {
     NavigationTrace.sink = (event, fields, _) {
       if (timeUs >= start &&
           (event == 'location_decision' ||
+              event == 'location_recovery' ||
               event == 'navigation' ||
               event == 'provider' ||
               event == 'route' ||
@@ -240,6 +267,11 @@ void main() {
                   ...fix.toJson(),
                   'provider': source.substring('android-'.length),
                   'elapsed_realtime_ns': row['elapsedRealtimeNs'],
+                  'received_elapsed_realtime_ns':
+                      row['receivedElapsedRealtimeNs'] ??
+                      (bootOrigin == null ? null : bootOrigin + eventUs * 1000),
+                  'received_wall_time_ms': clock().millisecondsSinceEpoch,
+                  'cached': row['cached'],
                 })
               : fix;
           input.add((position: position, source: source, available: null));
@@ -331,6 +363,27 @@ void main() {
         File(
           output,
         ).writeAsStringSync('${outputs.map(jsonEncode).join('\n')}\n');
+      }
+      if (Platform.environment['PARKTRACK_VERIFY_LOCATION_RECOVERY'] == '1') {
+        final decisions = outputs.where(
+          (row) => row['event'] == 'location_decision',
+        );
+        final accepted = decisions.where((row) => row['accepted'] == true);
+        expect(accepted, isNotEmpty);
+        expect(
+          accepted.every((row) => row['source'] == 'android-network'),
+          isTrue,
+        );
+        final recovery = accepted.singleWhere(
+          (row) => row['reason'] == 'recovered_from_previous_reference',
+        );
+        expect(recovery['tUs'], lessThan(15000000));
+        expect(
+          outputs
+              .where((row) => row['event'] == 'navigation')
+              .every((row) => (row['speedKmh'] as num? ?? 0) <= 5),
+          isTrue,
+        );
       }
       expect(fixes, greaterThan(0));
       if (archive == null) {
@@ -431,16 +484,21 @@ Point? _point(Object? value) => switch (value) {
   _ => null,
 };
 
-Position? _snapshotPosition(Object? value) {
+Position? _snapshotPosition(Object? value, DateTime epoch, int? origin) {
   if (value is! Map) return null;
   final latitude = value['latitude'];
   final longitude = value['longitude'];
   final timestamp = value['timestampMs'];
-  if (latitude is! num || longitude is! num || timestamp is! num) return null;
+  if (latitude is! num ||
+      longitude is! num ||
+      timestamp is! num ||
+      origin == null) {
+    return null;
+  }
   return Position(
     latitude: latitude.toDouble(),
     longitude: longitude.toDouble(),
-    timestamp: DateTime.fromMillisecondsSinceEpoch(timestamp.toInt()),
+    timestamp: epoch.add(Duration(milliseconds: timestamp.toInt() - origin)),
     accuracy: (value['accuracy'] as num?)?.toDouble() ?? 0,
     altitude: 0,
     altitudeAccuracy: 0,

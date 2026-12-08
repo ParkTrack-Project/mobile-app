@@ -13,6 +13,7 @@ void main() {
     bool suspicious = false,
     bool degraded = false,
     bool? wifiEnabled = true,
+    bool? precise,
     double accuracy = 20,
     bool? servicesDisabled,
   }) => policy.update(
@@ -22,6 +23,7 @@ void main() {
     suspicious: suspicious,
     networkDegraded: degraded,
     wifiEnabled: wifiEnabled,
+    precise: precise,
     accuracy: accuracy,
     servicesDisabled: servicesDisabled,
   );
@@ -55,6 +57,44 @@ void main() {
     expect(
       sample(61, accuracy: 120, degraded: true, wifiEnabled: false),
       LocationWarning.wifiDisabled,
+    );
+    expect(sample(62, accuracy: 120, degraded: true, precise: true), isNull);
+  });
+
+  test('recommends Wi-Fi early in map browsing and respects dismissal', () {
+    expect(
+      sample(0, locating: false, wifiEnabled: false, degraded: true),
+      isNull,
+    );
+    expect(
+      sample(5, locating: false, wifiEnabled: false, degraded: true),
+      LocationWarning.wifiDisabled,
+    );
+    policy.dismiss(
+      LocationWarning.wifiDisabled,
+      epoch.add(const Duration(seconds: 5)),
+    );
+    expect(
+      sample(6, locating: false, wifiEnabled: false, suspicious: true),
+      isNull,
+    );
+    expect(
+      sample(305, locating: false, wifiEnabled: false, suspicious: true),
+      LocationWarning.wifiDisabled,
+    );
+    expect(
+      sample(306, locating: false, wifiEnabled: true, precise: true),
+      isNull,
+    );
+  });
+
+  test('only a measured restriction triggers precise permission advice', () {
+    expect(sample(0, accuracy: 100, degraded: true, precise: true), isNull);
+    expect(sample(60, accuracy: 100, degraded: true, precise: true), isNull);
+    expect(sample(61, accuracy: 100, precise: false), isNull);
+    expect(
+      sample(86, accuracy: 100, precise: false),
+      LocationWarning.lowAccuracy,
     );
   });
 
