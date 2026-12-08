@@ -60,29 +60,3 @@ class ResultsSkeleton extends StatelessWidget {
     ),
   );
 }
-
-class RouteSummarySkeleton extends StatelessWidget {
-  const RouteSummarySkeleton({super.key, required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    liveRegion: true,
-    label: label,
-    child: const Padding(
-      padding: EdgeInsets.all(16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SkeletonBlock(width: 96, height: 23),
-          SizedBox(height: 8),
-          SkeletonBlock(width: 66, height: 13),
-          SizedBox(height: 16),
-          SkeletonBlock(width: double.infinity, height: 45),
-        ],
-      ),
-    ),
-  );
-}
