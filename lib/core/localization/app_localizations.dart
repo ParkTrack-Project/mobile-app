@@ -8,6 +8,9 @@ class AppStrings {
       identical(this, ru) ? 'Найти парковку' : 'Find parking';
   String get openInYandexNavigator =>
       identical(this, ru) ? 'В Яндекс Навигатор' : 'Open in Yandex Navigator';
+  String get routeTollConfirmation => identical(this, ru)
+      ? 'Маршрут проходит по платным дорогам. Стоимость проезда неизвестна.'
+      : 'This route includes toll roads. The toll amount is unavailable.';
   String get routeOptions =>
       identical(this, ru) ? 'Варианты маршрута' : 'Route options';
   String get startRouteOption =>

@@ -106,10 +106,14 @@ class RouteSelectionPanel extends ConsumerWidget {
                       );
                     },
                   ),
-                if (!loading || options.isNotEmpty) ...[
+                if (options.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   FilledButton(
-                    onPressed: onStart,
+                    onPressed:
+                        selected?.route.hasValidGeometry == true &&
+                            options.contains(selected)
+                        ? onStart
+                        : null,
                     style: FilledButton.styleFrom(
                       minimumSize: const Size.fromHeight(48),
                     ),
@@ -189,7 +193,18 @@ class RouteSelectionPanel extends ConsumerWidget {
                           _icon(Icons.star_outline, s.recommendedRoute),
                         if (option.guided)
                           _icon(Icons.navigation_outlined, s.currentRoute),
-                        if (route.hasTolls) _icon(Icons.toll, s.routeTollRoads),
+                        if (route.hasTolls)
+                          Tooltip(
+                            message: s.routeTollRoads,
+                            child: const Text(
+                              '₽',
+                              style: TextStyle(
+                                color: Colors.deepOrange,
+                                height: 1.15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
                         if (route.hasFerries)
                           _icon(Icons.directions_boat_outlined, s.routeFerries),
                         if (route.hasUnpavedRoads)
