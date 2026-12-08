@@ -3,8 +3,33 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
+  String get placeRoute => identical(this, ru) ? 'Маршрут' : 'Route';
+  String get placeFindParking =>
+      identical(this, ru) ? 'Найти парковку' : 'Find parking';
+  String get openInYandexNavigator =>
+      identical(this, ru) ? 'В Яндекс Навигатор' : 'Open in Yandex Navigator';
+  String get routeTollConfirmation => identical(this, ru)
+      ? 'Маршрут проходит по платным дорогам. Стоимость проезда неизвестна.'
+      : 'This route includes toll roads. The toll amount is unavailable.';
+  String get routeOptions =>
+      identical(this, ru) ? 'Варианты маршрута' : 'Route options';
+  String get startRouteOption =>
+      identical(this, ru) ? 'Поехали' : 'Start navigation';
+  String get recommendedRoute =>
+      identical(this, ru) ? 'Рекомендуемый маршрут' : 'Recommended route';
+  String get currentRoute =>
+      identical(this, ru) ? 'Текущий маршрут' : 'Current route';
+  String get routeTollRoads =>
+      identical(this, ru) ? 'Платные дороги' : 'Toll roads';
+  String get routeFerries => identical(this, ru) ? 'Паромы' : 'Ferries';
+  String get routeUnpaved =>
+      identical(this, ru) ? 'Грунтовые дороги' : 'Unpaved roads';
+  String get routeOptionsExpired => identical(this, ru)
+      ? 'Маршруты обновлены для текущего местоположения'
+      : 'Routes updated for your current location';
   String get navigationSettings =>
       identical(this, ru) ? 'Навигация' : 'Navigation';
+  String get generalSettings => identical(this, ru) ? 'Основное' : 'General';
   String get trafficOnMap =>
       identical(this, ru) ? 'Пробки на карте' : 'Traffic on map';
   String get trafficOnMapDescription => identical(this, ru)
@@ -225,6 +250,9 @@ class AppStrings {
   final String timeLabel;
   final String distanceLabel;
   final String speedLabel;
+  final String recommendedLane;
+  final String permittedLane;
+  final String otherLane;
   final String selectTheme;
   final String selectLanguage;
   final String metersSign;
@@ -409,6 +437,9 @@ class AppStrings {
     required this.timeLabel,
     required this.distanceLabel,
     required this.speedLabel,
+    required this.recommendedLane,
+    required this.permittedLane,
+    required this.otherLane,
     required this.selectTheme,
     required this.selectLanguage,
     required this.metersSign,
@@ -598,6 +629,9 @@ class AppStrings {
     timeLabel: 'времени',
     distanceLabel: 'до цели',
     speedLabel: 'км/ч',
+    recommendedLane: 'Рекомендуемая полоса',
+    permittedLane: 'Подходящая полоса',
+    otherLane: 'Другая полоса',
     selectTheme: 'Выберите тему',
     selectLanguage: 'Выберите язык',
     metersSign: 'м',
@@ -800,6 +834,9 @@ class AppStrings {
     timeLabel: 'time',
     distanceLabel: 'to goal',
     speedLabel: 'km/h',
+    recommendedLane: 'Recommended lane',
+    permittedLane: 'Permitted lane',
+    otherLane: 'Other lane',
     selectTheme: 'Select theme',
     selectLanguage: 'Select language',
     metersSign: 'm',

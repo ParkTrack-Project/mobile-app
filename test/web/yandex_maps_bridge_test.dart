@@ -30,7 +30,7 @@ void main() {
     );
     expect(
       bridge.indexOf('.setApikeys({ router: routerKey })'),
-      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon, signal)')),
+      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon, signal,')),
     );
     expect(bridge, contains('points: [[fLon, fLat], [tLon, tLat]]'));
     expect(bridge, contains('const [longitude, latitude] = coordinate;'));
@@ -44,10 +44,7 @@ void main() {
     );
     expect(bridge, contains('const osrmRouteTimeoutMs = 30000'));
     expect(bridge, contains("payload?.code !== 'Ok'"));
-    expect(
-      bridge,
-      contains("'?overview=full&geometries=geojson&steps=true'"),
-    );
+    expect(bridge, contains("'?overview=full&geometries=geojson&steps=true'"));
     expect(
       bridge.indexOf('const responses = await withTimeout('),
       lessThan(bridge.indexOf('return JSON.stringify(await routeViaOsrm(')),
@@ -158,7 +155,10 @@ void main() {
     expect(bridge, isNot(contains('cameraEmitIntervalMs')));
     expect(bridge, isNot(contains('cameraTimer')));
     expect(bridge, contains('left:-16px;top:-35px'));
-    expect(bridge, contains("pin.src = 'assets/assets/destination_marker.svg'"));
+    expect(
+      bridge,
+      contains("'destination_marker_dark.svg' : 'destination_marker.svg'"),
+    );
     expect(bridge, contains('left: -32px'));
     expect(bridge, contains('top: -32px'));
     expect(bridge, contains('width: 64px'));
@@ -192,7 +192,10 @@ void main() {
   });
 
   test('updates moving markers without rebuilding parking zones', () {
-    expect(bridge, contains('function renderPositions(entry, state)'));
+    expect(
+      bridge,
+      contains('function renderPositions(entry, state, landingOrigin'),
+    );
     expect(bridge, contains('updatePosition(id, state)'));
     expect(bridge, contains('renderPositions(entry, entry.latestState)'));
     expect(

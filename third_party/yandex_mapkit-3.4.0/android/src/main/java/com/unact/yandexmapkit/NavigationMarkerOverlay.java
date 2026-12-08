@@ -26,12 +26,16 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   private static final int CROP_DP = 256;
   private static final int ANCHOR_HISTORY_SIZE = 32;
   private static final long MAX_FRAME_AGE_NANOS = 500_000_000L;
+  private static final long BRAKE_TRANSITION_NANOS = 220_000_000L;
+  private static final long REACH_TRANSITION_NANOS = 320_000_000L;
   final int cropSize;
   private final float density;
   private final MapWindow window;
   private final TextureView mapTexture;
   private final NavigationMarkerModel model;
   private final NavigationMarkerStartup startup;
+  private final NavigationMarkerFlight flight = new NavigationMarkerFlight();
+  private final NavigationMarkerRoll navigationRoll = new NavigationMarkerRoll();
   private static final Map<String, Number> LIGHTS_OFF = new HashMap<>();
   static {
     LIGHTS_OFF.put("frontLightIntensity", 0);
@@ -43,6 +47,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   }
   private boolean lightsEnabled = true;
   private boolean skipStartupLights;
+  private long independentTakeoffAt;
   private final Runnable startupFrame = this::advanceStartup;
   private final ScreenPoint[] anchorHistory = new ScreenPoint[ANCHOR_HISTORY_SIZE];
   private final long[] anchorTimes = new long[ANCHOR_HISTORY_SIZE];
@@ -57,6 +62,10 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   private SurfaceTextureListener previousMapListener;
   private NavigationMarkerModel.VisualState visual;
   private NavigationMarkerModel.VisualState frameVisual;
+  private float brakeFrom;
+  private long brakeStarted;
+  private float reachFrom;
+  private long reachStarted;
   private Point point;
   private float heading;
   private NavigationMarkerRenderer renderer;
@@ -65,6 +74,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   private ScreenPoint displayAnchor;
   private boolean positionDirty;
   private boolean disposed;
+  private Runnable landingDone;
 
   NavigationMarkerOverlay(Context context, MapView mapView) throws IOException {
     super(context);
@@ -95,7 +105,11 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
       displayIntervalNanos = Math.round(1_000_000_000.0 / display.getRefreshRate());
     }
     getViewTreeObserver().addOnPreDrawListener(beforeDraw);
-    if (startup.running()) postOnAnimation(startupFrame);
+    long now = System.nanoTime();
+    if ((!skipStartupLights && startup.running()) || flight.running(now, takeoffElapsed(now)) ||
+        navigationRoll.running(now)) {
+      postOnAnimation(startupFrame);
+    }
     if (mapTexture != null) {
       SurfaceTextureListener previous = mapTexture.getSurfaceTextureListener();
       if (previous != null) {
@@ -143,23 +157,81 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
   }
 
   void setPosition(Point point, float heading) {
+    if (flight.landing()) finishLanding();
     if (point == null && this.point != null) {
       startup.cancel();
       removeCallbacks(startupFrame);
       lastSubmitted = null;
     } else if (point != null && this.point == null) {
       skipStartupLights = !lightsEnabled;
-      if (!skipStartupLights) startup.begin();
-      updateStartupVisual();
+      independentTakeoffAt = 0;
+      startup.begin();
+      updateStartupVisual(System.nanoTime());
     }
     this.point = point;
     this.heading = heading;
     refresh();
   }
 
+  void endNavigation(Runnable completed) {
+    long now = System.nanoTime();
+    if (point == null || flight.landing()) {
+      completed.run();
+      return;
+    }
+    if (!projected || paused || (!skipStartupLights && !startup.complete()) ||
+        !flight.land(now, takeoffElapsed(now), lightsEnabled)) {
+      finishLanding();
+      completed.run();
+      return;
+    }
+    landingDone = completed;
+    removeCallbacks(startupFrame);
+    advanceStartup();
+  }
+
+  private void finishLanding() {
+    flight.cancel();
+    startup.cancel();
+    navigationRoll.reset();
+    removeCallbacks(startupFrame);
+    point = null;
+    lastSubmitted = null;
+    refresh();
+    Runnable completed = landingDone;
+    landingDone = null;
+    if (completed != null) completed.run();
+  }
+
   void setVisualState(Map<?, ?> update) {
+    long now = System.nanoTime();
+    float previousBrake = visual.brake;
+    float displayedBrake = brakeAt(now);
+    float previousReach = visual.headlightReach;
+    float displayedReach = reachAt(now);
     visual = new NavigationMarkerModel.VisualState(model, visual, update);
-    if (point != null) updateStartupVisual();
+    boolean brakeChanged = visual.brake != previousBrake;
+    boolean reachChanged = visual.headlightReach != previousReach;
+    if (brakeChanged) {
+      brakeFrom = displayedBrake;
+      brakeStarted = now;
+    }
+    if (reachChanged) {
+      reachFrom = displayedReach;
+      reachStarted = now;
+    }
+    if (brakeChanged || reachChanged) {
+      if (point != null && !paused && startup.complete()) {
+        removeCallbacks(startupFrame);
+        postOnAnimation(startupFrame);
+      }
+    }
+    if (point != null && update.get("bodyRoll") instanceof Number &&
+        navigationRoll.retarget(visual.roll, now) && !paused && !disposed) {
+      removeCallbacks(startupFrame);
+      postOnAnimation(startupFrame);
+    }
+    if (point != null) updateStartupVisual(now);
     if (point != null && !paused && !disposed) {
       updateProjection(window.getMap().getCameraPosition());
     }
@@ -169,46 +241,110 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
     if (lightsEnabled == enabled) return;
     lightsEnabled = enabled;
     if (point == null) return;
+    final long now = System.nanoTime();
+    final double elapsed = takeoffElapsed(now);
+    if (!skipStartupLights) {
+      independentTakeoffAt = now - (long) (Math.max(0, elapsed) * 1_000_000);
+    }
     skipStartupLights = true;
-    startup.cancel();
     removeCallbacks(startupFrame);
-    updateStartupVisual();
+    advanceStartup();
   }
 
   void setPaused(boolean paused) {
     this.paused = paused;
     removeCallbacks(startupFrame);
-    if (!paused && startup.running()) advanceStartup();
+    if (paused && flight.landing()) finishLanding();
+    if (!paused && point != null) advanceStartup();
     refresh();
   }
 
-  private void updateStartupVisual() {
-    if (!lightsEnabled) {
-      frameVisual = new NavigationMarkerModel.VisualState(model, visual, LIGHTS_OFF);
-      return;
-    }
-    if (skipStartupLights || startup.complete()) {
+  private double takeoffElapsed(long now) {
+    if (!skipStartupLights) return startup.takeoffElapsed(now);
+    return independentTakeoffAt == 0 ? -1 : (now - independentTakeoffAt) / 1_000_000.0;
+  }
+
+  private void updateStartupVisual(long now) {
+    final double elapsed = takeoffElapsed(now);
+    final float brake = lightsEnabled ? brakeAt(now) : 0;
+    final float reach = lightsEnabled ? reachAt(now) : 1;
+    if (!flight.landing() && elapsed >= NavigationMarkerFlight.TAKEOFF_MS &&
+        lightsEnabled && brake == visual.brake && reach == visual.headlightReach) {
       frameVisual = visual;
       return;
     }
     Map<String, Number> lights = new HashMap<>();
-    lights.put("frontLightIntensity", 0);
-    lights.put("internalLightIntensity", 0);
-    lights.put("rearLightLeftIntensity", startup.rear);
-    lights.put("rearLightRightIntensity", startup.rear);
-    lights.put("turnSignalLeftIntensity", startup.amber);
-    lights.put("turnSignalRightIntensity", startup.amber);
-    lights.put("turnSignalSide", 0);
+    lights.put("headlightReach", reach);
+    lights.put("brakeIntensity", !flight.landing() && startup.complete() ? brake : 0);
+    final float height = flight.heightFraction(now, elapsed);
+    lights.put("hoverHeight", visual.hover * height);
+    lights.put("bodyScale", visual.bodyScale * (.98f + .02f * height));
+    lights.put("groundLightScale", visual.groundLightScale * (.93f + .07f * height));
+    lights.put("shadowRadius", visual.radius * (.76f + .24f * height));
+    lights.put("shadowSoftness", visual.softness * (.52f + .48f * height));
+    lights.put("shadowOpacity", Math.min(1, visual.shadowOpacity * (1.33f - .33f * height)));
+    if (!lightsEnabled) {
+      lights.putAll(LIGHTS_OFF);
+    } else if (flight.landing()) {
+      lights.put("frontLightIntensity", flight.frontEnabled(now) ? visual.front : 0);
+      lights.put("internalLightIntensity", flight.frontEnabled(now) ? visual.internal : 0);
+      final float rear = flight.rearFactor(now);
+      lights.put("rearLightLeftIntensity", visual.rearLeft * rear);
+      lights.put("rearLightRightIntensity", visual.rearRight * rear);
+      lights.put("turnSignalLeftIntensity", 0);
+      lights.put("turnSignalRightIntensity", 0);
+    } else if (!skipStartupLights && !startup.complete()) {
+      lights.put("frontLightIntensity", 0);
+      lights.put("internalLightIntensity", 0);
+      lights.put("rearLightLeftIntensity", startup.rear);
+      lights.put("rearLightRightIntensity", startup.rear);
+      lights.put("turnSignalLeftIntensity", startup.amber);
+      lights.put("turnSignalRightIntensity", startup.amber);
+    }
     frameVisual = new NavigationMarkerModel.VisualState(model, visual, lights);
   }
 
   private void advanceStartup() {
     if (paused || disposed || point == null) return;
-    if (startup.advance(System.nanoTime())) {
-      updateStartupVisual();
-      if (renderer != null && lastSubmitted != null) submit(lastSubmitted.matrix);
+    final long now = System.nanoTime();
+    if (flight.finished(now)) {
+      finishLanding();
+      return;
     }
-    if (startup.running()) postOnAnimation(startupFrame);
+    boolean lightsChanged = (!skipStartupLights && startup.advance(now)) ||
+        skipStartupLights || flight.landing() || (startup.complete() && frameVisual != visual);
+    if (lightsChanged) {
+      updateStartupVisual(now);
+    }
+    if (renderer != null && lastSubmitted != null &&
+        (lightsChanged || lastSubmitted.bodyRoll != navigationRoll.angle(now))) {
+      submit(lastSubmitted.matrix);
+    }
+    if ((!skipStartupLights && startup.running()) || flight.running(now, takeoffElapsed(now)) ||
+        (lightsEnabled && (skipStartupLights || startup.complete()) &&
+            (brakeChanging(now) || reachChanging(now))) || navigationRoll.running(now)) {
+      postOnAnimation(startupFrame);
+    }
+  }
+
+  private boolean brakeChanging(long now) {
+    return brakeStarted != 0 && now - brakeStarted < BRAKE_TRANSITION_NANOS;
+  }
+
+  private float brakeAt(long now) {
+    if (!brakeChanging(now)) return visual.brake;
+    float progress = (float) (now - brakeStarted) / BRAKE_TRANSITION_NANOS;
+    return brakeFrom + (visual.brake - brakeFrom) * progress;
+  }
+
+  private boolean reachChanging(long now) {
+    return reachStarted != 0 && now - reachStarted < REACH_TRANSITION_NANOS;
+  }
+
+  private float reachAt(long now) {
+    if (!reachChanging(now)) return visual.headlightReach;
+    float progress = (float) (now - reachStarted) / REACH_TRANSITION_NANOS;
+    return reachFrom + (visual.headlightReach - reachFrom) * progress;
   }
 
   void refresh() {
@@ -250,7 +386,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
 
   private void submit(float[] matrix) {
     lastSubmitted = new NavigationMarkerRenderer.Frame(
-        matrix, heading, frameVisual, startup.generation());
+        matrix, heading, frameVisual, startup.generation(), navigationRoll.angle(System.nanoTime()));
     renderer.submit(lastSubmitted);
   }
 
@@ -333,9 +469,16 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
     }
     setAlpha(1);
     if (startup.waitingForVisibility() && isShown() && getWindowVisibility() == VISIBLE &&
-        bodyIntersectsMap() &&
-        startup.firstVisibleFrame(session, System.nanoTime())) {
-      postOnAnimation(startupFrame);
+        bodyIntersectsMap()) {
+      final long now = System.nanoTime();
+      if (skipStartupLights && independentTakeoffAt == 0) {
+        independentTakeoffAt = now;
+        removeCallbacks(startupFrame);
+        postOnAnimation(startupFrame);
+      } else if (!skipStartupLights && startup.firstVisibleFrame(session, now)) {
+        removeCallbacks(startupFrame);
+        postOnAnimation(startupFrame);
+      }
     }
   }
 
@@ -344,6 +487,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
     float[] m = lastSubmitted.matrix;
     double heading = Math.toRadians(lastSubmitted.heading);
     double c = Math.cos(heading), s = Math.sin(heading);
+    double heightOffset = frameVisual.hover - visual.hover;
     double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY;
     double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
     for (float[] xBound : model.bodyBounds) {
@@ -351,7 +495,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
         for (float[] zBound : model.bodyBounds) {
           double x = c * xBound[0] - s * zBound[2];
           double y = -s * xBound[0] - c * zBound[2];
-          double z = yBound[1];
+          double z = yBound[1] + heightOffset;
           double w = m[3] * x + m[7] * y + m[11] * z + 1;
           if (w <= 0) continue;
           double screenX = displayAnchor.getX() + (m[0] * x + m[4] * y + m[8] * z) * cropSize / (2 * w);
@@ -373,7 +517,7 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
       double lateral = vertices.get(i), rear = vertices.get(i + 2);
       double x = c * lateral - s * rear;
       double y = -s * lateral - c * rear;
-      double z = vertices.get(i + 1);
+      double z = vertices.get(i + 1) + heightOffset;
       double w = m[3] * x + m[7] * y + m[11] * z + 1;
       if (w <= 0) continue;
       double screenX = displayAnchor.getX() + (m[0] * x + m[4] * y + m[8] * z) * half / w;
@@ -452,8 +596,6 @@ final class NavigationMarkerOverlay extends TextureView implements TextureView.S
 
   void dispose() {
     disposed = true;
-    startup.cancel();
-    removeCallbacks(startupFrame);
-    hideMarker();
+    finishLanding();
   }
 }

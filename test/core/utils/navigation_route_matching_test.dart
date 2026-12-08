@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:mobile/core/utils/nav_math.dart';
 import 'package:mobile/core/utils/navigation_route_matching.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
@@ -55,4 +56,48 @@ void main() {
     expect(recovered.pendingRematch, isFalse);
     expect(recovered.match.segment, 2);
   });
+
+  test(
+    'selects the outgoing direction after an intentional overlapping U-turn',
+    () {
+      final incomingEnd = _point(50, -94);
+      final route = PreparedRoute(
+        [_point(0, 0), incomingEnd, _point(0, 0)],
+        firstUTurnIndex: 1,
+        firstUTurnRight: true,
+      );
+      final matcher = NavigationRouteMatcher();
+      final start = DateTime.utc(2025);
+      final beforeTurn = _point(40, -75);
+      matcher.confirm(route.nearestMatch(beforeTurn), beforeTurn, start, 5);
+
+      final outgoing = _point(25, -47);
+      final observation = matcher.observe(
+        route,
+        outgoing,
+        time: start.add(const Duration(seconds: 2)),
+        accuracy: 5,
+        fix: Position(
+          latitude: outgoing.latitude,
+          longitude: outgoing.longitude,
+          timestamp: start.add(const Duration(seconds: 2)),
+          accuracy: 5,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: 332,
+          headingAccuracy: 5,
+          speed: 8,
+          speedAccuracy: .1,
+          isMocked: false,
+        ),
+      );
+
+      expect(observation.match.segment, 1);
+      expect(route.progressAt(observation.match), greaterThan(110));
+      expect(
+        route.nextTurn(observation.match)?.direction,
+        isNot(TurnDirection.uTurn),
+      );
+    },
+  );
 }

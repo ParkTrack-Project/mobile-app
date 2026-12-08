@@ -23,12 +23,14 @@ final class NavigationMarkerRenderer {
     final float heading;
     final NavigationMarkerModel.VisualState visual;
     final long session;
+    final float bodyRoll;
 
-    Frame(float[] matrix, float heading, NavigationMarkerModel.VisualState visual, long session) {
+    Frame(float[] matrix, float heading, NavigationMarkerModel.VisualState visual, long session, float bodyRoll) {
       this.matrix = matrix;
       this.heading = heading;
       this.visual = visual;
       this.session = session;
+      this.bodyRoll = bodyRoll;
     }
   }
 
@@ -59,7 +61,7 @@ final class NavigationMarkerRenderer {
   private int program;
   private int position, normal, uv;
   private int projection, heading, viewDirection, pitch, roll, hover, kind, radius, strength,
-      softness, internalIntensity, rearIntensity, turnIntensity, attached;
+      softness, internalIntensity, rearIntensity, turnIntensity, brakeIntensity, headlightReach, attached, bodyScale, groundLightScale;
 
   NavigationMarkerRenderer(SurfaceTexture texture, int size, NavigationMarkerModel model) {
     this.texture = texture;
@@ -162,6 +164,8 @@ final class NavigationMarkerRenderer {
     pitch = uniform("uPitch");
     roll = uniform("uRoll");
     hover = uniform("uHover");
+    bodyScale = uniform("uBodyScale");
+    groundLightScale = uniform("uGroundLightScale");
     kind = uniform("uKind");
     radius = uniform("uRadius");
     strength = uniform("uStrength");
@@ -169,6 +173,8 @@ final class NavigationMarkerRenderer {
     internalIntensity = uniform("uInternalIntensity");
     rearIntensity = uniform("uRearIntensity");
     turnIntensity = uniform("uTurnSignalIntensity");
+    brakeIntensity = uniform("uBrakeIntensity");
+    headlightReach = uniform("uHeadlightReach");
     attached = uniform("uAttached");
 
     glGenBuffers(buffers.length, buffers, 0);
@@ -240,13 +246,17 @@ final class NavigationMarkerRenderer {
       glUniform3f(viewDirection, 0, 1, 0);
     }
     rotation(pitch, state.pitch);
-    rotation(roll, state.roll);
+    rotation(roll, frame.bodyRoll);
     glUniform1f(hover, state.hover);
+    glUniform1f(bodyScale, state.bodyScale);
+    glUniform1f(groundLightScale, state.groundLightScale);
     glUniform1f(radius, state.radius);
     glUniform1f(softness, state.softness);
     glUniform1f(internalIntensity, state.internal);
     glUniform2f(rearIntensity, state.rearLeft, state.rearRight);
     glUniform2f(turnIntensity, state.turnLeft, state.turnRight);
+    glUniform1f(brakeIntensity, state.brake);
+    glUniform1f(headlightReach, state.headlightReach);
     boolean rearLighting = state.rearLeft > 0 || state.rearRight > 0 ||
         state.turnLeft > 0 || state.turnRight > 0;
 

@@ -41,12 +41,14 @@ class AndroidProviderPosition extends Position {
   AndroidProviderPosition(Map<dynamic, dynamic> data)
     : provider = data['provider'] as String,
       elapsedRealtimeNs = data['elapsed_realtime_ns'] as int?,
+      receivedElapsedRealtimeNs = data['received_elapsed_realtime_ns'] as int?,
+      rawTimestampMs = data['timestamp'] as int,
+      receivedWallTimeMs = data['received_wall_time_ms'] as int?,
+      cached = data['cached'] == true,
       super(
         longitude: (data['longitude'] as num).toDouble(),
         latitude: (data['latitude'] as num).toDouble(),
-        timestamp: DateTime.fromMillisecondsSinceEpoch(
-          data['timestamp'] as int,
-        ),
+        timestamp: DateTime.fromMillisecondsSinceEpoch(_measurementTime(data)),
         accuracy: (data['accuracy'] as num).toDouble(),
         altitude: (data['altitude'] as num).toDouble(),
         altitudeAccuracy: (data['altitude_accuracy'] as num).toDouble(),
@@ -59,6 +61,32 @@ class AndroidProviderPosition extends Position {
 
   final String provider;
   final int? elapsedRealtimeNs;
+  final int? receivedElapsedRealtimeNs;
+  final int rawTimestampMs;
+  final int? receivedWallTimeMs;
+  final bool cached;
+
+  static int _measurementTime(Map<dynamic, dynamic> data) {
+    final age = _monotonicAge(
+      data['elapsed_realtime_ns'],
+      data['received_elapsed_realtime_ns'],
+    );
+    final wall = data['received_wall_time_ms'] as int?;
+    return age == null || wall == null ? data['timestamp'] as int : wall - age;
+  }
+
+  static int? _monotonicAge(int? measured, int? received) =>
+      measured == null || measured <= 0 || received == null
+      ? null
+      : (received - measured) ~/ 1000000;
+
+  int? get monotonicAgeMs =>
+      _monotonicAge(elapsedRealtimeNs, receivedElapsedRealtimeNs);
+
+  int wallOffsetMs(DateTime now) =>
+      rawTimestampMs -
+      (receivedWallTimeMs ?? now.millisecondsSinceEpoch) +
+      (monotonicAgeMs ?? 0);
 }
 
 abstract interface class LocationPlatformClient {
@@ -187,6 +215,9 @@ class PreferredLocationService {
     bool? preferAndroidNetwork,
     Stream<LocationInput>? locationInput,
     DateTime Function()? clock,
+    Position? initialAcceptedPosition,
+    String? initialAcceptedSource,
+    Position? initialNetworkPosition,
     this.networkFallbackDelay = const Duration(seconds: 5),
     this.networkTimeout = const Duration(seconds: 5),
     this.fallbackTimeout = const Duration(seconds: 5),
@@ -203,11 +234,20 @@ class PreferredLocationService {
            ),
        _preferAndroidNetwork =
            preferAndroidNetwork ??
-           (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+           (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    _lastNetwork = initialNetworkPosition;
+    if (initialAcceptedPosition != null) {
+      _accepted = initialAcceptedPosition;
+      _sources[initialAcceptedPosition] =
+          initialAcceptedSource ?? 'initial-reference';
+    }
+  }
 
   static const networkPriorityWindow = Duration(milliseconds: 850);
   static const _networkEvidenceAge = Duration(milliseconds: 2500);
   static const _networkComparisonWindow = Duration(milliseconds: 1500);
+  static const _networkRecoveryEvidenceAge = Duration(seconds: 8);
+  static const _networkHypothesisLifetime = Duration(seconds: 25);
   static const _logPrefix = '[ParkTrackLocation]';
 
   final LocationPlatformClient _platform;
@@ -231,6 +271,17 @@ class PreferredLocationService {
   final _fallbackHistory = Queue<Position>();
   final _sources = Expando<String>();
   final _lastMeasuredBySource = <String, DateTime>{};
+  final _lastMonotonicBySource = <String, int>{};
+  final _androidPairs = <int, (String, AndroidProviderPosition)>{};
+  Position? _networkCandidate;
+  int _networkConfirmations = 0;
+  Position? _confirmedNetworkConflict;
+  final _quarantinedReference = ValueNotifier(false);
+  Position? _recoveryCandidate;
+  DateTime? _recoveryStartedAt;
+  int _recoveryCount = 0;
+  bool _recoveryHasIndependentNetwork = false;
+  int _recoveryRevision = 0;
   DateTime? _lastPersisted;
   DateTime? _lastNetworkPersisted;
   bool? _networkProviderAvailable;
@@ -238,6 +289,9 @@ class PreferredLocationService {
 
   ValueListenable<LocationReliability> get reliability => _reliability;
   bool? get networkProviderAvailable => _networkProviderAvailable;
+  int get recoveryRevision => _recoveryRevision;
+  bool get quarantinedReference => _quarantinedReference.value;
+  ValueListenable<bool> get referenceQuarantine => _quarantinedReference;
 
   String get acceptedSource =>
       _accepted == null ? 'none' : sourceOf(_accepted!);
@@ -247,12 +301,64 @@ class PreferredLocationService {
 
   Position? get recentAcceptedPosition {
     final fix = _accepted;
-    return fix != null && LocationAccuracyPolicy.isRecent(fix, _clock())
+    return !quarantinedReference &&
+            fix != null &&
+            LocationAccuracyPolicy.isRecent(fix, _clock())
         ? fix
         : null;
   }
 
   bool isAccepted(Position position) => identical(_accepted, position);
+
+  Map<String, Object?> diagnosticState() {
+    final accepted = _accepted;
+    Map<String, Object?> describe(Position? position) => position == null
+        ? <String, Object?>{}
+        : {
+            'source': sourceOf(position),
+            'timestampMs': position.timestamp.millisecondsSinceEpoch,
+            'latitude': position.latitude,
+            'longitude': position.longitude,
+            'accuracy': position.accuracy,
+            'speed': position.speed,
+            'heading': position.heading,
+            'elapsedRealtimeNs': position is AndroidProviderPosition
+                ? position.elapsedRealtimeNs
+                : null,
+            'reliability': _reliability.value.name,
+          };
+    return {
+      'accepted': describe(accepted),
+      'network': describe(_lastNetwork),
+      'lastMeasuredBySource': {
+        for (final entry in _lastMeasuredBySource.entries)
+          entry.key: entry.value.millisecondsSinceEpoch,
+      },
+      'fallbackHistory': [
+        for (final position in _fallbackHistory) describe(position),
+      ],
+      'providerAvailable': _networkProviderAvailable,
+      'networkHypothesis': {
+        'candidate': describe(_networkCandidate),
+        'confirmations': _networkConfirmations,
+        'confirmed': describe(_confirmedNetworkConflict),
+        'quarantinedReference': quarantinedReference,
+      },
+      'recovery': {
+        'revision': _recoveryRevision,
+        'candidate': describe(_recoveryCandidate),
+        'candidateCount': _recoveryCount,
+        'startedAtMs': _recoveryStartedAt?.millisecondsSinceEpoch,
+        'hasIndependentNetwork': _recoveryHasIndependentNetwork,
+      },
+      'arbitration': {
+        'preferAndroidNetwork': _preferAndroidNetwork,
+        'networkPriorityMs': networkPriorityWindow.inMilliseconds,
+        'networkEvidenceAgeMs': _networkEvidenceAge.inMilliseconds,
+        'networkComparisonWindowMs': _networkComparisonWindow.inMilliseconds,
+      },
+    };
+  }
 
   Future<Position> acquirePosition({
     required double maximumAccuracy,
@@ -268,7 +374,7 @@ class PreferredLocationService {
     void consider(Position? fix) {
       if (result.isCompleted ||
           !_isValid(fix) ||
-          !LocationAccuracyPolicy.isRecent(fix!, DateTime.now()) ||
+          !LocationAccuracyPolicy.isRecent(fix!, _clock()) ||
           (_preferAndroidNetwork && fix.isMocked)) {
         return;
       }
@@ -286,7 +392,7 @@ class PreferredLocationService {
       try {
         if (_locationInput == null) await _ensureLocationAccess();
         if (result.isCompleted) return;
-        consider(_accepted);
+        consider(recentAcceptedPosition);
         if (result.isCompleted) return;
         positions = watchCurrentPosition().listen(
           consider,
@@ -624,7 +730,30 @@ class PreferredLocationService {
 
   bool _isFreshAndroidFix(Position? position) =>
       _isTrustedAndroidPosition(position) &&
-      LocationAccuracyPolicy.isRecent(position!, DateTime.now());
+      _isFresh(position!, _clock(), LocationAccuracyPolicy.maximumFixAge);
+
+  bool _isFresh(Position position, DateTime now, Duration limit) {
+    final age =
+        (position is AndroidProviderPosition
+            ? position.monotonicAgeMs
+            : null) ??
+        now.difference(position.timestamp).inMilliseconds;
+    return age >= -3000 && age <= limit.inMilliseconds;
+  }
+
+  Duration _measurementGap(Position a, Position b) {
+    if (a is AndroidProviderPosition &&
+        b is AndroidProviderPosition &&
+        a.elapsedRealtimeNs != null &&
+        b.elapsedRealtimeNs != null &&
+        a.elapsedRealtimeNs! > 0 &&
+        b.elapsedRealtimeNs! > 0) {
+      return Duration(
+        microseconds: (a.elapsedRealtimeNs! - b.elapsedRealtimeNs!) ~/ 1000,
+      );
+    }
+    return a.timestamp.difference(b.timestamp);
+  }
 
   bool _accept(
     Position position, {
@@ -645,11 +774,24 @@ class PreferredLocationService {
             : kIsWeb
             ? 'browser'
             : 'platform-provider-unexposed');
+    final android = position is AndroidProviderPosition ? position : null;
+    final monotonic = android?.elapsedRealtimeNs;
+    final wallOffset = android?.wallOffsetMs(now);
+    final age = Duration(
+      milliseconds:
+          android?.monotonicAgeMs ??
+          now.difference(position.timestamp).inMilliseconds,
+    );
+    Duration referenceAge(Position reference) =>
+        _measurementGap(position, reference) + age;
+    final rawTime =
+        android?.rawTimestampMs ?? position.timestamp.millisecondsSinceEpoch;
+    int? correlatedId;
     trace?.call('raw_location', {
       'source': source,
-      'measurementMs': position.timestamp.millisecondsSinceEpoch,
+      'measurementMs': rawTime,
       'receivedMs': now.millisecondsSinceEpoch,
-      'ageMs': now.difference(position.timestamp).inMilliseconds,
+      'ageMs': now.millisecondsSinceEpoch - rawTime,
       'latitude': position.latitude,
       'longitude': position.longitude,
       'accuracy': position.accuracy,
@@ -661,39 +803,179 @@ class PreferredLocationService {
       'altitude': position.altitude,
       'altitudeAccuracy': position.altitudeAccuracy,
       'mocked': position.isMocked,
-      'elapsedRealtimeNs': position is AndroidProviderPosition
-          ? position.elapsedRealtimeNs
-          : null,
+      'elapsedRealtimeNs': monotonic,
+      'receivedElapsedRealtimeNs': android?.receivedElapsedRealtimeNs,
+      'monotonicAgeMs': android?.monotonicAgeMs,
+      'wallOffsetMs': wallOffset,
+      'cached': android?.cached,
     }, false);
     bool decide(String reason, {bool accepted = false}) {
       trace?.call('location_decision', {
         'source': source,
-        'measurementMs': position.timestamp.millisecondsSinceEpoch,
+        'measurementMs': rawTime,
         'accepted': accepted,
         'reason': reason,
         'reliability': _reliability.value.name,
+        'ageMs': age.inMilliseconds,
+        'wallOffsetMs': wallOffset,
+        'correlatedId': correlatedId,
+        'accuracy': position.accuracy,
+        'freshnessLimitMs':
+            (network && _preferAndroidNetwork
+                    ? _networkEvidenceAge
+                    : LocationAccuracyPolicy.maximumFixAge)
+                .inMilliseconds,
+        if (network)
+          'comparisonWindowMs': _networkComparisonWindow.inMilliseconds,
       }, false);
       return accepted;
     }
 
     if (!_isValid(position)) return decide('invalid_coordinates_or_accuracy');
-    if (!LocationAccuracyPolicy.isRecent(position, now)) {
+    if (_preferAndroidNetwork &&
+        !network &&
+        monotonic != null &&
+        monotonic > 0 &&
+        android != null) {
+      final paired = _androidPairs[monotonic];
+      if (paired != null &&
+          paired.$1 != source &&
+          _positionDistance(paired.$2, position) <=
+              math.max(
+                10,
+                math.min(75, math.max(paired.$2.accuracy, position.accuracy)),
+              )) {
+        correlatedId = monotonic;
+        if (paired.$2.isMocked ||
+            android.isMocked ||
+            (paired.$2.rawTimestampMs - rawTime).abs() > 3000) {
+          if (acceptedSource == source ||
+              (_accepted is AndroidProviderPosition &&
+                  (_accepted as AndroidProviderPosition).elapsedRealtimeNs ==
+                      monotonic)) {
+            _quarantineReference();
+          }
+          return decide('correlated_gnss_anomaly');
+        }
+        return decide('correlated_gnss_duplicate');
+      }
+      if (_androidPairs.length >= 32) {
+        _androidPairs.remove(_androidPairs.keys.first);
+      }
+      _androidPairs[monotonic] = (source, android);
+      if ((wallOffset ?? 0).abs() > 3000) {
+        if (acceptedSource == source) _quarantineReference();
+        return decide('wall_clock_measurement_anomaly');
+      }
+    }
+    if (!_isFresh(position, now, LocationAccuracyPolicy.maximumFixAge)) {
       return decide('measurement_outside_freshness_window');
     }
     if (_preferAndroidNetwork && position.isMocked) {
       return decide('mock_location');
     }
     final measured = _lastMeasuredBySource[source];
-    if (measured != null && !position.timestamp.isAfter(measured)) {
+    if (monotonic != null && monotonic > 0
+        ? monotonic <= (_lastMonotonicBySource[source] ?? 0)
+        : measured != null && !position.timestamp.isAfter(measured)) {
       return decide('duplicate_or_out_of_order');
     }
     _lastMeasuredBySource[source] = position.timestamp;
+    if (monotonic != null && monotonic > 0) {
+      _lastMonotonicBySource[source] = monotonic;
+    }
     final previous = _accepted;
+    final previousMonotonic = previous is AndroidProviderPosition
+        ? previous.elapsedRealtimeNs
+        : null;
     final advances =
-        previous == null || position.timestamp.isAfter(previous.timestamp);
-    final age = now.difference(position.timestamp);
+        previous == null ||
+        (monotonic != null &&
+                monotonic > 0 &&
+                previousMonotonic != null &&
+                previousMonotonic > 0
+            ? monotonic > previousMonotonic
+            : position.timestamp.isAfter(previous.timestamp));
     var networkCorroborated = false;
-    if (_preferAndroidNetwork && network) {
+    var recoveredReference = false;
+    final networkReference = _confirmedNetworkConflict;
+    if (_preferAndroidNetwork &&
+        !network &&
+        networkReference != null &&
+        referenceAge(networkReference) <= _networkHypothesisLifetime &&
+        _strongDisagreement(networkReference, position)) {
+      return decide('contradicted_by_confirmed_network');
+    }
+    if (_preferAndroidNetwork &&
+        network &&
+        _networkProviderAvailable != false &&
+        age <= _networkRecoveryEvidenceAge &&
+        position.accuracy <= LocationAccuracyPolicy.mapCenter) {
+      final aligned = _nearestFallback(position.timestamp) ?? previous;
+      if (aligned != null && _strongDisagreement(position, aligned)) {
+        if (android?.cached == true) {
+          return decide('cached_network_not_recovery_evidence');
+        }
+        recoveredReference =
+            (networkReference != null &&
+                referenceAge(networkReference) <= _networkHypothesisLifetime &&
+                _consistentRecoveryCandidate(networkReference, position)) ||
+            _observeNetworkConflict(position, source, aligned);
+        if (!recoveredReference) return decide('independent_network_candidate');
+        if (age > _networkEvidenceAge) {
+          _quarantineReference();
+          return decide('confirmed_network_evidence_awaiting_fresh_fix');
+        }
+      } else {
+        _resetNetworkCandidate('network_agrees_with_reference', source);
+        if (networkReference != null &&
+            _consistentRecoveryCandidate(networkReference, position)) {
+          _confirmedNetworkConflict = position;
+        }
+      }
+    }
+
+    bool recoverableDisplacement() {
+      if (previous == null || !advances || _plausible(previous, position)) {
+        return false;
+      }
+      final candidate = _recoveryCandidate;
+      final closeToCandidate =
+          candidate != null &&
+          now.difference(_recoveryStartedAt ?? now) <=
+              const Duration(seconds: 8) &&
+          _consistentRecoveryCandidate(candidate, position);
+      if (closeToCandidate) {
+        if (_measurementGap(position, candidate).abs() <
+            const Duration(milliseconds: 500)) {
+          return false;
+        }
+        _recoveryCandidate = position;
+        _recoveryCount++;
+      } else {
+        _recoveryCandidate = position;
+        _recoveryStartedAt = now;
+        _recoveryCount = 1;
+        _recoveryHasIndependentNetwork = false;
+      }
+      if (network) _recoveryHasIndependentNetwork = true;
+      final required = _recoveryHasIndependentNetwork ? 2 : 3;
+      trace?.call('location_recovery', {
+        'source': source,
+        'candidateCount': _recoveryCount,
+        'requiredCount': required,
+        'hasIndependentNetwork': _recoveryHasIndependentNetwork,
+        'durationMs': _recoveryStartedAt == null
+            ? 0
+            : now.difference(_recoveryStartedAt!).inMilliseconds,
+        'reason': closeToCandidate
+            ? 'consistent_candidate_repeated'
+            : 'candidate_started',
+      }, false);
+      return _recoveryCount >= required;
+    }
+
+    if (_preferAndroidNetwork && network && !recoveredReference) {
       if (_networkProviderAvailable == false) {
         return decide('network_provider_unavailable');
       }
@@ -702,7 +984,7 @@ class PreferredLocationService {
           position.accuracy <= LocationAccuracyPolicy.navigationPreferred;
       if (!precise &&
           previous != null &&
-          now.difference(previous.timestamp) <= _networkEvidenceAge &&
+          referenceAge(previous) <= _networkEvidenceAge &&
           previous.accuracy < position.accuracy) {
         return decide('network_accuracy_insufficient');
       }
@@ -716,7 +998,10 @@ class PreferredLocationService {
                 const Duration(seconds: 9) &&
             _consistentWithNetwork(conflict, position);
         _conflictingNetwork = precise ? position : null;
-        if (!networkCorroborated) return decide('network_conflict_unconfirmed');
+        if (!networkCorroborated && !recoverableDisplacement()) {
+          return decide('network_conflict_unconfirmed');
+        }
+        recoveredReference = !networkCorroborated;
         _reliability.value = LocationReliability.suspicious;
       } else {
         _conflictingNetwork = null;
@@ -737,8 +1022,7 @@ class PreferredLocationService {
     final trusted = _lastNetwork;
     if (!network && _preferAndroidNetwork) {
       if (trusted != null &&
-          (position.timestamp.difference(trusted.timestamp)).abs() <=
-              _networkEvidenceAge &&
+          _measurementGap(position, trusted).abs() <= _networkEvidenceAge &&
           !_consistentWithNetwork(trusted, position)) {
         _reliability.value = LocationReliability.suspicious;
         return decide('contradicted_by_network');
@@ -756,28 +1040,148 @@ class PreferredLocationService {
         _fallbackHistory.add(position);
       }
     }
-    if (!advances) return decide('older_than_accepted');
+    if (!advances && !recoveredReference) return decide('older_than_accepted');
     if (previous != null &&
         !networkCorroborated &&
+        !_plausible(previous, position) &&
+        !recoveredReference) {
+      recoveredReference = recoverableDisplacement();
+      if (!recoveredReference) {
+        if (!network) _reliability.value = LocationReliability.suspicious;
+        _debugLog('rejected source=${network ? 'network' : 'platform'} jump');
+        return decide('implausible_displacement');
+      }
+    }
+    if (previous != null &&
+        !LocationAccuracyPolicy.isRecent(previous, now) &&
         !_plausible(previous, position)) {
-      if (!network) _reliability.value = LocationReliability.suspicious;
-      _debugLog('rejected source=${network ? 'network' : 'platform'} jump');
-      return decide('implausible_displacement');
+      recoveredReference = true;
     }
     if (!network &&
         trusted != null &&
         _networkProviderAvailable != false &&
         identical(previous, trusted) &&
-        now.difference(trusted.timestamp) < networkPriorityWindow) {
+        referenceAge(trusted) < networkPriorityWindow) {
       return decide('preferred_network_fix');
     }
     if (network) _lastNetwork = position;
     _accepted = position;
+    _quarantinedReference.value = false;
     _sources[position] = source;
-    _reliability.value = _preferAndroidNetwork && !network
+    final wallClockChanged =
+        previousMonotonic != null &&
+        previousMonotonic > 0 &&
+        monotonic != null &&
+        monotonic > 0 &&
+        previous != null &&
+        (position.timestamp.difference(previous.timestamp).inMilliseconds -
+                    (monotonic - previousMonotonic) ~/ 1000000)
+                .abs() >
+            3000;
+    if (recoveredReference ||
+        (networkCorroborated &&
+            previous != null &&
+            !_plausible(previous, position))) {
+      recoveredReference = true;
+      _recoveryRevision++;
+    } else if (wallClockChanged) {
+      _recoveryRevision++;
+    }
+    _recoveryCandidate = null;
+    _recoveryStartedAt = null;
+    _recoveryCount = 0;
+    _recoveryHasIndependentNetwork = false;
+    _reliability.value =
+        _preferAndroidNetwork &&
+            !network &&
+            (_networkProviderAvailable == false ||
+                _lastNetwork == null ||
+                referenceAge(_lastNetwork!) > _networkHypothesisLifetime)
         ? LocationReliability.networkUnavailable
         : LocationReliability.normal;
-    return decide('accepted', accepted: true);
+    return decide(
+      recoveredReference
+          ? 'recovered_from_previous_reference'
+          : wallClockChanged
+          ? 'accepted_after_wall_clock_change'
+          : 'accepted',
+      accepted: true,
+    );
+  }
+
+  bool _observeNetworkConflict(
+    Position position,
+    String source,
+    Position other,
+  ) {
+    final candidate = _networkCandidate;
+    if (candidate != null) {
+      final elapsed = _measurementGap(position, candidate);
+      if (elapsed > _networkHypothesisLifetime) {
+        _resetNetworkCandidate('candidate_expired', source);
+      } else if (!_consistentRecoveryCandidate(candidate, position)) {
+        _resetNetworkCandidate('candidate_inconsistent', source);
+      } else if (elapsed < const Duration(milliseconds: 500)) {
+        return false;
+      }
+    }
+    _networkCandidate = position;
+    final count = ++_networkConfirmations;
+    NavigationTrace.sink?.call('location_recovery', {
+      'source': source,
+      'candidateCount': count,
+      'requiredCount': 2,
+      'hasIndependentNetwork': true,
+      'disagreementMeters': _positionDistance(position, other),
+      'reason': count == 1
+          ? 'independent_candidate_started'
+          : 'independent_network_confirmed',
+    }, false);
+    if (count < 2) return false;
+    _confirmedNetworkConflict = position;
+    _fallbackHistory.clear();
+    _resetNetworkCandidate('recovery_confirmed', source);
+    return true;
+  }
+
+  void _resetNetworkCandidate(String reason, String source) {
+    if (_networkCandidate == null) return;
+    NavigationTrace.sink?.call('location_recovery', {
+      'source': source,
+      'candidateCount': _networkConfirmations,
+      'reason': reason,
+      'reset': true,
+    }, false);
+    _networkCandidate = null;
+    _networkConfirmations = 0;
+  }
+
+  void _quarantineReference() {
+    _quarantinedReference.value = true;
+    _reliability.value = LocationReliability.suspicious;
+  }
+
+  bool _strongDisagreement(Position network, Position other) =>
+      _positionDistance(network, other) >
+          150 + network.accuracy + other.accuracy &&
+      !_consistentWithNetwork(network, other);
+
+  double _positionDistance(Position a, Position b) =>
+      Geolocator.distanceBetween(
+        a.latitude,
+        a.longitude,
+        b.latitude,
+        b.longitude,
+      );
+
+  bool _consistentRecoveryCandidate(Position a, Position b) {
+    final distance = Geolocator.distanceBetween(
+      a.latitude,
+      a.longitude,
+      b.latitude,
+      b.longitude,
+    );
+    return distance <= math.max(30, a.accuracy + b.accuracy + 20);
   }
 
   Position? _nearestFallback(DateTime time) {
@@ -794,9 +1198,7 @@ class PreferredLocationService {
   }
 
   bool _consistentWithNetwork(Position network, Position other) {
-    final seconds =
-        network.timestamp.difference(other.timestamp).inMilliseconds.abs() /
-        1000;
+    final seconds = _measurementGap(network, other).inMilliseconds.abs() / 1000;
     final speed =
         other.speed.isFinite &&
             other.speedAccuracy.isFinite &&
@@ -816,7 +1218,7 @@ class PreferredLocationService {
 
   bool _plausible(Position previous, Position next) {
     final seconds =
-        next.timestamp.difference(previous.timestamp).inMilliseconds / 1000;
+        math.max(0, _measurementGap(next, previous).inMilliseconds) / 1000;
     final tolerance = math.min(110.0, previous.accuracy + next.accuracy);
     final distance = Geolocator.distanceBetween(
       previous.latitude,

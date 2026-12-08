@@ -18,6 +18,38 @@ Point _blend(Point from, Point to, double t) => Point(
       180,
 );
 
+/// Places the camera ahead of the marker during cruise so the marker sits
+/// near the lower part of the usable map viewport without changing its
+/// geographic position.
+Point navigationCruiseCameraCenter({
+  required Point marker,
+  required double bearing,
+  required double zoom,
+  required Size viewport,
+}) {
+  final aheadPixels = viewport.height * .25;
+  final meters =
+      aheadPixels *
+      NavigationMapStyle.metersPerLogicalPixel(marker.latitude, zoom);
+  final angle = bearing * math.pi / 180;
+  final angular = meters / 6371000;
+  final latitude = marker.latitude * math.pi / 180;
+  final shiftedLatitude = math.asin(
+    math.sin(latitude) * math.cos(angular) +
+        math.cos(latitude) * math.sin(angular) * math.cos(angle),
+  );
+  final shiftedLongitude =
+      marker.longitude * math.pi / 180 +
+      math.atan2(
+        math.sin(angle) * math.sin(angular) * math.cos(latitude),
+        math.cos(angular) - math.sin(latitude) * math.sin(shiftedLatitude),
+      );
+  return Point(
+    latitude: shiftedLatitude * 180 / math.pi,
+    longitude: ((shiftedLongitude * 180 / math.pi + 540) % 360) - 180,
+  );
+}
+
 /// The request sent to the map keeps the target, bearing, scale and tilt on
 /// the same clock, including when a new fix arrives during a transition.
 class NavigationCameraPose {

@@ -2,7 +2,8 @@
 (() => {
   'use strict';
 
-  const { config, defaultVisualState, visualState, model, markerLength, NavigationMarkerStartup } =
+  const { config, defaultVisualState, visualState, model, markerLength,
+    NavigationMarkerStartup, NavigationMarkerFlight } =
     globalThis.parkTrackMarkerGeometry;
   const lightsOff = Object.freeze({
     frontLightIntensity: 0,
@@ -11,7 +12,35 @@
     rearLightRightIntensity: 0,
     turnSignalLeftIntensity: 0,
     turnSignalRightIntensity: 0,
+    brakeIntensity: 0,
   });
+
+  class NavigationMarkerRoll {
+    static angleLimit = Math.PI / 30;
+    static duration = 240;
+    #from = 0;
+    #target = 0;
+    #started = 0;
+
+    retarget(requested, now) {
+      const limit = NavigationMarkerRoll.angleLimit;
+      const target = Math.max(-limit, Math.min(limit, requested));
+      if (target === this.#target) return;
+      this.#from = this.angle(now);
+      this.#target = target;
+      this.#started = now;
+    }
+
+    running(now) {
+      return this.#from !== this.#target && now - this.#started < NavigationMarkerRoll.duration;
+    }
+
+    angle(now) {
+      if (!this.running(now)) return this.#target;
+      const t = Math.max(0, (now - this.#started) / NavigationMarkerRoll.duration);
+      return this.#from + (this.#target - this.#from) * t * t * (3 - 2 * t);
+    }
+  }
 
   function createProgram(gl, vertex, fragment) {
     const program = gl.createProgram();
@@ -39,7 +68,9 @@
       uniform vec4 uCrop;
       uniform float uScale, uNorthSign;
       uniform vec2 uPitch, uRoll;
-      uniform float uAttached, uRadius;
+      uniform float uAttached, uRadius, uHeadlightReach;
+      uniform float uBodyScale, uGroundLightScale;
+      uniform mediump vec3 uViewDirection;
       uniform mediump float uHover, uKind;
       varying vec2 vUv;
       varying vec3 vNormal, vLocal;
@@ -54,20 +85,47 @@
         vNormal = aNormal;
         if (uAttached > 0.5) {
           p.y -= ${config.clearance};
+          float topDown = smoothstep(.45, .95, abs(uViewDirection.y));
+          p *= mix(1.0, uBodyScale, mix(.55, 1.0, topDown));
           p = tilt(p);
           p.y += uHover;
           vNormal = tilt(aNormal);
         } else if (uKind == 1.0) {
           p.xz += aUv * (uRadius - 1.0);
+        } else if (uKind == 2.0) {
+          float source = ${config.frontLightOrigin} - ${config.pivot};
+          float stretch = (${config.frontLightOrigin} + ${config.frontLightReach} * uHeadlightReach)
+            / (${config.frontLightOrigin} + ${config.frontLightReach});
+          p.x *= stretch;
+          p.z = source + (p.z - source) * stretch;
+          p.xz *= uGroundLightScale;
+        } else if (uKind == 3.0) {
+          p.xz *= uGroundLightScale;
         }
         vec3 offset = vec3(c*p.x - s*p.z, uNorthSign*(-s*p.x - c*p.z), p.y);
         gl_Position = uViewProjection * vec4(vec3(uAnchor, 0.0) + uScale*offset, 1.0);
+        if (uAttached > 0.5 && uHover > 0.0) {
+          vec4 ground = uViewProjection * vec4(uAnchor, 0.0, 1.0);
+          vec4 lifted = ground + uViewProjection[2] * (uScale * uHover);
+          if (ground.w > .0001 && lifted.w > .0001) {
+            float y = ground.y / ground.w;
+            float naturalLift = max(0.0, lifted.y / lifted.w - y);
+            vec2 groundY = vec2(
+              uViewProjection[0].y - y * uViewProjection[0].w,
+              uViewProjection[1].y - y * uViewProjection[1].w
+            ) * uScale / ground.w;
+            float minimumLift = length(groundY) * uHover * 2.7;
+            float facingDown = smoothstep(.35, .9, abs(uViewDirection.y));
+            gl_Position.y += gl_Position.w * facingDown * max(0.0, minimumLift - naturalLift);
+          }
+        }
         gl_Position.xy = gl_Position.xy * uCrop.xy + gl_Position.w * uCrop.zw;
         vUv = aUv;
         vLocal = aPosition;
       }`, `
       precision mediump float;
       uniform float uKind, uStrength, uSoftness, uHover, uInternalIntensity;
+      uniform float uBrakeIntensity;
       uniform vec3 uViewDirection;
       uniform vec2 uRearIntensity, uTurnSignalIntensity;
       varying vec2 vUv;
@@ -78,7 +136,7 @@
         float rearPower = vLocal.x < 0.0 ? uRearIntensity.x : uRearIntensity.y;
         float turnPower = vLocal.x < 0.0 ? uTurnSignalIntensity.x : uTurnSignalIntensity.y;
         vec3 lampColor = mix(red, amber, turnPower);
-        float lampPower = max(rearPower, turnPower);
+        float lampPower = turnPower > 0.0 ? turnPower : rearPower * (1.0 + .62*uBrakeIntensity);
         float r = length(vUv);
         float alpha = uStrength;
         vec3 color = lampColor;
@@ -130,10 +188,10 @@
           float falloff = exp(-1.32*travel) * (1.0-smoothstep(.41, 1.0, travel));
           color = mix(vec3(.85, .96, .91), vec3(.99, 1.0, .99), center);
           alpha *= coverage * smoothstep(0.0,.10,travel) * falloff * mix(.44,.93,center) /
-            (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
+            max(.75, 1.0 + 2.0*(uHover-${config.clearance}));
         } else if (uKind == 3.0) {
           alpha *= lampPower * ${rearSpillOpacity} * exp(-2.2*r*r) *
-            (1.0-smoothstep(.35, 1.0, r)) / (1.0 + 2.0*max(0.0,uHover-${config.clearance}));
+            (1.0-smoothstep(.35, 1.0, r)) / max(.75, 1.0 + 2.0*(uHover-${config.clearance}));
         } else if (uKind == 4.0) {
           alpha *= .5 * lampPower * pow(max(0.0, 1.0-abs(vUv.x)), 1.55) * sin(3.14159*vUv.y);
         } else {
@@ -161,7 +219,9 @@
       this.uniforms = Object.fromEntries([
         'uViewProjection', 'uAnchor', 'uHeading', 'uNorthSign', 'uScale', 'uCrop',
         'uViewDirection', 'uPitch', 'uRoll', 'uAttached', 'uHover', 'uKind', 'uRadius',
+        'uBodyScale', 'uGroundLightScale',
         'uStrength', 'uSoftness', 'uRearIntensity', 'uTurnSignalIntensity', 'uInternalIntensity',
+        'uBrakeIntensity', 'uHeadlightReach',
       ].map((name) => [name, gl.getUniformLocation(this.program, name)]));
       this.attributes = ['aPosition', 'aNormal', 'aUv'].map((name) =>
         gl.getAttribLocation(this.program, name));
@@ -190,12 +250,15 @@
     }
 
     get bounds() {
-      const { bodyPitch, bodyRoll, shadowRadius, hoverHeight } = this.state;
+      const { bodyPitch, shadowRadius, hoverHeight, headlightReach } = this.state;
+      const bodyRoll = this.displayedBodyRoll ?? this.state.bodyRoll;
       const tilted = bodyPitch !== 0 || bodyRoll !== 0;
-      const side = Math.max(tilted ? .67 : .58, shadowRadius, config.frontLightHalfWidth);
+      const stretch = (config.frontLightOrigin + config.frontLightReach * headlightReach) /
+        (config.frontLightOrigin + config.frontLightReach);
+      const side = Math.max(tilted ? .67 : .58, shadowRadius, config.frontLightHalfWidth * stretch);
       return {
         min: [-side, tilted ? Math.min(0, hoverHeight-.67) : 0,
-          -Math.max(config.pivot+config.frontLightReach, shadowRadius-.11)],
+          -Math.max(config.pivot+config.frontLightReach*headlightReach, shadowRadius-.11)],
         max: [side, hoverHeight + (tilted ? .67 : .31), Math.max(.67, shadowRadius+.11)],
       };
     }
@@ -226,13 +289,18 @@
         (c*east-s*north)/length, up/length, (-s*east-c*north)/length);
       else gl.uniform3f(u.uViewDirection, 0, 1, 0);
       gl.uniform2f(u.uPitch, Math.cos(state.bodyPitch), Math.sin(state.bodyPitch));
-      gl.uniform2f(u.uRoll, Math.cos(state.bodyRoll), Math.sin(state.bodyRoll));
+      const bodyRoll = this.displayedBodyRoll ?? state.bodyRoll;
+      gl.uniform2f(u.uRoll, Math.cos(bodyRoll), Math.sin(bodyRoll));
       gl.uniform1f(u.uHover, state.hoverHeight);
+      gl.uniform1f(u.uBodyScale, state.bodyScale);
+      gl.uniform1f(u.uGroundLightScale, state.groundLightScale);
       gl.uniform1f(u.uRadius, state.shadowRadius);
       gl.uniform1f(u.uSoftness, state.shadowSoftness);
       gl.uniform2f(u.uRearIntensity, state.rearLightLeftIntensity, state.rearLightRightIntensity);
       gl.uniform2f(u.uTurnSignalIntensity, state.turnSignalLeftIntensity, state.turnSignalRightIntensity);
       gl.uniform1f(u.uInternalIntensity, state.internalLightIntensity);
+      gl.uniform1f(u.uBrakeIntensity, state.brakeIntensity);
+      gl.uniform1f(u.uHeadlightReach, state.headlightReach);
       const rearLighting = Math.max(state.rearLightLeftIntensity, state.rearLightRightIntensity,
         state.turnSignalLeftIntensity, state.turnSignalRightIntensity);
       gl.enable(gl.DEPTH_TEST);
@@ -307,9 +375,13 @@
       Math.min(height, Math.ceil(top)+1)-bottom];
   }
 
-  function bodyIsVisible(matrix, x, y, scale, heading, north, width, height) {
+  function bodyIsVisible(matrix, x, y, scale, heading, north, width, height, hover = config.clearance) {
     const { bodyBounds, bodyPositions } = model();
-    const rect = markerRect(bodyBounds, matrix, x, y, scale, heading, north, width, height);
+    const heightOffset = hover - config.clearance;
+    const { min, max } = bodyBounds;
+    const bounds = { min: [min[0], min[1] + heightOffset, min[2]],
+      max: [max[0], max[1] + heightOffset, max[2]] };
+    const rect = markerRect(bounds, matrix, x, y, scale, heading, north, width, height);
     if (rect && (rect[2] <= 0 || rect[3] <= 0)) return false;
     const c = Math.cos(heading), s = Math.sin(heading);
     // Test the actual mesh at viewport edges, where an empty corner of the
@@ -318,7 +390,7 @@
       const side = bodyPositions[i], rear = bodyPositions[i + 2];
       const wx = x + scale * (c*side - s*rear);
       const wy = y + scale * north * (-s*side - c*rear);
-      const wz = scale * bodyPositions[i + 1];
+      const wz = scale * (bodyPositions[i + 1] + heightOffset);
       const w = matrix[3]*wx + matrix[7]*wy + matrix[11]*wz + matrix[15];
       const px = matrix[0]*wx + matrix[4]*wy + matrix[8]*wz + matrix[12];
       const py = matrix[1]*wx + matrix[5]*wy + matrix[9]*wz + matrix[13];
@@ -480,10 +552,12 @@
     apply(now, visual, startupOwnsLighting) {
       if (startupOwnsLighting || now >= this.#expires || this.#key === undefined) return visual;
       this.#started ??= now;
-      const amber = Math.floor((now - this.#started) / ManeuverSignalLighting.interval) % 2 === 0 ? 1 : 0;
+      if (Math.floor((now - this.#started) / ManeuverSignalLighting.interval) % 2 !== 0) {
+        return visual;
+      }
       return this.#side === 'left'
-        ? { ...visual, turnSignalLeftIntensity: amber, rearLightLeftIntensity: 0 }
-        : { ...visual, turnSignalRightIntensity: amber, rearLightRightIntensity: 0 };
+        ? { ...visual, turnSignalLeftIntensity: 1, rearLightLeftIntensity: 0 }
+        : { ...visual, turnSignalRightIntensity: 1, rearLightRightIntensity: 0 };
     }
 
     nextVisualChange(now) {
@@ -579,7 +653,14 @@
 
   function createOverlay(api, map, container, startup, onError, lightsEnabled = true) {
     startup ??= new NavigationMarkerStartup();
+    const flight = new NavigationMarkerFlight();
+    const bodyRoll = new NavigationMarkerRoll();
     let skipStartupLights = !lightsEnabled;
+    let independentTakeoffAt = null;
+    let pausedAt = null;
+    const elapsedTakeoff = (now) => skipStartupLights
+      ? independentTakeoffAt === null ? -1 : now - independentTakeoffAt
+      : startup.takeoffElapsed(now);
     const { projection } = map;
     const period = 2 * (projection.toWorldCoordinates([90, 0]).x -
       projection.toWorldCoordinates([-90, 0]).x);
@@ -601,6 +682,21 @@
     let destroyed = false;
     let heading = 0, fromHeading = 0, started = -Infinity;
     let visual = defaultVisualState;
+    const brakeTransitionMs = 220;
+    let brakeStarted = -Infinity;
+    let brakeFrom = 0;
+    const brakeAt = (now) => {
+      const progress = Math.min(1, (now - brakeStarted) / brakeTransitionMs);
+      return brakeFrom + (visual.brakeIntensity - brakeFrom) * progress;
+    };
+    const reachTransitionMs = 320;
+    let reachStarted = -Infinity;
+    let reachFrom = 1;
+    const reachAt = (now) => {
+      const progress = Math.min(1, (now - reachStarted) / reachTransitionMs);
+      return reachFrom + (visual.headlightReach - reachFrom) * progress;
+    };
+    let landingCompleted;
     const maneuverSignal = new ManeuverSignalLighting();
     let unlitVisual = visualState(visual, lightsOff);
     const turnMs = 150;
@@ -608,6 +704,13 @@
     function displayedHeading(now) {
       const t = Math.min(1, Math.max(0, (now - started) / turnMs));
       return fromHeading + (heading - fromHeading) * (1 - (1 - t) ** 3);
+    }
+
+    function finishLanding() {
+      point = undefined;
+      const finished = landingCompleted;
+      landingCompleted = undefined;
+      if (finished) queueMicrotask(finished);
     }
 
     function updateSamples(zoom) {
@@ -647,12 +750,17 @@
       frame = null;
       clearTimeout(timer);
       if (!point || destroyed || document.hidden) return;
+      if (flight.finished(now)) {
+        finishLanding();
+        return;
+      }
       try {
         const { gl, mesh, coverage, error } = renderer;
         if (error) throw error;
         if (!coverage) return;
         if (unlitFrameSubmitted && startup.waitingForVisibility) {
-          startup.firstVisibleFrame(now);
+          if (skipStartupLights) independentTakeoffAt ??= now;
+          else startup.firstVisibleFrame(now);
         }
         const bounds = canvas.getBoundingClientRect();
         const ratio = window.devicePixelRatio || 1;
@@ -682,23 +790,33 @@
         if (!matrix) return;
         const scale = markerLength(zoom) * 2 ** (sampleZoom - zoom) / sampleLength;
         const angle = displayedHeading(now) * Math.PI / 180;
-        const lighting = skipStartupLights ? visual : startup.apply(now, visual);
-        const startupOwnsLighting = lighting !== visual;
-        mesh.state = lightsEnabled
-          ? maneuverSignal.apply(now, lighting, startupOwnsLighting) : unlitVisual;
+        const takeoffElapsed = elapsedTakeoff(now);
+        const brakeChanging = lightsEnabled && now < brakeStarted + brakeTransitionMs;
+        const reachChanging = lightsEnabled && now < reachStarted + reachTransitionMs;
+        const controls = brakeChanging || reachChanging ?
+          { ...visual, brakeIntensity: brakeAt(now), headlightReach: reachAt(now) } : visual;
+        const startupLighting = !lightsEnabled ? unlitVisual :
+          flight.landing ? { ...controls, brakeIntensity: 0 } :
+          skipStartupLights ? controls : startup.apply(now, controls);
+        const startupOwnsLighting = !skipStartupLights && !flight.landing && startupLighting !== controls;
+        const lightVisual = lightsEnabled ? maneuverSignal.apply(now, startupLighting,
+          flight.landing || startupOwnsLighting) : unlitVisual;
+        mesh.state = flight.apply(now, takeoffElapsed, lightVisual);
+        mesh.displayedBodyRoll = bodyRoll.angle(now);
         coverage.draw(null, width, height, mesh, matrix, 0, 0, scale, angle, 1);
-        if (skipStartupLights) canvas.style.visibility = '';
-        if (!skipStartupLights && startup.waitingForVisibility &&
-            bodyIsVisible(matrix, 0, 0, scale, angle, 1, width, height)) {
+        if (startup.waitingForVisibility && (!skipStartupLights || independentTakeoffAt === null) &&
+            bodyIsVisible(matrix, 0, 0, scale, angle, 1, width, height, mesh.state.hoverHeight)) {
           canvas.style.visibility = '';
           unlitFrameSubmitted = true;
           // A second frame callback follows the browser's opportunity to
           // present the unlit frame. Never start from the drawing callback.
           requestRender();
         }
-        const next = startupOwnsLighting
-          ? startup.nextVisualChange(now) : lightsEnabled ? maneuverSignal.nextVisualChange(now) : Infinity;
-        if (now < started + turnMs || next === now) requestRender();
+        const next = !lightsEnabled || flight.landing ? Infinity : startupOwnsLighting
+          ? startup.nextVisualChange(now) : maneuverSignal.nextVisualChange(now);
+        if (now < started + turnMs || next === now || flight.running(now, takeoffElapsed) ||
+            bodyRoll.running(now) || ((brakeChanging || reachChanging) &&
+              (skipStartupLights || (!startup.running && !startup.waitingForVisibility)))) requestRender();
         else if (Number.isFinite(next)) timer = setTimeout(requestRender, Math.max(0, next - now));
       } catch (error) {
         onError(error);
@@ -713,12 +831,16 @@
     const visibilityChanged = () => {
       const now = performance.now();
       if (document.hidden) {
+        pausedAt = now;
+        if (flight.landing) finishLanding();
         startup.pause(now);
         if (startup.waitingForVisibility) unlitFrameSubmitted = false;
         if (frame !== null) cancelAnimationFrame(frame);
         frame = null;
         clearTimeout(timer);
       } else {
+        if (pausedAt !== null && independentTakeoffAt !== null) independentTakeoffAt += now - pausedAt;
+        pausedAt = null;
         startup.resume(now);
         requestRender();
       }
@@ -746,20 +868,51 @@
         requestRender();
       },
       setVisualState(update) {
+        if (Object.keys(update).every((key) => update[key] === visual[key])) return;
+        const previousBrake = visual.brakeIntensity;
+        const previousReach = visual.headlightReach;
+        const now = performance.now();
+        const fromBrake = brakeAt(now);
+        const fromReach = reachAt(now);
         visual = visualState(visual, update);
+        if (visual.brakeIntensity !== previousBrake) {
+          brakeFrom = fromBrake;
+          brakeStarted = now;
+        }
+        if (visual.headlightReach !== previousReach) {
+          reachFrom = fromReach;
+          reachStarted = now;
+        }
+        if (Number.isFinite(update.bodyRoll)) bodyRoll.retarget(visual.bodyRoll, performance.now());
         unlitVisual = visualState(visual, lightsOff);
         requestRender();
       },
       setLightsEnabled(enabled) {
         if (lightsEnabled === enabled) return;
         lightsEnabled = enabled;
+        const now = performance.now();
+        if (!skipStartupLights && !startup.waitingForVisibility) {
+          independentTakeoffAt = now - Math.max(0, startup.takeoffElapsed(now));
+        }
         skipStartupLights = true;
+        if (!enabled) maneuverSignal.update(now, null, null);
         requestRender();
       },
       setManeuverSignal(command, fix) {
-        if (maneuverSignal.update(performance.now(), command, fix)) requestRender();
+        if (lightsEnabled && maneuverSignal.update(performance.now(), command, fix)) requestRender();
+      },
+      beginLanding(completed) {
+        if (!point || document.hidden || (!skipStartupLights && startup.running)) return false;
+        const now = performance.now();
+        if (!flight.land(now, elapsedTakeoff(now), lightsEnabled)) return false;
+        landingCompleted = completed;
+        maneuverSignal.update(now, null, null);
+        requestRender();
+        return true;
       },
       destroy() {
+        flight.cancel();
+        landingCompleted = undefined;
         destroyed = true;
         if (frame !== null) cancelAnimationFrame(frame);
         clearTimeout(timer);
@@ -775,6 +928,6 @@
   if (typeof window !== 'undefined') {
     window.parkTrackNavigationMarker = { createOverlay, prepare, dispose, MarkerMesh, markerLength };
   } else {
-    module.exports = { markerShaderSources, bodyIsVisible, overlayMatrix, ManeuverSignalLighting };
+    module.exports = { markerShaderSources, bodyIsVisible, overlayMatrix, NavigationMarkerRoll, ManeuverSignalLighting };
   }
 })();

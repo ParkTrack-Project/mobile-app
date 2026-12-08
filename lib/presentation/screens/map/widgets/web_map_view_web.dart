@@ -8,9 +8,11 @@ import 'package:web/web.dart' as web;
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 import '../../../../core/utils/nav_math.dart';
+import '../../../../core/services/navigation_trace.dart';
 import '../../../../domain/models/zone.dart';
 import 'parking_zone_layer.dart';
 import 'web_map_types.dart';
+import '../route_alternatives.dart';
 
 @JS('parkTrackYandexMaps.create')
 external void _createYandexMap(
@@ -22,6 +24,7 @@ external void _createYandexMap(
   JSFunction mapTapCallback,
   JSFunction errorCallback,
   JSFunction headingCallback,
+  JSFunction poseCallback,
 );
 
 @JS('parkTrackYandexMaps.update')
@@ -95,6 +98,7 @@ external void _followYandexMap(
   JSNumber bottom,
   JSNumber left,
   JSNumber durationMilliseconds,
+  JSNumber tiltDegrees,
 );
 
 @JS('parkTrackYandexMaps.setCamera')
@@ -119,6 +123,9 @@ class WebMapView extends StatefulWidget {
     required this.controller,
     this.trafficVisible = false,
     this.navigationMarkerLights = true,
+    this.alternativeRoutes = const [],
+    this.selectedRoute,
+    this.alternativeColor = Colors.grey,
     required this.zones,
     required this.candidateIds,
     this.selectedZoneId,
@@ -146,9 +153,12 @@ class WebMapView extends StatefulWidget {
     this.navigationForecastPath = const [],
     this.navigationForecastMs = 0,
     this.navigationFixId,
-    this.navigationSignal,
+    this.navigationBrakeIntensity = 0,
+    this.navigationHeadlightReach = 1,
     this.navigationCorrectionMs = 280,
     this.navigationJitterMeters = 0,
+    this.navigationBodyRoll = 0,
+    this.navigationSignal,
     this.onDeviceHeading,
     this.destinationLatitude,
     this.destinationLongitude,
@@ -157,11 +167,14 @@ class WebMapView extends StatefulWidget {
   final WebMapController controller;
   final bool trafficVisible;
   final bool navigationMarkerLights;
+  final List<RouteOption> alternativeRoutes;
+  final RouteOption? selectedRoute;
+  final Color alternativeColor;
   final List<Zone> zones;
   final Set<int> candidateIds;
   final int? selectedZoneId;
   final void Function(Zone zone) onZoneTap;
-  final VoidCallback onMapTap;
+  final ValueChanged<Point?> onMapTap;
   final void Function(WebMapCamera camera) onCameraChanged;
   final VoidCallback onMapReady;
   final void Function(Object error) onError;
@@ -184,9 +197,12 @@ class WebMapView extends StatefulWidget {
   final List<Point> navigationForecastPath;
   final int navigationForecastMs;
   final int? navigationFixId;
-  final ({String key, String side})? navigationSignal;
+  final double navigationBrakeIntensity;
+  final double navigationHeadlightReach;
   final int navigationCorrectionMs;
   final double navigationJitterMeters;
+  final double navigationBodyRoll;
+  final ({String key, String side})? navigationSignal;
   final ValueChanged<double>? onDeviceHeading;
   final double? destinationLatitude;
   final double? destinationLongitude;
@@ -215,6 +231,7 @@ class _WebMapViewState extends State<WebMapView> {
   Map<int, Zone> _zonesById = const {};
   String? _lastStateJson;
   String? _lastPositionJson;
+  final _alternativeGeometry = <RouteOption, List<List<double>>>{};
 
   @override
   void initState() {
@@ -268,6 +285,9 @@ class _WebMapViewState extends State<WebMapView> {
 
   bool _hasStructuralChanges(WebMapView oldWidget) {
     return oldWidget.trafficVisible != widget.trafficVisible ||
+        !identical(oldWidget.alternativeRoutes, widget.alternativeRoutes) ||
+        !identical(oldWidget.selectedRoute, widget.selectedRoute) ||
+        oldWidget.alternativeColor != widget.alternativeColor ||
         !identical(oldWidget.zones, widget.zones) ||
         !setEquals(oldWidget.candidateIds, widget.candidateIds) ||
         oldWidget.selectedZoneId != widget.selectedZoneId ||
@@ -300,9 +320,12 @@ class _WebMapViewState extends State<WebMapView> {
         ) ||
         oldWidget.navigationForecastMs != widget.navigationForecastMs ||
         oldWidget.navigationFixId != widget.navigationFixId ||
-        oldWidget.navigationSignal != widget.navigationSignal ||
+        oldWidget.navigationBrakeIntensity != widget.navigationBrakeIntensity ||
+        oldWidget.navigationHeadlightReach != widget.navigationHeadlightReach ||
         oldWidget.navigationCorrectionMs != widget.navigationCorrectionMs ||
         oldWidget.navigationJitterMeters != widget.navigationJitterMeters ||
+        oldWidget.navigationBodyRoll != widget.navigationBodyRoll ||
+        oldWidget.navigationSignal != widget.navigationSignal ||
         oldWidget.destinationLatitude != widget.destinationLatitude ||
         oldWidget.destinationLongitude != widget.destinationLongitude;
   }
@@ -359,6 +382,7 @@ class _WebMapViewState extends State<WebMapView> {
           bottom,
           left,
           durationSeconds,
+          tilt,
         ) {
           _followYandexMap(
             _elementId.toJS,
@@ -371,6 +395,7 @@ class _WebMapViewState extends State<WebMapView> {
             bottom.toJS,
             left.toJS,
             (durationSeconds * 1000).toJS,
+            tilt.toJS,
           );
         };
     widget.controller.cameraHandler =
@@ -429,7 +454,16 @@ class _WebMapViewState extends State<WebMapView> {
         final zone = _zonesById[zoneId.toDartInt];
         if (zone != null) widget.onZoneTap(zone);
       }).toJS,
-      (() => widget.onMapTap()).toJS,
+      ((JSNumber? longitude, JSNumber? latitude) {
+        widget.onMapTap(
+          longitude == null || latitude == null
+              ? null
+              : Point(
+                  latitude: latitude.toDartDouble,
+                  longitude: longitude.toDartDouble,
+                ),
+        );
+      }).toJS,
       ((JSString error) {
         debugPrint('Yandex Maps Error: ${error.toDart}');
         widget.onError(error.toDart);
@@ -437,6 +471,13 @@ class _WebMapViewState extends State<WebMapView> {
       ((JSNumber heading) => widget.onDeviceHeading?.call(
         heading.toDartDouble,
       )).toJS,
+      ((JSString pose) {
+        NavigationTrace.sink?.call(
+          'visual',
+          (jsonDecode(pose.toDart) as Map<String, dynamic>),
+          false,
+        );
+      }).toJS,
     );
     _updateMap();
   }
@@ -448,12 +489,27 @@ class _WebMapViewState extends State<WebMapView> {
         : 'en_RU';
 
     final position = _positionState();
+    _alternativeGeometry.removeWhere(
+      (option, _) => !widget.alternativeRoutes.contains(option),
+    );
     final state = <String, Object?>{
       'theme': isDark ? 'dark' : 'light',
       'locale': locale,
       'trafficVisible': widget.trafficVisible,
       'zones': _zoneState(),
       'route': _routeState(),
+      'alternativeColor': _cssColor(widget.alternativeColor),
+      'alternatives': [
+        for (final option in widget.alternativeRoutes)
+          if (!identical(option, widget.selectedRoute))
+            [
+              identityHashCode(option),
+              _alternativeGeometry.putIfAbsent(
+                option,
+                () => _mapCoordinates(option.prepared.points),
+              ),
+            ],
+      ],
       'previewLines': _routeLineState(widget.previewLines, dark: isDark),
       'navigationLines': _routeLineState(widget.navigationLines, dark: isDark),
       'navigationLeadLines': _routeLineState(
@@ -523,6 +579,7 @@ class _WebMapViewState extends State<WebMapView> {
   }
 
   Map<String, Object?> _positionState() => {
+    'navigationDiagnosticEnabled': NavigationTrace.sink != null,
     'navigationMarkerLights': widget.navigationMarkerLights,
     'user': widget.userLatitude != null && widget.userLongitude != null
         ? [
@@ -553,13 +610,16 @@ class _WebMapViewState extends State<WebMapView> {
     'navigationForecastPath': _mapCoordinates(widget.navigationForecastPath),
     'navigationForecastMs': widget.navigationForecastMs,
     'navigationFixId': widget.navigationFixId,
+    'navigationBrakeIntensity': widget.navigationBrakeIntensity,
+    'navigationHeadlightReach': widget.navigationHeadlightReach,
+    'navigationCorrectionMs': widget.navigationCorrectionMs,
+    'navigationJitterMeters': widget.navigationJitterMeters,
+    'navigationBodyRoll': widget.navigationBodyRoll,
     'navigationSignal': switch (widget.navigationSignal) {
       final signal? => [signal.key, signal.side],
       _ => null,
     },
-    'navigationCorrectionMs': widget.navigationCorrectionMs,
     'navigationFollowing': widget.navigationFollowing,
-    'navigationJitterMeters': widget.navigationJitterMeters,
     'destination':
         widget.destinationLatitude != null &&
             widget.destinationLongitude != null

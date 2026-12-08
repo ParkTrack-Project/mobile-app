@@ -44,6 +44,52 @@ void main() {
     expect(find.text(AppStrings.ru.arrival), findsOneWidget);
   });
 
+  testWidgets('turn card fits a long outgoing street on a narrow screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const name = 'Straße der Internationalen Städtepartnerschaften';
+    await _pumpOverlay(
+      tester,
+      _navigationData(
+        nextTurn: const NavTurn(TurnDirection.right, 250, streetName: name),
+      ),
+      textScaler: const TextScaler.linear(2),
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.widget<Text>(find.text(name)).overflow,
+      TextOverflow.ellipsis,
+    );
+    expect(find.text('250 м'), findsOneWidget);
+    expect(find.byIcon(Icons.turn_right_rounded), findsOneWidget);
+    final icon = tester.getRect(find.byIcon(Icons.turn_right_rounded));
+    final distance = tester.getRect(find.text('250 м'));
+    final street = tester.getRect(find.text(name));
+    expect(distance.left, greaterThan(icon.right));
+    expect(street.left, greaterThan(icon.right));
+    expect(street.top, greaterThanOrEqualTo(distance.bottom));
+    expect(
+      tester
+          .widget<FittedBox>(
+            find.ancestor(
+              of: find.text('250 м'),
+              matching: find.byType(FittedBox),
+            ),
+          )
+          .fit,
+      BoxFit.scaleDown,
+    );
+    expect(
+      find.bySemanticsLabel('${AppStrings.ru.turnRight}, $name'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('bottom bar shows distance, duration and ETA', (tester) async {
     await _pumpOverlay(tester, _navigationData());
 

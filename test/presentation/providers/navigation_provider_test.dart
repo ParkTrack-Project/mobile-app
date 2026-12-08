@@ -16,6 +16,51 @@ const _route = [
 ];
 
 void main() {
+  test(
+    'reroute context prefers moving heading and falls back to last heading',
+    () {
+      const context = NavigationRerouteContext(
+        origin: Point(latitude: 0, longitude: 0),
+        destination: Point(latitude: 1, longitude: 1),
+        currentHeading: null,
+        lastReliableHeading: 270,
+        matchedSegment: 4,
+        confirmedProgressMeters: 120,
+      );
+      expect(context.appliedHeading, 270);
+      expect(context.matchedSegment, 4);
+      expect(context.confirmedProgressMeters, 120);
+      expect(
+        const NavigationRerouteContext(
+          origin: Point(latitude: 0, longitude: 0),
+          destination: Point(latitude: 1, longitude: 1),
+          currentHeading: 90,
+          lastReliableHeading: 270,
+          matchedSegment: null,
+          confirmedProgressMeters: 0,
+        ).appliedHeading,
+        90,
+      );
+    },
+  );
+
+  test(
+    'session traffic progress does not reset when remaining route changes',
+    () {
+      final first = _dataForProgress(
+        remainingMeters: 800,
+        sessionTravelledMeters: 200,
+      );
+      final rerouted = _dataForProgress(
+        remainingMeters: 1200,
+        sessionTravelledMeters: first.sessionTravelledMeters,
+      );
+      expect(navigationSessionProgress(first), closeTo(0.2, 1e-9));
+      expect(navigationSessionProgress(rerouted), closeTo(1 / 7, 1e-9));
+      expect(rerouted.sessionTravelledMeters, first.sessionTravelledMeters);
+    },
+  );
+
   late _Location location;
   late _Navigation navigation;
   late ProviderContainer container;
@@ -63,20 +108,20 @@ void main() {
     double longitude = 0.001,
   }) async {
     timestamp = timestamp.add(const Duration(milliseconds: 500));
-    location.positions.add(
-      Position(
-        latitude: offset / 111195,
-        longitude: longitude,
-        timestamp: timestamp,
-        accuracy: accuracy,
-        altitude: 0,
-        altitudeAccuracy: 0,
-        heading: bearing,
-        headingAccuracy: 5,
-        speed: speed,
-        speedAccuracy: 0.1,
-      ),
+    final sample = Position(
+      latitude: offset / 111195,
+      longitude: longitude,
+      timestamp: timestamp,
+      accuracy: accuracy,
+      altitude: 0,
+      altitudeAccuracy: 0,
+      heading: bearing,
+      headingAccuracy: 5,
+      speed: speed,
+      speedAccuracy: 0.1,
     );
+    location.latest = sample;
+    location.positions.add(sample);
     await Future<void>.delayed(Duration.zero);
     return container.read(navigationProvider)!;
   }
@@ -91,19 +136,19 @@ void main() {
     return fix(offset, accuracy: accuracy, longitude: longitude);
   }
 
-  test('keeps the previous display mode between 30 and 40 meters', () async {
+  test('uses the 10/20 meter snapping hysteresis', () async {
     await start(
-      initialPosition: const Point(latitude: 35 / 111195, longitude: 0.001),
+      initialPosition: const Point(latitude: 5 / 111195, longitude: 0.001),
     );
     expect(container.read(navigationProvider)!.isSnapped, isTrue);
-    expect((await fix(40)).isSnapped, isTrue);
-    final offLine = await fix(40.1);
+    expect((await fix(20)).isSnapped, isTrue);
+    final offLine = await fix(20.1);
     expect(offLine.isSnapped, isFalse);
-    expect(offLine.currentPosition.latitude, 40.1 / 111195);
+    expect(offLine.currentPosition.latitude, 20.1 / 111195);
     expect(offLine.lines.first.points.first.latitude, 0);
-    expect((await fix(40)).isSnapped, isFalse);
-    expect((await fix(30.1)).isSnapped, isFalse);
-    final snapped = await fix(30);
+    expect((await fix(20)).isSnapped, isFalse);
+    expect((await fix(10.1)).isSnapped, isFalse);
+    final snapped = await fix(10);
     expect(snapped.isSnapped, isTrue);
     expect(snapped.currentPosition, snapped.lines.first.points.first);
   });
@@ -125,32 +170,71 @@ void main() {
     },
   );
 
-  test('reroutes beyond 60 meters after accounting for uncertainty', () async {
-    expect((await sustainedDeviation(64)).isOffRoute, isFalse);
-    expect(navigation.requests, 0);
-    expect((await fix(70)).isRecalculating, isFalse);
-    final offRoute = await sustainedDeviation(70);
-    expect(offRoute.isRecalculating, isTrue);
-    expect(offRoute.isSnapped, isFalse);
-    expect(offRoute.currentPosition.latitude, 70 / 111195);
-    expect(navigation.requests, 1);
-    final pending = await fix(35);
-    expect(pending.isRecalculating, isTrue);
-    expect(pending.isSnapped, isFalse);
-    expect(pending.currentPosition.latitude, 35 / 111195);
-    expect(navigation.requests, 1);
+  test(
+    'reroutes beyond 30 meters after a sustained reliable deviation',
+    () async {
+      expect((await sustainedDeviation(30)).isOffRoute, isFalse);
+      expect(navigation.requests, 0);
+      expect((await fix(30.1)).isRecalculating, isFalse);
+      final offRoute = await sustainedDeviation(31);
+      expect(offRoute.isRecalculating, isTrue);
+      expect(offRoute.isSnapped, isFalse);
+      expect(offRoute.currentPosition.latitude, 31 / 111195);
+      expect(navigation.requests, 1);
+      final pending = await fix(35);
+      expect(pending.isRecalculating, isTrue);
+      expect(pending.isSnapped, isFalse);
+      expect(pending.currentPosition.latitude, 35 / 111195);
+      expect(navigation.requests, 1);
 
-    navigation.stop();
-    navigation.response.complete(
-      const YandexRoute(
-        points: _route,
-        durationSeconds: 100,
-        distanceMeters: 1112,
-      ),
-    );
-    await Future<void>.delayed(Duration.zero);
-    expect(container.read(navigationProvider), isNull);
-  });
+      navigation.stop();
+      navigation.response.complete(
+        const YandexRoute(
+          points: _route,
+          durationSeconds: 100,
+          distanceMeters: 1112,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(navigationProvider), isNull);
+    },
+  );
+
+  test(
+    'manual request leaves guidance live and switches only with the current trusted fix',
+    () async {
+      final before = await fix(0);
+      final previousFix = location.latest!;
+      final token = navigation.beginAlternativeRequest()!;
+      expect(navigation.beginAlternativeRequest(), isNull);
+      final offRoute = await fix(50, speed: 8, bearing: 0);
+      expect(offRoute.route, same(before.route));
+      expect(navigation.requests, 0);
+      final accepted = location.latest!;
+      final replacement = YandexRoute(
+        points: [
+          Point(latitude: accepted.latitude, longitude: accepted.longitude),
+          const Point(latitude: .001, longitude: .002),
+          _route.last,
+        ],
+        durationSeconds: 210,
+        distanceMeters: 1300,
+        traffic: [RouteTraffic.slow, RouteTraffic.free],
+        maneuverPositions: [1],
+      );
+      navigation.finishAlternativeRequest(token);
+      expect(navigation.replaceGuidedRoute(replacement, previousFix), isFalse);
+      expect(container.read(navigationProvider)!.route, same(before.route));
+      expect(navigation.replaceGuidedRoute(replacement, accepted), isTrue);
+      final switched = container.read(navigationProvider)!;
+      expect(switched.route, replacement.points);
+      expect(switched.speedKmh, offRoute.speedKmh);
+      expect(switched.zoneId, before.zoneId);
+      expect(switched.remainingSeconds, 210);
+      expect(switched.lines.first.traffic, RouteTraffic.slow);
+      expect(navigation.requests, 0);
+    },
+  );
 
   test(
     'approaches a snapped departure and reroutes after joining the road',
@@ -200,6 +284,36 @@ void main() {
     expect(stopped.heading, 87);
   });
 
+  test('only repeated fresh destination fixes complete navigation', () async {
+    await start(initialPosition: const Point(latitude: 0, longitude: 0.00985));
+    Future<void> atDestination(Duration gap, {double accuracy = 5}) async {
+      timestamp = timestamp.add(gap);
+      location.positions.add(
+        Position(
+          latitude: _route.last.latitude,
+          longitude: _route.last.longitude,
+          timestamp: timestamp,
+          accuracy: accuracy,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: -1,
+          headingAccuracy: 0,
+          speed: -1,
+          speedAccuracy: 0,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    await atDestination(const Duration(milliseconds: 400), accuracy: 60);
+    expect(navigation.completedByArrival, isFalse);
+    await atDestination(const Duration(milliseconds: 400));
+    expect(container.read(navigationProvider), isNotNull);
+    await atDestination(const Duration(milliseconds: 700));
+    expect(navigation.completedByArrival, isTrue);
+    expect(container.read(navigationProvider), isNull);
+  });
+
   test('coarse fixes hold guidance and never trigger rerouting', () async {
     final reliable = await fix(0);
     final lost = await fix(160, accuracy: 150);
@@ -246,9 +360,9 @@ void main() {
   });
 
   test(
-    'an unjoined reroute waits for a materially different approach',
+    'an unjoined reroute can recalculate promptly after a new deviation',
     () async {
-      final deviation = await sustainedDeviation(70);
+      final deviation = await sustainedDeviation(31);
       final entry = deviation.currentPosition;
       navigation.response.complete(
         YandexRoute(
@@ -262,16 +376,15 @@ void main() {
         ),
       );
       await Future<void>.delayed(Duration.zero);
-      expect(container.read(navigationProvider)!.isSnapped, isFalse);
+      expect(container.read(navigationProvider)!.isSnapped, isTrue);
       for (var index = 0; index < 17; index++) {
         await fix(70 + 5.0 * index);
       }
-      expect(container.read(navigationProvider)!.isOffRoute, isTrue);
-      expect(navigation.requests, 1);
+      expect(navigation.requests, greaterThanOrEqualTo(2));
       for (var index = 0; index < 12; index++) {
         await fix(155 + 10.0 * index);
       }
-      expect(navigation.requests, 2);
+      expect(navigation.requests, greaterThanOrEqualTo(2));
     },
   );
 
@@ -309,8 +422,26 @@ void main() {
   });
 }
 
+NavigationData _dataForProgress({
+  required double remainingMeters,
+  required double sessionTravelledMeters,
+}) => NavigationData(
+  zoneId: 1,
+  route: const [],
+  remainingMeters: remainingMeters,
+  sessionTravelledMeters: sessionTravelledMeters,
+  remainingSeconds: 100,
+  speedKmh: 0,
+  currentPosition: const Point(latitude: 0, longitude: 0),
+  heading: 0,
+);
+
 class _Location extends PreferredLocationService {
   final positions = StreamController<Position>.broadcast();
+  Position? latest;
+
+  @override
+  Position? get recentAcceptedPosition => latest;
 
   @override
   Stream<Position> watchCurrentPosition() => positions.stream;

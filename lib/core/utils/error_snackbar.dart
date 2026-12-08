@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import '../localization/app_localizations.dart';
+import '../services/navigation_trace.dart';
 
 class ErrorMessageDeduplicator {
   ErrorMessageDeduplicator({this.interval = const Duration(seconds: 3)});
@@ -36,6 +37,17 @@ void showErrorSnackBar(
 }) {
   if (!_errorDeduplicator.shouldShow(message, DateTime.now())) return;
 
+  NavigationTrace.sink?.call('user_message', {
+    'id': 'error_snackbar',
+    'phase': 'shown',
+    'text': message,
+    'type': 'snackbar',
+    'severity': 'error',
+    'trigger': 'application_error',
+    'automatic': true,
+    'actions': [if (onRetry != null) 'retry' else if (error != null) 'details'],
+  }, false);
+
   final details = _buildDetails(error, stackTrace);
 
   ScaffoldMessenger.of(context)
@@ -58,12 +70,12 @@ void showErrorSnackBar(
                     _showDetailsDialog(context, message, details, s),
               )
             : details != null
-                ? SnackBarAction(
-                    label: s?.moreInfo ?? 'Details',
-                    onPressed: () =>
-                        _showDetailsDialog(context, message, details, s),
-                  )
-                : null,
+            ? SnackBarAction(
+                label: s?.moreInfo ?? 'Details',
+                onPressed: () =>
+                    _showDetailsDialog(context, message, details, s),
+              )
+            : null,
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 6),
       ),

@@ -3,9 +3,14 @@ package com.unact.yandexmapkit;
 import androidx.annotation.NonNull;
 
 import com.yandex.mapkit.directions.driving.Action;
+import com.yandex.mapkit.directions.driving.Annotation;
 import com.yandex.mapkit.directions.driving.DrivingRoute;
 import com.yandex.mapkit.directions.driving.DrivingSection;
 import com.yandex.mapkit.directions.driving.DrivingSession;
+import com.yandex.mapkit.directions.driving.Flags;
+import com.yandex.mapkit.directions.driving.Lane;
+import com.yandex.mapkit.directions.driving.LaneDirection;
+import com.yandex.mapkit.directions.driving.LaneSign;
 import com.yandex.mapkit.directions.driving.Weight;
 import com.yandex.mapkit.geometry.PolylinePosition;
 import com.yandex.mapkit.navigation.JamSegment;
@@ -40,13 +45,19 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
       Map<String, Object> resultRoute = new HashMap<>();
       resultRoute.put("polyline", Utils.polylineToJson(route.getGeometry()));
       resultRoute.put("metadata", resultMetadata);
+      Flags flags = route.getMetadata().getFlags();
+      resultRoute.put("hasTolls", flags.getHasTolls());
+      resultRoute.put("hasFerries", flags.getHasFerries());
+      resultRoute.put("hasUnpavedRoads", flags.getHasUnpavedRoads());
       List<String> jamTypes = new ArrayList<>();
       for (JamSegment segment : route.getJamSegments()) {
         jamTypes.add(segment.getJamType().name());
       }
       resultRoute.put("jamTypes", jamTypes);
       resultRoute.put("maneuverPositions", maneuverPositions(route));
+      resultRoute.put("outgoingStreetNames", outgoingStreetNames(route));
       addFirstUTurn(route, resultRoute);
+      resultRoute.put("routeLaneSigns", routeLaneSigns(route));
 
       resultRoutes.add(resultRoute);
     }
@@ -87,6 +98,38 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
     return positions;
   }
 
+
+  private Map<Double, String> outgoingStreetNames(DrivingRoute route) {
+    Map<Double, String> names = new HashMap<>();
+    for (DrivingSection section : route.getSections()) {
+      Annotation annotation = section.getMetadata().getAnnotation();
+      String name = annotation.getToponym();
+      Action action = annotation.getAction();
+      if (name == null || name.trim().isEmpty() || action == null) continue;
+      switch (action) {
+        case SLIGHT_LEFT:
+        case SLIGHT_RIGHT:
+        case LEFT:
+        case RIGHT:
+        case HARD_LEFT:
+        case HARD_RIGHT:
+        case FORK_LEFT:
+        case FORK_RIGHT:
+        case UTURN_LEFT:
+        case UTURN_RIGHT:
+        case LEAVE_ROUNDABOUT:
+        case EXIT_LEFT:
+        case EXIT_RIGHT:
+          PolylinePosition begin = section.getGeometry().getBegin();
+          names.put(begin.getSegmentIndex() + begin.getSegmentPosition(), name.trim());
+          break;
+        default:
+          break;
+      }
+    }
+    return names;
+  }
+
   private void addFirstUTurn(DrivingRoute route, Map<String, Object> resultRoute) {
     for (DrivingSection section : route.getSections()) {
       PolylinePosition begin = section.getGeometry().getBegin();
@@ -106,5 +149,34 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
   @Override
   public void onDrivingRoutesError(@NonNull Error error) {
     result.success(Utils.errorToJson(error));
+  }
+
+  private List<Object> routeLaneSigns(DrivingRoute route) {
+    List<Double> maneuvers = maneuverPositions(route);
+    List<Object> result = new ArrayList<>();
+    for (LaneSign sign : route.getLaneSigns()) {
+      double position = routePosition(sign.getPosition());
+      int index = java.util.Collections.binarySearch(maneuvers, position);
+      if (index < 0) index = -index - 1;
+      if (index >= maneuvers.size()) continue;
+      List<Object> lanes = new ArrayList<>();
+      boolean hasRecommendation = false;
+      for (Lane lane : sign.getLanes()) {
+        List<String> directions = new ArrayList<>();
+        for (LaneDirection direction : lane.getDirections()) directions.add(direction.name());
+        LaneDirection highlighted = lane.getHighlightedDirection();
+        boolean recommended = highlighted != null && lane.getDirections().contains(highlighted);
+        hasRecommendation |= recommended;
+        lanes.add(java.util.Arrays.asList(directions, recommended, recommended));
+      }
+      if (hasRecommendation) {
+        result.add(java.util.Arrays.asList(position, maneuvers.get(index), lanes));
+      }
+    }
+    return result;
+  }
+
+  private double routePosition(PolylinePosition position) {
+    return position.getSegmentIndex() + position.getSegmentPosition();
   }
 }

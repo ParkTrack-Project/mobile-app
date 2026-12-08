@@ -6,6 +6,12 @@ import 'maneuver_silhouette.dart';
 
 const _kEarthRadius = 6371000.0;
 
+abstract final class NavigationRoutePolicy {
+  static const snapDistanceMeters = 10.0;
+  static const snapHysteresisMeters = 20.0;
+  static const rerouteDistanceMeters = 30.0;
+}
+
 enum TurnDirection {
   left,
   slightLeft,
@@ -20,17 +26,23 @@ class NavTurn {
   final TurnDirection direction;
   final double distanceMeters;
   final bool uTurnRight;
+  final String? streetName;
   final ManeuverArrow? Function(double zoom)? _arrowAtZoom;
 
-  const NavTurn(this.direction, this.distanceMeters, {this.uTurnRight = false})
-    : _arrowAtZoom = null;
+  const NavTurn(
+    this.direction,
+    this.distanceMeters, {
+    this.uTurnRight = false,
+    this.streetName,
+  }) : _arrowAtZoom = null;
 
   NavTurn._(
     this.direction,
     this.distanceMeters,
     this._arrowAtZoom,
-    this.uTurnRight,
-  );
+    this.uTurnRight, {
+    this.streetName,
+  });
 
   ManeuverArrow? arrowAtZoom(double zoom) => _arrowAtZoom?.call(zoom);
 }
@@ -165,17 +177,19 @@ class PreparedRoute {
     List<RouteTraffic> traffic = const [],
     int? firstUTurnIndex,
     bool? firstUTurnRight,
+    Map<double, String> outgoingStreetNames = const {},
     List<double>? maneuverPositions,
   }) : points = List.unmodifiable(points),
        _segmentLengths = _buildSegmentLengths(points),
        _turns = _buildTurns(points, firstUTurnIndex, firstUTurnRight),
-       _annotatedManeuverPositions = maneuverPositions == null
-           ? null
-           : List.unmodifiable(maneuverPositions),
        _traffic = traffic.length == points.length - 1
            ? List.unmodifiable(traffic)
            : const [],
-       _trafficRunStarts = _buildTrafficRunStarts(traffic);
+       _trafficRunStarts = _buildTrafficRunStarts(traffic),
+       _outgoingStreetNames = Map.unmodifiable(outgoingStreetNames),
+       _annotatedManeuverPositions = maneuverPositions == null
+           ? null
+           : List.unmodifiable(maneuverPositions);
 
   final List<Point> points;
   final List<double> _segmentLengths;
@@ -186,7 +200,9 @@ class PreparedRoute {
   final List<_PreparedTurn> _turns;
   final List<RouteTraffic> _traffic;
   final List<int> _trafficRunStarts;
+  final Map<double, String> _outgoingStreetNames;
   final List<double>? _annotatedManeuverPositions;
+  late final Map<int, String> _streetNamesByTurn = _matchStreetNames();
   final _maneuverGeometry = <int, _LocatedManeuver?>{};
   double? _maneuverGeometryZoom;
   late final List<double> _arrowPositions =
@@ -203,6 +219,48 @@ class PreparedRoute {
         ..sort();
 
   late final List<RouteTrafficRun> trafficOverview = _buildTrafficOverview();
+
+  Map<int, String> _matchStreetNames() {
+    if (_outgoingStreetNames.isEmpty) return const {};
+    final annotations = <({double remaining, String name})>[];
+    for (final MapEntry(key: position, value: rawName)
+        in _outgoingStreetNames.entries) {
+      final name = rawName.trim();
+      if (name.isEmpty ||
+          !position.isFinite ||
+          position < 0 ||
+          position >= points.length - 1) {
+        continue;
+      }
+      final edge = position.floor();
+      final remaining =
+          _remainingAtPoint[edge] - _segmentLengths[edge] * (position - edge);
+      annotations.add((remaining: remaining, name: name));
+    }
+    annotations.sort((a, b) => b.remaining.compareTo(a.remaining));
+    final result = <int, String>{};
+    var first = 0;
+    const tolerance = 6.0;
+    for (final turn in _turns) {
+      final remaining = _remainingAtPoint[turn.pointIndex];
+      while (first < annotations.length &&
+          annotations[first].remaining > remaining + tolerance) {
+        first++;
+      }
+      String? name;
+      for (var i = first; i < annotations.length; i++) {
+        final annotation = annotations[i];
+        if (annotation.remaining < remaining - tolerance) break;
+        if (name != null && name != annotation.name) {
+          name = null;
+          break;
+        }
+        name = annotation.name;
+      }
+      if (name != null) result[turn.pointIndex] = name;
+    }
+    return result;
+  }
 
   bool get isValid => points.length >= 2;
   double get totalDistance =>
@@ -245,6 +303,10 @@ class PreparedRoute {
     }
     return best;
   }
+
+  /// Full search for infrequent interactions where there is no position hint.
+  RouteMatch matchAnywhere(Point point) =>
+      isValid ? nearestMatch(point) : match(point);
 
   double progressAt(RouteMatch match) =>
       totalDistance - remainingDistance(match);
@@ -293,10 +355,38 @@ class PreparedRoute {
         final angle = heading == null
             ? 0.0
             : _bearingDiff(bearingAt(candidate), heading).abs();
-        final alignment = min(angle, 180 - angle) / 90;
+        // A reliable heading must distinguish a return segment from the same
+        // road traversed in the opposite direction. Treating 178 degrees as
+        // a 2 degree match keeps completed U-turns on the incoming edge.
+        final alignment = angle / 90;
         return candidate.distanceFromRoute +
             distance * 0.12 +
             alignment * min(4.0, uncertainty / 2);
+      },
+    );
+  }
+
+  /// Matches a bounded forward window while respecting travel heading. This
+  /// is used around explicit U-turns where incoming and outgoing geometry can
+  /// overlap but be far apart in cumulative route distance.
+  RouteMatch matchProgressWindow(
+    Point point, {
+    required double startMeters,
+    required double endMeters,
+    required int hintSegment,
+    required double heading,
+  }) {
+    final first = matchAtProgress(startMeters, hintSegment: hintSegment);
+    final last = matchAtProgress(endMeters, hintSegment: first.segment);
+    return _matchRange(
+      point,
+      first.segment,
+      last.segment,
+      minimum: first.t,
+      maximum: last.t,
+      score: (candidate) {
+        final angle = (_bearingDiff(bearingAt(candidate), heading)).abs();
+        return candidate.distanceFromRoute + angle * .12;
       },
     );
   }
@@ -424,6 +514,7 @@ class PreparedRoute {
         zoom: zoom,
       )?.toArrow(),
       turn.uTurnRight,
+      streetName: _streetNamesByTurn[turn.pointIndex],
     );
   }
 
@@ -444,6 +535,13 @@ class PreparedRoute {
       }
     }
     return start;
+  }
+
+  double? distanceBetweenUpcomingTurns(RouteMatch match) {
+    final first = _nextTurnIndex(match);
+    if (first + 1 >= _turns.length) return null;
+    return _remainingAtPoint[_turns[first].pointIndex] -
+        _remainingAtPoint[_turns[first + 1].pointIndex];
   }
 
   List<RouteManeuverArrow> maneuverArrows(
@@ -895,7 +993,9 @@ class PreparedRoute {
     final starts = <int>[];
     var start = 0;
     for (var i = 0; i < traffic.length; i++) {
-      if (i > 0 && traffic[i] != traffic[i - 1]) start = i;
+      if (i > 0 && traffic[i] != traffic[i - 1]) {
+        start = i;
+      }
       starts.add(start);
     }
     return starts;
@@ -951,6 +1051,53 @@ class PreparedRoute {
     }
     return List.unmodifiable(result);
   }
+}
+
+class _LocatedManeuver {
+  _LocatedManeuver(
+    this.silhouette,
+    this.tip,
+    this.metersPerPixel,
+    this.traffic,
+  );
+
+  final ManeuverSilhouette silhouette;
+  final Point tip;
+  final double metersPerPixel;
+  final RouteTraffic traffic;
+
+  Offset project(Point point) => _projectNear(tip, point, metersPerPixel);
+
+  late final ManeuverArrow _arrow = _buildArrow();
+
+  ManeuverArrow toArrow() => _arrow;
+
+  ManeuverArrow _buildArrow() {
+    final latitudePerPixel = metersPerPixel * 180 / (_kEarthRadius * pi);
+    final longitudePerPixel = latitudePerPixel / cos(tip.latitude * pi / 180);
+    return ManeuverArrow(
+      outline: [
+        for (final point in silhouette.exterior)
+          Point(
+            latitude: tip.latitude + point.dy * latitudePerPixel,
+            longitude:
+                (tip.longitude + point.dx * longitudePerPixel + 540) % 360 -
+                180,
+          ),
+      ],
+      traffic: traffic,
+    );
+  }
+}
+
+Offset _projectNear(Point origin, Point point, double metersPerPixel) {
+  final latitudePerPixel = metersPerPixel * 180 / (_kEarthRadius * pi);
+  final longitudePerPixel = latitudePerPixel / cos(origin.latitude * pi / 180);
+  return Offset(
+    ((point.longitude - origin.longitude + 540) % 360 - 180) /
+        longitudePerPixel,
+    (point.latitude - origin.latitude) / latitudePerPixel,
+  );
 }
 
 /// Keeps the road departure in view while the Web camera follows a raw fix.
@@ -1030,43 +1177,6 @@ List<Point> routeFromProgress(List<Point> path, double progress) {
 
 double _bearingDiff(double to, double from) => (to - from + 540) % 360 - 180;
 
-class _LocatedManeuver {
-  _LocatedManeuver(
-    this.silhouette,
-    this.tip,
-    this.metersPerPixel,
-    this.traffic,
-  );
-
-  final ManeuverSilhouette silhouette;
-  final Point tip;
-  final double metersPerPixel;
-  final RouteTraffic traffic;
-
-  Offset project(Point point) => _projectNear(tip, point, metersPerPixel);
-
-  late final ManeuverArrow _arrow = _buildArrow();
-
-  ManeuverArrow toArrow() => _arrow;
-
-  ManeuverArrow _buildArrow() {
-    final latitudePerPixel = metersPerPixel * 180 / (_kEarthRadius * pi);
-    final longitudePerPixel = latitudePerPixel / cos(tip.latitude * pi / 180);
-    return ManeuverArrow(
-      outline: [
-        for (final point in silhouette.exterior)
-          Point(
-            latitude: tip.latitude + point.dy * latitudePerPixel,
-            longitude:
-                (tip.longitude + point.dx * longitudePerPixel + 540) % 360 -
-                180,
-          ),
-      ],
-      traffic: traffic,
-    );
-  }
-}
-
 bool _hasHeadSupport(
   List<Point> points,
   Point tip,
@@ -1086,16 +1196,6 @@ bool _hasHeadSupport(
     previous = back;
   }
   return previous >= minimumLength - tolerance;
-}
-
-Offset _projectNear(Point origin, Point point, double metersPerPixel) {
-  final latitudePerPixel = metersPerPixel * 180 / (_kEarthRadius * pi);
-  final longitudePerPixel = latitudePerPixel / cos(origin.latitude * pi / 180);
-  return Offset(
-    ((point.longitude - origin.longitude + 540) % 360 - 180) /
-        longitudePerPixel,
-    (point.latitude - origin.latitude) / latitudePerPixel,
-  );
 }
 
 TurnDirection _classifyTurn(double diff) {

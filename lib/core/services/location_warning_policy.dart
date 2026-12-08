@@ -37,6 +37,7 @@ class LocationWarningPolicy {
     required bool suspicious,
     required bool networkDegraded,
     required bool? wifiEnabled,
+    bool? precise,
     required double? accuracy,
     required bool? servicesDisabled,
   }) {
@@ -44,19 +45,31 @@ class LocationWarningPolicy {
     if (_warning == LocationWarning.wifiDisabled && wifiEnabled == true) {
       _warning = null;
     }
+    if ((_warning == LocationWarning.lowAccuracy ||
+            _warning == LocationWarning.networkDegraded) &&
+        precise == true) {
+      _warning = null;
+    }
     _coarse = hasUsableFix && (accuracy ?? 0) > (_coarse ? 40 : 60);
     final condition = switch (servicesDisabled) {
       true => LocationWarning.servicesDisabled,
       false => LocationWarning.permissionDenied,
+      null
+          when wifiEnabled == false &&
+              (suspicious || networkDegraded || _coarse || !hasUsableFix) =>
+        LocationWarning.wifiDisabled,
+      null when precise == false && (networkDegraded || _coarse || locating) =>
+        LocationWarning.lowAccuracy,
       null when suspicious && (locating || !hasUsableFix) =>
         LocationWarning.suspicious,
       null when !hasUsableFix && now.difference(startedAt) >= startupGrace =>
         LocationWarning.locationLost,
-      null when locating && _coarse && networkDegraded =>
+      null when precise == null && locating && _coarse && networkDegraded =>
         wifiEnabled == false
             ? LocationWarning.wifiDisabled
             : LocationWarning.networkDegraded,
-      null when locating && _coarse => LocationWarning.lowAccuracy,
+      null when precise == null && locating && _coarse =>
+        LocationWarning.lowAccuracy,
       _ => null,
     };
     if (condition != _condition) {
@@ -66,8 +79,10 @@ class LocationWarningPolicy {
     final elapsed = now.difference(_changedAt ?? now);
     final threshold = switch (condition) {
       LocationWarning.lowAccuracy => accuracyGrace,
-      LocationWarning.networkDegraded ||
-      LocationWarning.wifiDisabled => networkGrace,
+      LocationWarning.networkDegraded => networkGrace,
+      LocationWarning.wifiDisabled when suspicious || !hasUsableFix =>
+        Duration.zero,
+      LocationWarning.wifiDisabled => const Duration(seconds: 5),
       _ => Duration.zero,
     };
     if (condition == null) {

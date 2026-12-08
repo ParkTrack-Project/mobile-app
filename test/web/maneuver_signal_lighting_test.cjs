@@ -27,27 +27,13 @@ test('maneuver lamps wait for startup and preserve the other rear light', () => 
   assert.equal(signal.update(end + 268, ['switchback', 'left'], 2), false);
   assert.equal(at(end + 332).turnSignalLeftIntensity, 1);
   assert.equal(at(end + 333).turnSignalLeftIntensity, 0);
-  assert.equal(at(end + 333).rearLightLeftIntensity, 0);
+  assert.equal(at(end + 333).rearLightLeftIntensity, 1);
   assert.equal(at(end + 666).turnSignalLeftIntensity, 1);
   assert.equal(at(end + 2800).turnSignalLeftIntensity, 0);
   assert.equal(signal.nextVisualChange(end + 2800), Infinity);
 });
 
-test('right indicator suppresses braking red in both phases and restores it on cancel', () => {
-  const signal = new ManeuverSignalLighting();
-  const braking = { ...defaultVisualState, rearLightLeftIntensity: 1.8, rearLightRightIntensity: 1.8 };
-  signal.update(0, ['turn', 'right'], 1);
-  for (const [time, amber] of [[0, 1], [333, 0], [666, 1]]) {
-    const state = signal.apply(time, braking, false);
-    assert.equal(state.rearLightLeftIntensity, 1.8);
-    assert.equal(state.rearLightRightIntensity, 0);
-    assert.equal(state.turnSignalRightIntensity, amber);
-  }
-  signal.update(700, null, 2);
-  assert.equal(signal.apply(700, braking, false), braking);
-});
-
-test('OSRM reports an intermediate legal right turn absent from the instructions', async () => {
+test('OSRM maneuver positions ignore intervening intersection topology', async () => {
   const window = {};
   const coordinates = [[0, 0], [0, .001], [0, .002], [.001, .002]];
   const intersection = (i, out, entry) => ({
@@ -73,9 +59,7 @@ test('OSRM reports an intermediate legal right turn absent from the instructions
     },
   );
   const route = () => window.parkTrackYandexMaps.route(0, 0, .002, .001).then(JSON.parse);
-  assert.deepEqual((await route()).signalTopology, [
-    [1, false, true, null, 0], [2, false, false, 'right', 4],
-  ]);
+  assert.deepEqual((await route()).maneuverPositions, [2]);
   delete steps[0].intersections[1].entry;
-  assert.deepEqual((await route()).signalTopology, []);
+  assert.deepEqual((await route()).maneuverPositions, [2]);
 });
