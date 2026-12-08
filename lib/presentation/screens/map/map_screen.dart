@@ -3387,18 +3387,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
           prev?.currentPosition != nav.currentPosition ||
           !identical(prev?.route, nav.route)) {
         _navigationMotionPath = nav.advancedAlongRouteFrom(prev);
+        final fixTime = nav.fixId ?? prev?.fixId;
         _navigationMotionPolicy = NavigationMotionPolicy.forFix(
-          fixTime: nav.fixId,
-          previousFixTime: prev?.fixId,
+          fixTime: fixTime,
+          previousFixTime: prev?.fixId != fixTime ? prev?.fixId : null,
           distanceMeters: prev == null
               ? 0
               : navDistanceM(prev.currentPosition, nav.currentPosition),
           speedKmh: nav.speedKmh,
           stationary: nav.movement.stationary,
-          sameRoute:
-              !_navigationVisualSuspended &&
-              !nav.isRecalculating &&
-              (prev == null || identical(prev.route, nav.route)),
+          sameRoute: !_navigationVisualSuspended && !nav.locationUncertain,
           matchedPath: _navigationMotionPath.length >= 2,
         );
         if (kIsWeb) {
