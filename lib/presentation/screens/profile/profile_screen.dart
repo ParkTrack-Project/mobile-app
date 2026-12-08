@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -9,9 +10,9 @@ import '../../providers/auth_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/utils/map_traffic_support.dart';
-import '../../../core/services/navigation_recorder.dart';
 import 'navigation_diagnostics_screen.dart';
 import '../../widgets/content_skeleton.dart';
+import '../../widgets/version_hold_label.dart';
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
@@ -37,140 +38,142 @@ class ProfileScreen extends ConsumerWidget {
 
     return PointerInterceptor(
       intercepting: kIsWeb,
-      child: Scaffold(
-        appBar: AppBar(title: Text(s.settings)),
-        body: ListView(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          children: [
-            // --- Account Section ---
-            _buildSectionHeader(s.account),
-            if (authState.maybeWhen(loading: () => true, orElse: () => false))
-              const ListTile(
-                leading: SkeletonBlock(width: 40, height: 40),
-                title: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: SkeletonBlock(width: 132, height: 14),
-                ),
-                subtitle: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: SkeletonBlock(width: 172, height: 11),
-                ),
-              )
-            else if (user != null)
-              ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.person)),
-                title: Text(user.fullName ?? user.email),
-                subtitle: Text(user.email),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => GoRouter.of(context).push('/profile/edit'),
-              )
-            else
-              ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.person_outline)),
-                title: Text(s.notAuthenticated),
-              ),
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: const SystemUiOverlayStyle(
+          systemNavigationBarColor: Colors.black,
+          systemNavigationBarIconBrightness: Brightness.light,
+          systemNavigationBarContrastEnforced: true,
+        ),
+        child: Scaffold(
+          appBar: AppBar(title: Text(s.settings)),
+          body: SafeArea(
+            top: false,
+            bottom: true,
+            child: ListView(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              children: [
+                // --- Account Section ---
+                _buildSectionHeader(s.account),
+                if (authState.maybeWhen(
+                  loading: () => true,
+                  orElse: () => false,
+                ))
+                  const ListTile(
+                    leading: SkeletonBlock(width: 40, height: 40),
+                    title: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: SkeletonBlock(width: 132, height: 14),
+                    ),
+                    subtitle: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: SkeletonBlock(width: 172, height: 11),
+                    ),
+                  )
+                else if (user != null)
+                  ListTile(
+                    leading: const CircleAvatar(child: Icon(Icons.person)),
+                    title: Text(user.fullName ?? user.email),
+                    subtitle: Text(user.email),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => GoRouter.of(context).push('/profile/edit'),
+                  )
+                else
+                  ListTile(
+                    leading: const CircleAvatar(
+                      child: Icon(Icons.person_outline),
+                    ),
+                    title: Text(s.notAuthenticated),
+                  ),
 
-            const Divider(),
-
-            // --- Appearance Section ---
-            _buildSectionHeader(s.appearance),
-            ListTile(
-              leading: const Icon(Icons.palette_outlined),
-              title: Text(s.theme),
-              subtitle: Text(_themeModeName(settings.themeMode, s)),
-              onTap: () => _showThemePicker(context, ref, s),
-            ),
-
-            const Divider(),
-
-            // --- Language Section ---
-            _buildSectionHeader(s.language),
-            ListTile(
-              leading: const Icon(Icons.language_outlined),
-              title: Text(s.language),
-              subtitle: Text(_languageName(settings.locale?.languageCode, s)),
-              onTap: () => _showLanguagePicker(context, ref, s),
-            ),
-
-            const Divider(),
-
-            ListTile(
-              leading: const Icon(Icons.navigation_outlined),
-              title: Text(s.navigationSettings),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const NavigationSettingsPage(),
-                ),
-              ),
-            ),
-            const Divider(),
-
-            if (navigationDiagnosticsEnabled)
-              ListTile(
-                leading: const Icon(Icons.monitor_heart_outlined),
-                title: Text(
-                  Localizations.localeOf(context).languageCode == 'ru'
-                      ? 'Диагностика'
-                      : 'Diagnostics',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const NavigationDiagnosticsScreen(),
+                ListTile(
+                  leading: const Icon(Icons.navigation_outlined),
+                  title: Text(s.navigationSettings),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const NavigationSettingsPage(),
+                    ),
                   ),
                 ),
-              ),
 
-            // --- Information Section ---
-            _buildSectionHeader(s.info),
-            ListTile(
-              leading: const Icon(Icons.privacy_tip_outlined),
-              title: Text(s.privacyPolicy),
-              onTap: () => _launchUrl('https://parktrack.app/privacy'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline),
-              title: Text(s.dataErasure),
-              onTap: () => _launchUrl('https://parktrack.app/data-erasure'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.code_outlined),
-              title: Text(s.github),
-              onTap: () => _launchUrl('https://github.com/ParkTrack-Project'),
-            ),
+                const Divider(),
 
-            const SizedBox(height: 32),
-
-            if (user != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: OutlinedButton.icon(
-                  onPressed: () => _showLogoutDialog(context, ref, s),
-                  icon: const Icon(Icons.logout, color: Colors.red),
-                  label: Text(
-                    s.logout,
-                    style: const TextStyle(color: Colors.red),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: Colors.red),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
+                // --- Appearance Section ---
+                _buildSectionHeader(s.appearance),
+                ListTile(
+                  leading: const Icon(Icons.palette_outlined),
+                  title: Text(s.theme),
+                  subtitle: Text(_themeModeName(settings.themeMode, s)),
+                  onTap: () => _showThemePicker(context, ref, s),
                 ),
-              ),
 
-            const SizedBox(height: 24),
-            appVersion.maybeWhen(
-              data: (version) => Center(
-                child: Text(
-                  version.label,
-                  style: TextStyle(color: Colors.grey.shade500, fontSize: 12),
+                const Divider(),
+
+                // --- Language Section ---
+                _buildSectionHeader(s.language),
+                ListTile(
+                  leading: const Icon(Icons.language_outlined),
+                  title: Text(s.language),
+                  subtitle: Text(
+                    _languageName(settings.locale?.languageCode, s),
+                  ),
+                  onTap: () => _showLanguagePicker(context, ref, s),
                 ),
-              ),
-              orElse: () => const SizedBox.shrink(),
+
+                // --- Information Section ---
+                _buildSectionHeader(s.info),
+                ListTile(
+                  leading: const Icon(Icons.privacy_tip_outlined),
+                  title: Text(s.privacyPolicy),
+                  onTap: () => _launchUrl('https://parktrack.app/privacy'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.delete_outline),
+                  title: Text(s.dataErasure),
+                  onTap: () => _launchUrl('https://parktrack.app/data-erasure'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.code_outlined),
+                  title: Text(s.github),
+                  onTap: () =>
+                      _launchUrl('https://github.com/ParkTrack-Project'),
+                ),
+
+                const SizedBox(height: 32),
+
+                if (user != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: OutlinedButton.icon(
+                      onPressed: () => _showLogoutDialog(context, ref, s),
+                      icon: const Icon(Icons.logout, color: Colors.red),
+                      label: Text(
+                        s.logout,
+                        style: const TextStyle(color: Colors.red),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: Colors.red),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                    ),
+                  ),
+
+                const SizedBox(height: 24),
+                appVersion.maybeWhen(
+                  data: (version) => VersionHoldLabel(
+                    label: version.label,
+                    onActivated: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const NavigationDiagnosticsScreen(),
+                      ),
+                    ),
+                  ),
+                  orElse: () => const SizedBox.shrink(),
+                ),
+                const SizedBox(height: 16),
+              ],
             ),
-            const SizedBox(height: 16),
-          ],
+          ),
         ),
       ),
     );

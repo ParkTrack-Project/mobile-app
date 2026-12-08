@@ -99,9 +99,9 @@ void main() {
             isMocked: row['mocked'] == true,
           );
           input.add((
+            source: row['source'] as String,
             position: fix,
-            network: row['source'] == 'android-network',
-            gps: row['source'] == 'android-gps',
+            available: true,
           ));
           await tester.pump();
         } else if (event == 'route' &&

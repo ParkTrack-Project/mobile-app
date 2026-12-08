@@ -10,10 +10,6 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'diagnostic_storage.dart';
 import 'navigation_trace.dart';
 
-const navigationDiagnosticsEnabled = bool.fromEnvironment(
-  'NAVIGATION_DIAGNOSTICS',
-);
-
 typedef SavedTrip = ({String id, int bytes, bool complete});
 
 class NavigationRecorder extends ChangeNotifier {

@@ -18,6 +18,7 @@ class NavigationData {
   final List<Point> route;
   final double remainingMeters;
   final double confirmedProgressMeters;
+  final double sessionTravelledMeters;
   final int remainingSeconds;
   final double speedKmh;
   final NavigationMovement movement;
@@ -44,6 +45,7 @@ class NavigationData {
     required this.route,
     required this.remainingMeters,
     this.confirmedProgressMeters = 0,
+    this.sessionTravelledMeters = 0,
     required this.remainingSeconds,
     required this.speedKmh,
     this.movement = const NavigationMovement(),
@@ -139,6 +141,13 @@ class NavigationData {
   }
 }
 
+double navigationSessionProgress(NavigationData nav) {
+  final total = nav.sessionTravelledMeters + nav.remainingMeters;
+  return total <= 0
+      ? 0
+      : (nav.sessionTravelledMeters / total).clamp(0, 1).toDouble();
+}
+
 class NavigationNotifier extends Notifier<NavigationData?> {
   static const _snapEnterMeters = 30.0;
   static const _snapExitMeters = 40.0;
@@ -156,6 +165,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   DateTime? _deviationSince;
   double _totalSeconds = 0;
   double _totalMeters = 0;
+  double _sessionTravelledMeters = 0;
+  double _routeProgressAccounted = 0;
   List<Point> _route = [];
   PreparedRoute? _preparedRoute;
   PreparedRoute? _departureApproach;
@@ -179,6 +190,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   String? _lastMovementSource;
   DateTime _now() => ref.read(navigationClockProvider)();
   double? _course;
+  double? _pendingRerouteAzimuth;
   Point? _lastPosition;
   DateTime? _lastFixAt;
   double _speedKmh = 0;
@@ -242,6 +254,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _locationUncertain = false;
     _positionAccuracy = initialAccuracy;
     _confirmedMatch = null;
+    _sessionTravelledMeters = 0;
+    _routeProgressAccounted = 0;
     _rerouteFailed = false;
     _retryAfter = null;
     _lastRerouteOrigin = null;
@@ -317,7 +331,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     bool? firstUTurnRight,
     required List<double> maneuverPositions,
     Point? requestedOrigin,
+    String change = 'start',
   }) {
+    if (change != 'start') _accountConfirmedProgress();
     _firstUTurnIndex = firstUTurnIndex;
     _firstUTurnRight = firstUTurnRight;
     _maneuverPositions = maneuverPositions;
@@ -331,6 +347,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _route = prepared.points;
     _preparedRoute = prepared;
     _confirmedMatch = null;
+    _routeProgressAccounted = 0;
     _routeMatcher = NavigationRouteMatcher();
     _routeObservation = null;
     _deviationSince = null;
@@ -347,6 +364,18 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _cursorForecast = null;
     _cursorFixId = null;
     _movementEstimator.routeChanged();
+  }
+
+  void _accountConfirmedProgress() {
+    final prepared = _preparedRoute;
+    final match = _confirmedMatch;
+    if (prepared == null || match == null || !prepared.isValid) return;
+    final progress = prepared
+        .progressAt(match)
+        .clamp(0, prepared.totalDistance);
+    if (progress <= _routeProgressAccounted) return;
+    _sessionTravelledMeters += progress - _routeProgressAccounted;
+    _routeProgressAccounted = progress.toDouble();
   }
 
   void setRouteMetadata(
@@ -558,6 +587,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (_snapped && freshObservation) {
       _confirmedMatch = match;
       _routeMatcher.confirm(match, point, _lastFixAt, _positionAccuracy);
+      _accountConfirmedProgress();
     }
     final offRoute =
         !approaching &&
@@ -618,6 +648,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           ? 0
           : prepared.totalDistance -
                 prepared.remainingDistance(_confirmedMatch!),
+      sessionTravelledMeters: _sessionTravelledMeters,
       remainingSeconds: (_totalSeconds * fraction).round(),
       speedKmh: _speedKmh,
       speedAvailable: _movement.speedMps != null,
@@ -648,7 +679,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final destination = _destination;
     if (destination == null) return;
     _lastRerouteOrigin = from;
-    final requestCourse = _movement.heading;
+    final requestCourse = _movement.stationary
+        ? null
+        : _movement.heading ?? _course;
     _recalculating = true;
     _rerouteFailed = false;
     try {
@@ -664,6 +697,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           'ageMs=${fix == null ? null : _now().difference(fix).inMilliseconds}',
         );
       }
+      _pendingRerouteAzimuth = requestCourse;
       final route = await requestRoute(
         from,
         destination,
@@ -685,6 +719,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         firstUTurnRight: route.firstUTurnRight,
         maneuverPositions: route.maneuverPositions,
         requestedOrigin: route.requestedOrigin ?? from,
+        change: 'reroute',
       );
       _unjoinedReroute = (origin: from, course: requestCourse);
       if (kIsWeb) {
@@ -710,6 +745,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         }
       }
     } finally {
+      _pendingRerouteAzimuth = null;
       if (generation == _navigationGeneration) {
         _retryAfter = _now().add(const Duration(seconds: 5));
         _recalculating = false;
@@ -720,6 +756,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
 
   @protected
   Future<YandexRoute?> requestRoute(Point from, Point to) async {
+    final initialAzimuth = _pendingRerouteAzimuth;
     if (kIsWeb) {
       final cancellation = YandexWebRouteCancellation();
       _webRouteCancellation = cancellation;
@@ -729,6 +766,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           fromLongitude: from.longitude,
           toLatitude: to.latitude,
           toLongitude: to.longitude,
+          heading: initialAzimuth,
           cancellation: cancellation,
         ).timeout(
           const Duration(seconds: 15),
@@ -748,7 +786,10 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         RequestPoint(point: from, requestPointType: RequestPointType.wayPoint),
         RequestPoint(point: to, requestPointType: RequestPointType.wayPoint),
       ],
-      drivingOptions: const DrivingOptions(routesCount: 1),
+      drivingOptions: DrivingOptions(
+        routesCount: 1,
+        initialAzimuth: initialAzimuth,
+      ),
     );
     _drivingSession = request.session;
     try {
@@ -775,3 +816,6 @@ final navigationProvider =
 final navigationClockProvider = Provider<DateTime Function()>(
   (ref) => DateTime.now,
 );
+
+final navigationRerouteRequestProvider =
+    Provider<Future<YandexRoute?> Function(Point, Point)?>((ref) => null);

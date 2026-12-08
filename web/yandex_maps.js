@@ -147,7 +147,7 @@
     };
   }
 
-  async function routeViaOsrm(fLat, fLon, tLat, tLon, signal) {
+  async function routeViaOsrm(fLat, fLon, tLat, tLon, signal, multiple = false, heading = null) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), osrmRouteTimeoutMs);
     const abort = () => controller.abort();
@@ -157,9 +157,13 @@
       const coordinates =
         `${encodeURIComponent(fLon)},${encodeURIComponent(fLat)};` +
         `${encodeURIComponent(tLon)},${encodeURIComponent(tLat)}`;
+      const bearing = Number.isFinite(heading)
+        ? `&bearings=${Math.round(((heading % 360) + 360) % 360)},45;`
+        : '';
       const response = await fetch(
         `https://router.project-osrm.org/route/v1/driving/${coordinates}` +
-          '?overview=full&geometries=geojson&steps=true',
+          '?overview=full&geometries=geojson&steps=true' + bearing +
+          (multiple ? '&alternatives=3' : ''),
         { signal: controller.signal }
       );
       let payload;
@@ -2293,7 +2297,7 @@
         entries.delete(id);
       }
     },
-    async route(fLat, fLon, tLat, tLon, signal) {
+    async route(fLat, fLon, tLat, tLon, signal, multiple = false, heading = null) {
       if (!lngLatPoint([fLon, fLat]) || !lngLatPoint([tLon, tLat])) {
         return JSON.stringify({ error: 'invalid_route_coordinates' });
       }
@@ -2342,7 +2346,9 @@
         }
       }
       try {
-        return JSON.stringify(await routeViaOsrm(fLat, fLon, tLat, tLon, signal));
+        return JSON.stringify(await routeViaOsrm(
+          fLat, fLon, tLat, tLon, signal, multiple, heading,
+        ));
       } catch (error) {
         if (signal?.aborted) return '{}';
         const category = error.name === 'AbortError' ? 'routing_timeout'
