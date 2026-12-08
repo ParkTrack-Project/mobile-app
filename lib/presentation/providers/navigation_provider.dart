@@ -933,11 +933,12 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       speedMps: _movement.speedMps,
       reliableMatch:
           _lastFixAt != null &&
+          !_locationUncertain &&
+          !_recalculating &&
           _positionAccuracy <= LocationAccuracyPolicy.navigationPreferred &&
           _snapped &&
           !observation.pendingRematch,
-      applicable:
-          !approaching && !_locationUncertain && !offRoute && !_recalculating,
+      applicable: !approaching && !offRoute,
       trace: trace == null
           ? null
           : (data) => trace('turnSignal', {

@@ -5,7 +5,8 @@ no earlier accessible turn on the same side and the next eligible maneuver is
 less than 50 m away along the route or less than 8 s away at the current reliable
 speed. Zero or unavailable speed uses the distance threshold. The signal stays
 active until the maneuver is passed, the route changes, or guidance determines
-that the maneuver is no longer applicable.
+that the maneuver is no longer applicable. During temporary location loss an
+active signal keeps blinking and new signals wait for a reliable route match.
 
 The renderer uses 333 ms phases. Startup retains control of the lamps during its
 animation. After startup, amber alternates with darkness on the signaling side
