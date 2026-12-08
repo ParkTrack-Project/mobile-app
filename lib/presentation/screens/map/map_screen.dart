@@ -301,6 +301,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Ticker? _navigationCameraTicker;
   Duration _lastCameraFrame = Duration.zero;
   NavigationCameraPose? _displayedNavigationCamera;
+  final _cameraTraceClock = Stopwatch()..start();
+  NavigationCameraPose? _reportedCameraTarget;
+  int _lastCameraTraceMs = -500;
   bool _navigationVisualSuspended = false;
   NavigationPose? _navigationPose;
   Point? get _navigationMarkerPoint => _navigationPose?.point;
@@ -1204,6 +1207,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
       zoom: zoom,
       tilt: tilt,
     );
+    final desired = NavigationCameraPose(
+      center: frame.center,
+      bearing: heading,
+      zoom: frame.zoom,
+      tilt: tilt,
+    );
+    _traceNavigationCamera(nav, desired, viewport, margins, recenter: recenter);
     Future<bool>? nativeMove;
     if (kIsWeb) {
       final departureDistance = nav.distanceToRouteStart;
@@ -1227,12 +1237,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
         durationSeconds: seconds,
       );
     } else {
-      final desired = NavigationCameraPose(
-        center: frame.center,
-        bearing: heading,
-        zoom: frame.zoom,
-        tilt: tilt,
-      );
       final current =
           _displayedNavigationCamera ??
           NavigationCameraPose(
@@ -1249,6 +1253,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           _navigationMarkerAnimation?.isAnimating != true &&
           _navigationHeadingAnimation?.isAnimating != true) {
         _navigationCameraTicker?.stop();
+        _traceNavigationCameraEnd('completed');
         return null;
       }
       _displayedNavigationCamera = recenter ? null : next;
@@ -1273,6 +1278,90 @@ class _MapScreenState extends ConsumerState<MapScreen>
       );
     }
     return nativeMove;
+  }
+
+  void _traceNavigationCamera(
+    NavigationData nav,
+    NavigationCameraPose target,
+    Size viewport,
+    EdgeInsets margins, {
+    required bool recenter,
+  }) {
+    final trace = NavigationTrace.sink;
+    final now = _cameraTraceClock.elapsedMilliseconds;
+    if (trace == null || (!recenter && now - _lastCameraTraceMs < 500)) return;
+    _lastCameraTraceMs = now;
+    final before = _reportedCameraTarget;
+    _reportedCameraTarget = target;
+    final usable = Rect.fromLTRB(
+      margins.left,
+      margins.top,
+      viewport.width - margins.right,
+      viewport.height - margins.bottom,
+    );
+    final route = nav.preparedRoute;
+    final match = nav.routeMatch;
+    final turn = nav.nextTurn;
+    trace('camera_presentation', {
+      'phase': before == null
+          ? 'started'
+          : recenter
+          ? 'retargeted'
+          : 'sampled',
+      'reason': recenter
+          ? 'follow_recenter'
+          : turn == null
+          ? 'follow_position'
+          : 'maneuver_framing',
+      'currentLatitude': _lastCameraTarget?.latitude,
+      'currentLongitude': _lastCameraTarget?.longitude,
+      'currentBearing': _currentAzimuth,
+      'currentZoom': _currentZoom,
+      'currentTilt': _currentTilt,
+      'targetLatitude': target.center.latitude,
+      'targetLongitude': target.center.longitude,
+      'targetBearing': target.bearing,
+      'targetZoom': target.zoom,
+      'targetTilt': target.tilt,
+      'viewport': [usable.left, usable.top, usable.right, usable.bottom],
+      'maneuverIndex': route == null || match == null
+          ? null
+          : route.firstUpcomingManeuverIndex(match),
+      'maneuverMeters': turn?.distanceMeters,
+    }, false);
+    final controller = _mapController;
+    if (!kIsWeb &&
+        controller != null &&
+        route != null &&
+        match != null &&
+        turn != null &&
+        turn.distanceMeters <= 135) {
+      final junction = route.matchAtProgress(
+        route.progressAt(match) + turn.distanceMeters,
+        hintSegment: match.segment,
+      );
+      final scale = MediaQuery.devicePixelRatioOf(context);
+      unawaited(
+        controller.getScreenPoint(junction.projectedPoint).then<void>((point) {
+          if (point == null || !mounted || NavigationTrace.sink != trace)
+            return;
+          final x = point.x / scale;
+          final y = point.y / scale;
+          trace('maneuver_projection', {
+            'segment': junction.segment,
+            'x': x,
+            'y': y,
+            'insideUsableViewport': usable.contains(Offset(x, y)),
+          }, false);
+        }, onError: (Object _, StackTrace _) {}),
+      );
+    }
+  }
+
+  void _traceNavigationCameraEnd(String reason) {
+    if (_reportedCameraTarget == null) return;
+    _reportedCameraTarget = null;
+    NavigationTrace.sink?.call('camera_presentation', {'phase': reason}, false);
   }
 
   void _startNavigationCameraTicker() {
@@ -1328,6 +1417,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _navigationCameraTransition?.cancel();
     _navigationCameraTicker?.stop();
     _displayedNavigationCamera = null;
+    _traceNavigationCameraEnd('gesture_cancelled');
     if (_navigationFollowing) {
       setState(() => _navigationFollowing = false);
     }

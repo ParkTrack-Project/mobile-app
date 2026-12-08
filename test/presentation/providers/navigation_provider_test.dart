@@ -237,6 +237,7 @@ void main() {
   });
 
   test('only repeated fresh destination fixes complete navigation', () async {
+    await start(initialPosition: const Point(latitude: 0, longitude: 0.00985));
     Future<void> atDestination(Duration gap, {double accuracy = 5}) async {
       timestamp = timestamp.add(gap);
       location.positions.add(

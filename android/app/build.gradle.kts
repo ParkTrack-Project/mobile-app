@@ -25,6 +25,9 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "com.parktrack.mobile"
+    buildFeatures {
+        resValues = true
+    }
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "30.0.14904198"
     compileOptions {
