@@ -68,10 +68,22 @@ void main() {
     final epoch = DateTime.utc(2025);
     DateTime clock() => epoch.add(Duration(microseconds: timeUs));
     final input = StreamController<LocationInput>();
+    final initialState = rows
+        .where((row) => row['event'] == 'location_state')
+        .firstOrNull;
+    final initialLocation = initialState?['location'];
+    final initialAccepted = initialLocation is Map
+        ? _snapshotPosition(initialLocation['accepted'])
+        : null;
+    final initialAcceptedSource = initialLocation is Map
+        ? _snapshotSource(initialLocation['accepted'])
+        : null;
     final service = PreferredLocationService(
       preferAndroidNetwork: manifest['platform'] == 'android',
       locationInput: input.stream,
       clock: clock,
+      initialAcceptedPosition: initialAccepted,
+      initialAcceptedSource: initialAcceptedSource,
     );
     Completer<YandexRoute?>? pendingReroute;
     void returnReroute(YandexRoute? route, {AppFailure? failure}) {
@@ -418,6 +430,32 @@ Point? _point(Object? value) => switch (value) {
   ),
   _ => null,
 };
+
+Position? _snapshotPosition(Object? value) {
+  if (value is! Map) return null;
+  final latitude = value['latitude'];
+  final longitude = value['longitude'];
+  final timestamp = value['timestampMs'];
+  if (latitude is! num || longitude is! num || timestamp is! num) return null;
+  return Position(
+    latitude: latitude.toDouble(),
+    longitude: longitude.toDouble(),
+    timestamp: DateTime.fromMillisecondsSinceEpoch(timestamp.toInt()),
+    accuracy: (value['accuracy'] as num?)?.toDouble() ?? 0,
+    altitude: 0,
+    altitudeAccuracy: 0,
+    heading: (value['heading'] as num?)?.toDouble() ?? 0,
+    headingAccuracy: 0,
+    speed: (value['speed'] as num?)?.toDouble() ?? 0,
+    speedAccuracy: 0,
+    isMocked: false,
+  );
+}
+
+String? _snapshotSource(Object? value) =>
+    value is Map && value['source'] is String
+    ? value['source'] as String
+    : null;
 
 double _number(Map<String, dynamic> row, String name, [double? fallback]) =>
     (row[name] as num?)?.toDouble() ?? fallback ?? double.nan;

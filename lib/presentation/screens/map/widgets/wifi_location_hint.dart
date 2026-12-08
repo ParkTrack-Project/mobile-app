@@ -74,7 +74,51 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
 
   void _update() {
     final warning = _evaluate();
-    if (warning != _warning) setState(() => _warning = warning);
+    if (warning != _warning) {
+      final previous = _warning;
+      setState(() => _warning = warning);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || NavigationTrace.sink == null) return;
+        final strings = ref.read(l10nProvider);
+        String text(LocationWarning value) => switch (value) {
+          LocationWarning.wifiDisabled => strings.wifiLocationHint,
+          LocationWarning.lowAccuracy ||
+          LocationWarning.networkDegraded => strings.preciseLocationRecommended,
+          LocationWarning.locationLost => strings.degradedPosition,
+          LocationWarning.suspicious => strings.unreliablePosition,
+          LocationWarning.permissionDenied => strings.locationPermissionDenied,
+          LocationWarning.servicesDisabled => strings.locationServicesDisabled,
+        };
+        if (previous != null) {
+          NavigationTrace.sink?.call('user_message', {
+            'id': 'location_warning.${previous.name}',
+            'phase': 'dismissed',
+            'text': text(previous),
+            'type': 'banner',
+            'severity': previous == LocationWarning.suspicious
+                ? 'warning'
+                : 'info',
+            'automatic': true,
+          }, false);
+        }
+        if (warning != null) {
+          NavigationTrace.sink?.call('user_message', {
+            'id': 'location_warning.${warning.name}',
+            'phase': 'shown',
+            'text': text(warning),
+            'type': 'banner',
+            'severity': warning == LocationWarning.suspicious
+                ? 'warning'
+                : 'info',
+            'trigger': 'location_warning_policy',
+            'automatic': true,
+            'actions': [
+              if (warning == LocationWarning.wifiDisabled) 'settings',
+            ],
+          }, false);
+        }
+      });
+    }
   }
 
   @override
@@ -205,6 +249,12 @@ class _WifiLocationHintState extends ConsumerState<WifiLocationHint>
             IconButton(
               onPressed: () {
                 _policy.dismiss(warning, DateTime.now());
+                NavigationTrace.sink?.call('interaction', {
+                  'id': 'warning_dismissed',
+                  'screen': 'map',
+                  'action': 'dismiss_warning',
+                  'value': warning.name,
+                }, false);
                 _update();
               },
               tooltip: MaterialLocalizations.of(context).closeButtonTooltip,

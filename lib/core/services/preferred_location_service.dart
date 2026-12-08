@@ -187,6 +187,8 @@ class PreferredLocationService {
     bool? preferAndroidNetwork,
     Stream<LocationInput>? locationInput,
     DateTime Function()? clock,
+    Position? initialAcceptedPosition,
+    String? initialAcceptedSource,
     this.networkFallbackDelay = const Duration(seconds: 5),
     this.networkTimeout = const Duration(seconds: 5),
     this.fallbackTimeout = const Duration(seconds: 5),
@@ -203,7 +205,13 @@ class PreferredLocationService {
            ),
        _preferAndroidNetwork =
            preferAndroidNetwork ??
-           (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+           (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (initialAcceptedPosition != null) {
+      _accepted = initialAcceptedPosition;
+      _sources[initialAcceptedPosition] =
+          initialAcceptedSource ?? 'initial-reference';
+    }
+  }
 
   static const networkPriorityWindow = Duration(milliseconds: 850);
   static const _networkEvidenceAge = Duration(milliseconds: 2500);
@@ -231,6 +239,11 @@ class PreferredLocationService {
   final _fallbackHistory = Queue<Position>();
   final _sources = Expando<String>();
   final _lastMeasuredBySource = <String, DateTime>{};
+  Position? _recoveryCandidate;
+  DateTime? _recoveryStartedAt;
+  int _recoveryCount = 0;
+  bool _recoveryHasIndependentNetwork = false;
+  int _recoveryRevision = 0;
   DateTime? _lastPersisted;
   DateTime? _lastNetworkPersisted;
   bool? _networkProviderAvailable;
@@ -238,6 +251,7 @@ class PreferredLocationService {
 
   ValueListenable<LocationReliability> get reliability => _reliability;
   bool? get networkProviderAvailable => _networkProviderAvailable;
+  int get recoveryRevision => _recoveryRevision;
 
   String get acceptedSource =>
       _accepted == null ? 'none' : sourceOf(_accepted!);
@@ -253,6 +267,47 @@ class PreferredLocationService {
   }
 
   bool isAccepted(Position position) => identical(_accepted, position);
+
+  Map<String, Object?> diagnosticState() {
+    final accepted = _accepted;
+    Map<String, Object?> describe(Position? position) => position == null
+        ? <String, Object?>{}
+        : {
+            'source': sourceOf(position),
+            'timestampMs': position.timestamp.millisecondsSinceEpoch,
+            'latitude': position.latitude,
+            'longitude': position.longitude,
+            'accuracy': position.accuracy,
+            'speed': position.speed,
+            'heading': position.heading,
+            'reliability': _reliability.value.name,
+          };
+    return {
+      'accepted': describe(accepted),
+      'network': describe(_lastNetwork),
+      'lastMeasuredBySource': {
+        for (final entry in _lastMeasuredBySource.entries)
+          entry.key: entry.value.millisecondsSinceEpoch,
+      },
+      'fallbackHistory': [
+        for (final position in _fallbackHistory) describe(position),
+      ],
+      'providerAvailable': _networkProviderAvailable,
+      'recovery': {
+        'revision': _recoveryRevision,
+        'candidate': describe(_recoveryCandidate),
+        'candidateCount': _recoveryCount,
+        'startedAtMs': _recoveryStartedAt?.millisecondsSinceEpoch,
+        'hasIndependentNetwork': _recoveryHasIndependentNetwork,
+      },
+      'arbitration': {
+        'preferAndroidNetwork': _preferAndroidNetwork,
+        'networkPriorityMs': networkPriorityWindow.inMilliseconds,
+        'networkEvidenceAgeMs': _networkEvidenceAge.inMilliseconds,
+        'networkComparisonWindowMs': _networkComparisonWindow.inMilliseconds,
+      },
+    };
+  }
 
   Future<Position> acquirePosition({
     required double maximumAccuracy,
@@ -702,6 +757,43 @@ class PreferredLocationService {
         previous == null || position.timestamp.isAfter(previous.timestamp);
     final age = now.difference(position.timestamp);
     var networkCorroborated = false;
+    var recoveredReference = false;
+
+    bool recoverableDisplacement() {
+      if (previous == null || !advances || _plausible(previous, position)) {
+        return false;
+      }
+      final candidate = _recoveryCandidate;
+      final closeToCandidate =
+          candidate != null &&
+          now.difference(_recoveryStartedAt ?? now) <=
+              const Duration(seconds: 8) &&
+          _consistentRecoveryCandidate(candidate, position);
+      if (closeToCandidate) {
+        _recoveryCount++;
+      } else {
+        _recoveryCandidate = position;
+        _recoveryStartedAt = now;
+        _recoveryCount = 1;
+        _recoveryHasIndependentNetwork = false;
+      }
+      if (network) _recoveryHasIndependentNetwork = true;
+      final required = _recoveryHasIndependentNetwork ? 2 : 3;
+      trace?.call('location_recovery', {
+        'source': source,
+        'candidateCount': _recoveryCount,
+        'requiredCount': required,
+        'hasIndependentNetwork': _recoveryHasIndependentNetwork,
+        'durationMs': _recoveryStartedAt == null
+            ? 0
+            : now.difference(_recoveryStartedAt!).inMilliseconds,
+        'reason': closeToCandidate
+            ? 'consistent_candidate_repeated'
+            : 'candidate_started',
+      }, false);
+      return _recoveryCount >= required;
+    }
+
     if (_preferAndroidNetwork && network) {
       if (_networkProviderAvailable == false) {
         return decide('network_provider_unavailable');
@@ -725,7 +817,10 @@ class PreferredLocationService {
                 const Duration(seconds: 9) &&
             _consistentWithNetwork(conflict, position);
         _conflictingNetwork = precise ? position : null;
-        if (!networkCorroborated) return decide('network_conflict_unconfirmed');
+        if (!networkCorroborated && !recoverableDisplacement()) {
+          return decide('network_conflict_unconfirmed');
+        }
+        recoveredReference = !networkCorroborated;
         _reliability.value = LocationReliability.suspicious;
       } else {
         _conflictingNetwork = null;
@@ -768,10 +863,19 @@ class PreferredLocationService {
     if (!advances) return decide('older_than_accepted');
     if (previous != null &&
         !networkCorroborated &&
+        !_plausible(previous, position) &&
+        !recoveredReference) {
+      recoveredReference = recoverableDisplacement();
+      if (!recoveredReference) {
+        if (!network) _reliability.value = LocationReliability.suspicious;
+        _debugLog('rejected source=${network ? 'network' : 'platform'} jump');
+        return decide('implausible_displacement');
+      }
+    }
+    if (previous != null &&
+        !LocationAccuracyPolicy.isRecent(previous, now) &&
         !_plausible(previous, position)) {
-      if (!network) _reliability.value = LocationReliability.suspicious;
-      _debugLog('rejected source=${network ? 'network' : 'platform'} jump');
-      return decide('implausible_displacement');
+      recoveredReference = true;
     }
     if (!network &&
         trusted != null &&
@@ -783,10 +887,35 @@ class PreferredLocationService {
     if (network) _lastNetwork = position;
     _accepted = position;
     _sources[position] = source;
+    if (recoveredReference) {
+      _recoveryCandidate = null;
+      _recoveryStartedAt = null;
+      _recoveryCount = 0;
+      _recoveryHasIndependentNetwork = false;
+      _recoveryRevision++;
+    } else {
+      _recoveryCandidate = null;
+      _recoveryStartedAt = null;
+      _recoveryCount = 0;
+      _recoveryHasIndependentNetwork = false;
+    }
     _reliability.value = _preferAndroidNetwork && !network
         ? LocationReliability.networkUnavailable
         : LocationReliability.normal;
-    return decide('accepted', accepted: true);
+    return decide(
+      recoveredReference ? 'recovered_from_previous_reference' : 'accepted',
+      accepted: true,
+    );
+  }
+
+  bool _consistentRecoveryCandidate(Position a, Position b) {
+    final distance = Geolocator.distanceBetween(
+      a.latitude,
+      a.longitude,
+      b.latitude,
+      b.longitude,
+    );
+    return distance <= math.max(30, a.accuracy + b.accuracy + 20);
   }
 
   Position? _nearestFallback(DateTime time) {

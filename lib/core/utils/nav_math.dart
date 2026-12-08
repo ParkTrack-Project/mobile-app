@@ -6,6 +6,12 @@ import 'maneuver_silhouette.dart';
 
 const _kEarthRadius = 6371000.0;
 
+abstract final class NavigationRoutePolicy {
+  static const snapDistanceMeters = 10.0;
+  static const snapHysteresisMeters = 20.0;
+  static const rerouteDistanceMeters = 30.0;
+}
+
 enum TurnDirection {
   left,
   slightLeft,
@@ -349,10 +355,38 @@ class PreparedRoute {
         final angle = heading == null
             ? 0.0
             : _bearingDiff(bearingAt(candidate), heading).abs();
-        final alignment = min(angle, 180 - angle) / 90;
+        // A reliable heading must distinguish a return segment from the same
+        // road traversed in the opposite direction. Treating 178 degrees as
+        // a 2 degree match keeps completed U-turns on the incoming edge.
+        final alignment = angle / 90;
         return candidate.distanceFromRoute +
             distance * 0.12 +
             alignment * min(4.0, uncertainty / 2);
+      },
+    );
+  }
+
+  /// Matches a bounded forward window while respecting travel heading. This
+  /// is used around explicit U-turns where incoming and outgoing geometry can
+  /// overlap but be far apart in cumulative route distance.
+  RouteMatch matchProgressWindow(
+    Point point, {
+    required double startMeters,
+    required double endMeters,
+    required int hintSegment,
+    required double heading,
+  }) {
+    final first = matchAtProgress(startMeters, hintSegment: hintSegment);
+    final last = matchAtProgress(endMeters, hintSegment: first.segment);
+    return _matchRange(
+      point,
+      first.segment,
+      last.segment,
+      minimum: first.t,
+      maximum: last.t,
+      score: (candidate) {
+        final angle = (_bearingDiff(bearingAt(candidate), heading)).abs();
+        return candidate.distanceFromRoute + angle * .12;
       },
     );
   }

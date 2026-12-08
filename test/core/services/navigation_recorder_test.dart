@@ -89,4 +89,55 @@ void main() {
       '{"event":"frames","seq":0}\n',
     );
   });
+
+  test(
+    'records initial state, semantic actions, messages and bookmarks',
+    () async {
+      await recorder.start(
+        markerLights: false,
+        trafficLayer: true,
+        initialState: {
+          'location': {
+            'accepted': {'source': 'android-gps', 'accuracy': 4},
+          },
+          'navigation': null,
+          'warnings': null,
+        },
+      );
+      recorder.recordInteraction(
+        'route_requested',
+        operationId: 'route-1',
+        screen: 'map',
+        action: 'request_route_options',
+      );
+      recorder.recordMessage(
+        id: 'route_error',
+        phase: 'shown',
+        text: 'Route unavailable',
+        severity: 'error',
+      );
+      recorder.bookmark(note: 'stationary observation');
+      await recorder.stop();
+
+      final trip = (await recorder.savedTrips()).single;
+      final archive = ZipDecoder().decodeBytes(await recorder.archive(trip.id));
+      final manifest =
+          jsonDecode(utf8.decode(archive.findFile('manifest.json')!.content))
+              as Map<String, dynamic>;
+      final events = const LineSplitter()
+          .convert(utf8.decode(archive.findFile('events.jsonl')!.content))
+          .map((line) => jsonDecode(line) as Map<String, dynamic>)
+          .toList();
+      expect(manifest['schemaVersion'], 2);
+      expect(
+        events.map((event) => event['event']),
+        containsAll(<String>[
+          'location_state',
+          'interaction',
+          'user_message',
+          'diagnostic_bookmark',
+        ]),
+      );
+    },
+  );
 }

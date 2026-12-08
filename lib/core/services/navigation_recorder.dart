@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
@@ -40,6 +41,13 @@ class NavigationRecorder extends ChangeNotifier {
   int _bufferBytes = 0;
   int _bytes = 0;
   int _sequence = 0;
+  int _consistentRejectionStreak = 0;
+  bool _writingAnomaly = false;
+  double? _lastConfirmedMeters;
+  int? _lastNavigationAt;
+  double? _lastVisualLatitude;
+  double? _lastVisualLongitude;
+  int? _lastVisualAt;
   bool _busy = false;
   bool get busy => _busy;
   bool get recording => _timer != null;
@@ -90,6 +98,7 @@ class NavigationRecorder extends ChangeNotifier {
     required bool markerLights,
     required bool trafficLayer,
     bool? networkProviderAvailable,
+    Map<String, Object?>? initialState,
   }) async {
     if (_busy || recording) return;
     _busy = true;
@@ -107,6 +116,7 @@ class NavigationRecorder extends ChangeNotifier {
       final id = time.microsecondsSinceEpoch.toString();
       _manifest = {
         'version': 1,
+        'schemaVersion': 2,
         'startedAt': time.toUtc().toIso8601String(),
         'clockAnchorMs': time.millisecondsSinceEpoch,
         'timeUnit': 'microseconds',
@@ -140,6 +150,13 @@ class NavigationRecorder extends ChangeNotifier {
       _latestAccepted = null;
       _navigation = null;
       _acceptedAt = null;
+      _consistentRejectionStreak = 0;
+      _writingAnomaly = false;
+      _lastConfirmedMeters = null;
+      _lastNavigationAt = null;
+      _lastVisualLatitude = null;
+      _lastVisualLongitude = null;
+      _lastVisualAt = null;
       _clock
         ..reset()
         ..start();
@@ -149,6 +166,9 @@ class NavigationRecorder extends ChangeNotifier {
       });
       SchedulerBinding.instance.addTimingsCallback(_frames);
       NavigationTrace.sink = _record;
+      if (initialState != null) {
+        _record('location_state', initialState, false);
+      }
       if (networkProviderAvailable != null) {
         _record('provider', {
           'source': 'android-network',
@@ -200,10 +220,70 @@ class NavigationRecorder extends ChangeNotifier {
         _latestAccepted = _latestRaw;
         _acceptedAt = now;
         _acceptedTimes.add(now);
+        _consistentRejectionStreak = 0;
+      case 'location_decision' when fields['accepted'] != true:
+        final reason = fields['reason'];
+        if (reason == 'implausible_displacement' ||
+            reason == 'network_conflict_unconfirmed') {
+          _consistentRejectionStreak++;
+          if (_consistentRejectionStreak == 3) {
+            _anomaly(
+              'repeated_location_rejection',
+              'Three consecutive fresh measurements were rejected',
+              {'reason': reason, 'count': _consistentRejectionStreak},
+            );
+          }
+        } else {
+          _consistentRejectionStreak = 0;
+        }
       case 'provider' when source is String:
         _providers[source] = fields['available'] == true;
       case 'navigation':
         _navigation = fields;
+        final confirmed = fields['confirmedMeters'];
+        if (confirmed is num && _lastConfirmedMeters != null) {
+          final elapsedMs = _lastNavigationAt == null
+              ? 1000
+              : now - _lastNavigationAt!;
+          final allowed =
+              45 +
+              ((fields['speedKmh'] as num?)?.toDouble() ?? 0) /
+                  3.6 *
+                  (elapsedMs / 1000) *
+                  3;
+          if ((confirmed.toDouble() - _lastConfirmedMeters!).abs() > allowed) {
+            _anomaly(
+              'implausible_route_progress',
+              'Confirmed route progress changed faster than movement allows',
+              {
+                'previousMeters': _lastConfirmedMeters,
+                'currentMeters': confirmed,
+                'elapsedMs': elapsedMs,
+              },
+            );
+          }
+        }
+        _lastConfirmedMeters = confirmed is num ? confirmed.toDouble() : null;
+        _lastNavigationAt = now;
+        if (fields['offsetMeters'] is num &&
+            fields['snapped'] == true &&
+            (fields['offsetMeters'] as num) > 20) {
+          _anomaly(
+            'snapping_threshold_violation',
+            'Marker remained snapped beyond the configured hysteresis',
+            {'offsetMeters': fields['offsetMeters']},
+          );
+        }
+      case 'route'
+          when fields['operation'] == 'reroute' &&
+              fields['status'] == 'requested' &&
+              fields['offsetMeters'] is num &&
+              (fields['offsetMeters'] as num) > 60:
+        _anomaly(
+          'delayed_reroute_trigger',
+          'Reroute was requested after a large accumulated deviation',
+          {'offsetMeters': fields['offsetMeters']},
+        );
       case 'visual':
         if (fields['skippedSamples'] case final int count when count > 0) {
           _dropped.update(
@@ -212,6 +292,30 @@ class NavigationRecorder extends ChangeNotifier {
             ifAbsent: () => count,
           );
         }
+        final latitude = fields['latitude'];
+        final longitude = fields['longitude'];
+        if (latitude is num &&
+            longitude is num &&
+            _lastVisualLatitude != null &&
+            _lastVisualLongitude != null) {
+          final elapsedMs = _lastVisualAt == null ? 1000 : now - _lastVisualAt!;
+          final moved = _approxDistance(
+            _lastVisualLatitude!,
+            _lastVisualLongitude!,
+            latitude.toDouble(),
+            longitude.toDouble(),
+          );
+          if (elapsedMs <= 1000 && moved > 35) {
+            _anomaly(
+              'visual_position_jump',
+              'Visual position moved farther than a normal fix supports',
+              {'distanceMeters': moved, 'elapsedMs': elapsedMs},
+            );
+          }
+        }
+        _lastVisualLatitude = latitude is num ? latitude.toDouble() : null;
+        _lastVisualLongitude = longitude is num ? longitude.toDouble() : null;
+        _lastVisualAt = now;
     }
     final sampleKey = '$event/${source ?? ''}';
     if (sampled && now - (_sampleTimes[sampleKey] ?? -250000) < 250000) {
@@ -242,6 +346,89 @@ class NavigationRecorder extends ChangeNotifier {
     _bytes += bytes;
     _bufferBytes += bytes;
     if (_bufferBytes > 64 * 1024) unawaited(_flush());
+  }
+
+  void _anomaly(String kind, String reason, Map<String, Object?> supporting) {
+    if (_writingAnomaly || !recording) return;
+    _writingAnomaly = true;
+    try {
+      _record('anomaly', {
+        'kind': kind,
+        'severity': 'warning',
+        'reason': reason,
+        'supporting': supporting,
+      }, false);
+    } finally {
+      _writingAnomaly = false;
+    }
+  }
+
+  double _approxDistance(double aLat, double aLon, double bLat, double bLon) {
+    final latitude = (aLat + bLat) * 0.5 * 0.017453292519943295;
+    final north = (bLat - aLat) * 111195;
+    final east = (bLon - aLon) * 111195 * math.cos(latitude);
+    return math.sqrt(north * north + east * east);
+  }
+
+  void recordInteraction(
+    String id, {
+    String? operationId,
+    String? screen,
+    String? action,
+    Object? value,
+    String? result,
+  }) {
+    _record('interaction', {
+      'id': id,
+      'operationId': operationId,
+      'screen': screen,
+      'action': action,
+      'value': value,
+      'result': result,
+    }, false);
+  }
+
+  void recordMessage({
+    required String id,
+    required String phase,
+    required String text,
+    String type = 'banner',
+    String severity = 'info',
+    String? trigger,
+    String? errorCategory,
+    String? operationId,
+    bool automatic = false,
+    List<String> actions = const [],
+    String? selectedAction,
+  }) {
+    _record('user_message', {
+      'id': id,
+      'phase': phase,
+      'text': text,
+      'type': type,
+      'severity': severity,
+      'trigger': trigger,
+      'errorCategory': errorCategory,
+      'operationId': operationId,
+      'automatic': automatic,
+      'actions': actions,
+      'selectedAction': selectedAction,
+    }, false);
+  }
+
+  void bookmark({String? note}) {
+    if (!recording) return;
+    final position = _latestAccepted ?? _latestRaw;
+    _record('diagnostic_bookmark', {
+      'note': note,
+      'latitude': position?['latitude'],
+      'longitude': position?['longitude'],
+      'source': position?['source'],
+      'navigationState': _navigation?['state'],
+      'maneuver': _navigation?['maneuver'],
+      'maneuverMeters': _navigation?['maneuverMeters'],
+      'routeMeters': _navigation?['confirmedMeters'],
+    }, false);
   }
 
   void _countDrop(String event) =>
@@ -322,6 +509,10 @@ class NavigationRecorder extends ChangeNotifier {
 
 Object? _finite(Object? value) => switch (value) {
   double value when !value.isFinite => null,
+  Map<Object?, Object?> map => {
+    for (final entry in map.entries)
+      if (entry.key is String) entry.key as String: _finite(entry.value),
+  },
   List<Object?> items => items.map(_finite).toList(growable: false),
   num() || String() || bool() => value,
   _ => null,
@@ -360,6 +551,27 @@ const _eventFields = <String, Set<String>>{
     'accepted',
     'reason',
     'reliability',
+    'ageMs',
+    'accuracy',
+    'freshnessLimitMs',
+    'comparisonWindowMs',
+  },
+  'location_state': {
+    'location',
+    'navigation',
+    'camera',
+    'presentation',
+    'warnings',
+    'panels',
+    'configuration',
+  },
+  'location_recovery': {
+    'source',
+    'candidateCount',
+    'requiredCount',
+    'hasIndependentNetwork',
+    'durationMs',
+    'reason',
   },
   'location_settings': {
     'enabled',
@@ -421,6 +633,14 @@ const _eventFields = <String, Set<String>>{
     'latitude',
     'longitude',
   },
+  'route_match': {
+    'reason',
+    'previousSegment',
+    'previousMeters',
+    'selectedSegment',
+    'reachableMeters',
+    'candidates',
+  },
   'visual': {
     'latitude',
     'longitude',
@@ -443,4 +663,63 @@ const _eventFields = <String, Set<String>>{
     'skippedSamples',
   },
   'frames': {'count', 'over16ms', 'maxSpanUs'},
+  'interaction': {'id', 'operationId', 'screen', 'action', 'value', 'result'},
+  'user_message': {
+    'id',
+    'phase',
+    'text',
+    'type',
+    'severity',
+    'trigger',
+    'errorCategory',
+    'operationId',
+    'automatic',
+    'actions',
+    'selectedAction',
+  },
+  'diagnostic_bookmark': {
+    'note',
+    'latitude',
+    'longitude',
+    'source',
+    'navigationState',
+    'maneuver',
+    'maneuverMeters',
+    'routeMeters',
+  },
+  'anomaly': {'kind', 'severity', 'reason', 'supporting', 'operationId'},
+  'camera_presentation': {
+    'phase',
+    'reason',
+    'currentLatitude',
+    'currentLongitude',
+    'currentBearing',
+    'currentZoom',
+    'currentTilt',
+    'targetLatitude',
+    'targetLongitude',
+    'targetBearing',
+    'targetZoom',
+    'targetTilt',
+    'viewport',
+    'safeArea',
+    'navigationAnchor',
+    'maneuverIndex',
+    'maneuverMeters',
+  },
+  'screen_layout': {
+    'screenSize',
+    'devicePixelRatio',
+    'safeArea',
+    'usableViewport',
+    'markerScreen',
+    'groundAnchorScreen',
+    'maneuverScreen',
+    'markerObscured',
+    'maneuverObscured',
+    'visiblePanel',
+    'loading',
+    'maneuver',
+  },
+  'maneuver_projection': {'segment', 'x', 'y', 'insideUsableViewport'},
 };

@@ -672,6 +672,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    NavigationTrace.sink?.call('interaction', {
+      'id': state == AppLifecycleState.resumed
+          ? 'application_resumed'
+          : 'application_backgrounded',
+      'screen': 'map',
+      'action': state.name,
+    }, false);
     final suspended =
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
@@ -1207,8 +1214,23 @@ class _MapScreenState extends ConsumerState<MapScreen>
       zoom: zoom,
       tilt: tilt,
     );
+    final cruising =
+        nav.nextTurn == null ||
+        nav.nextTurn!.direction == TurnDirection.arrive ||
+        nav.nextTurn!.distanceMeters > 135;
+    final frameCenter = cruising
+        ? navigationCruiseCameraCenter(
+            marker: target,
+            bearing: heading,
+            zoom: frame.zoom,
+            viewport: Size(
+              viewport.width - margins.horizontal,
+              viewport.height - margins.vertical,
+            ),
+          )
+        : frame.center;
     final desired = NavigationCameraPose(
-      center: frame.center,
+      center: frameCenter,
       bearing: heading,
       zoom: frame.zoom,
       tilt: tilt,
@@ -1218,8 +1240,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (kIsWeb) {
       final departureDistance = nav.distanceToRouteStart;
       _webMapController.follow(
-        frame.center.latitude,
-        frame.center.longitude,
+        frameCenter.latitude,
+        frameCenter.longitude,
         departureDistance == null
             ? frame.zoom
             : navigationDepartureZoom(
@@ -1240,7 +1262,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final current =
           _displayedNavigationCamera ??
           NavigationCameraPose(
-            center: _lastCameraTarget ?? frame.center,
+            center: _lastCameraTarget ?? frameCenter,
             bearing: _currentAzimuth,
             zoom: _currentZoom,
             tilt: _currentTilt,
@@ -1302,6 +1324,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final route = nav.preparedRoute;
     final match = nav.routeMatch;
     final turn = nav.nextTurn;
+    final media = MediaQuery.of(context);
     trace('camera_presentation', {
       'phase': before == null
           ? 'started'
@@ -1324,10 +1347,36 @@ class _MapScreenState extends ConsumerState<MapScreen>
       'targetZoom': target.zoom,
       'targetTilt': target.tilt,
       'viewport': [usable.left, usable.top, usable.right, usable.bottom],
+      'safeArea': [
+        media.padding.left,
+        media.padding.top,
+        media.padding.right,
+        media.padding.bottom,
+      ],
+      'navigationAnchor': [usable.center.dx, usable.top + usable.height * .75],
       'maneuverIndex': route == null || match == null
           ? null
           : route.firstUpcomingManeuverIndex(match),
       'maneuverMeters': turn?.distanceMeters,
+    }, false);
+    trace('screen_layout', {
+      'screenSize': [viewport.width, viewport.height],
+      'devicePixelRatio': media.devicePixelRatio,
+      'safeArea': [
+        media.padding.left,
+        media.padding.top,
+        media.padding.right,
+        media.padding.bottom,
+      ],
+      'usableViewport': [usable.left, usable.top, usable.right, usable.bottom],
+      'markerScreen': null,
+      'groundAnchorScreen': null,
+      'maneuverScreen': null,
+      'markerObscured': null,
+      'maneuverObscured': null,
+      'visiblePanel': nav.isRecalculating ? 'recalculating' : 'navigation',
+      'loading': nav.isRecalculating,
+      'maneuver': turn?.direction.name,
     }, false);
     final controller = _mapController;
     if (!kIsWeb &&
@@ -1353,6 +1402,42 @@ class _MapScreenState extends ConsumerState<MapScreen>
             'x': x,
             'y': y,
             'insideUsableViewport': usable.contains(Offset(x, y)),
+          }, false);
+        }, onError: (Object _, StackTrace _) {}),
+      );
+    }
+    if (!kIsWeb && controller != null) {
+      unawaited(
+        controller.getScreenPoint(nav.currentPosition).then<void>((point) {
+          if (point == null || !mounted || NavigationTrace.sink != trace) {
+            return;
+          }
+          final scale = MediaQuery.devicePixelRatioOf(context);
+          final x = point.x / scale;
+          final y = point.y / scale;
+          trace('screen_layout', {
+            'screenSize': [viewport.width, viewport.height],
+            'devicePixelRatio': scale,
+            'safeArea': [
+              media.padding.left,
+              media.padding.top,
+              media.padding.right,
+              media.padding.bottom,
+            ],
+            'usableViewport': [
+              usable.left,
+              usable.top,
+              usable.right,
+              usable.bottom,
+            ],
+            'markerScreen': [x, y],
+            'groundAnchorScreen': [x, y],
+            'markerObscured': !usable.contains(Offset(x, y)),
+            'visiblePanel': nav.isRecalculating
+                ? 'recalculating'
+                : 'navigation',
+            'loading': nav.isRecalculating,
+            'maneuver': turn?.direction.name,
           }, false);
         }, onError: (Object _, StackTrace _) {}),
       );
@@ -1419,6 +1504,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _navigationCameraTicker?.stop();
     _displayedNavigationCamera = null;
     _traceNavigationCameraEnd('gesture_cancelled');
+    NavigationTrace.sink?.call('interaction', {
+      'id': 'manual_camera_gesture',
+      'screen': 'map',
+      'action': 'follow_paused',
+      'value': {'finished': finished},
+    }, false);
     if (_navigationFollowing) {
       setState(() => _navigationFollowing = false);
     }
@@ -1453,6 +1544,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void _resumeNavigationFollow() {
     _navigationFollowTimer?.cancel();
     if (!_navigationFollowing) setState(() => _navigationFollowing = true);
+    NavigationTrace.sink?.call('interaction', {
+      'id': 'camera_follow_restored',
+      'screen': 'map',
+      'action': 'follow_resumed',
+    }, false);
     unawaited(_moveNavigationCamera(seconds: 0.9, recenter: true));
   }
 
@@ -3027,6 +3123,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   Future<List<RouteOption>> _requestOptions(Point from, Point to) async {
+    NavigationTrace.sink?.call('interaction', {
+      'id': 'route_requested',
+      'screen': 'map',
+      'action': 'request_route_options',
+    }, false);
     NavigationTrace.sink?.call('route', {
       'operation': 'options',
       'status': 'requested',
@@ -3693,7 +3794,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final option = _selectedPreview;
     if (option == null ||
         !option.route.hasValidGeometry ||
-        (option.route.hasTolls && !await _confirmTollRoads(option)) ||
         !mounted ||
         !identical(option, _selectedPreview)) {
       return;
@@ -3715,17 +3815,51 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final origin = Point(latitude: fix.latitude, longitude: fix.longitude);
       final target = Point(latitude: toLat, longitude: toLon);
       final selectedOption = _selectedPreview;
+      YandexRoute? refreshedRoute;
       if (selectedOption != null &&
           !_canUseOption(selectedOption, fix, _previewOptionsAt)) {
-        await _refreshPreviewOptions(target, expired: true);
-        return;
+        NavigationTrace.sink?.call('interaction', {
+          'id': 'navigation_start_location_changed',
+          'screen': 'route_selection',
+          'action': 'reconcile_origin',
+          'result': 'request_replacement_route',
+        }, false);
+        refreshedRoute = await _requestYandexRoute(origin, target);
+        if (refreshedRoute == null || !refreshedRoute.hasValidGeometry) {
+          throw const FormatException(
+            'The selected route no longer joins the current location',
+          );
+        }
       }
-      var route = _routePolyline;
+      var route = refreshedRoute?.points ?? _routePolyline;
       var totalSeconds = _routeDurationSeconds;
       var totalMeters = _routeDistanceMeters;
       var traffic = _previewTraffic;
       var maneuverPositions = _previewManeuvers;
       var metadata = _previewMetadata;
+
+      if (refreshedRoute != null) {
+        totalSeconds = refreshedRoute.durationSeconds.toDouble();
+        totalMeters = refreshedRoute.distanceMeters.toDouble();
+        traffic = refreshedRoute.traffic;
+        maneuverPositions = refreshedRoute.maneuverPositions;
+        metadata = refreshedRoute;
+      }
+
+      if (!mounted || !identical(selectedOption, _selectedPreview)) return;
+      final confirmationRoute =
+          refreshedRoute ?? (selectedOption ?? option).route;
+      if (!await _confirmTollRoads(RouteOption(confirmationRoute)) ||
+          !mounted ||
+          !identical(selectedOption, _selectedPreview)) {
+        NavigationTrace.sink?.call('interaction', {
+          'id': 'navigation_start_cancelled',
+          'screen': 'route_selection',
+          'action': 'press_go',
+          'result': 'toll_confirmation_cancelled',
+        }, false);
+        return;
+      }
 
       if (route == null || route.length < 2) {
         final geometry = await _requestRouteGeometry(origin, target);
@@ -3771,6 +3905,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
         routeLaneSigns: metadata?.routeLaneSigns ?? const [],
         outgoingStreetNames: metadata?.outgoingStreetNames ?? const {},
       );
+      NavigationTrace.sink?.call('interaction', {
+        'id': 'navigation_started',
+        'screen': 'route_selection',
+        'action': 'press_go',
+        'result': 'started',
+      }, false);
       if (!mounted) return;
       if (selectedOption == null &&
           !kIsWeb &&
@@ -3798,6 +3938,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void _showRouteFailure(Object error, VoidCallback retry) {
     final strings = ref.read(l10nProvider);
     final failure = AppFailure.from(error, fallback: AppFailureKind.routeLoad);
+    NavigationTrace.sink?.call('user_message', {
+      'id': 'route_error',
+      'phase': 'shown',
+      'text': failure.localizedMessage(strings),
+      'type': 'snackbar',
+      'severity': 'error',
+      'trigger': 'route_construction_or_startup',
+      'errorCategory': failure.kind.name,
+      'automatic': true,
+      'actions': ['retry'],
+    }, false);
     if (kDebugMode) {
       debugPrint(
         '[ParkTrackRoute] initial failure type=${error.runtimeType} '

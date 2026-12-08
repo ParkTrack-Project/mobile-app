@@ -72,6 +72,39 @@ class NavigationRouteMatcher {
       uncertainty: uncertainty,
       heading: heading,
     );
+
+    final turn = heading == null ? null : route.nextTurn(previous);
+    if (turn?.direction == TurnDirection.uTurn && heading != null) {
+      final progress = route.progressAt(previous);
+      final turnProgress = progress + turn!.distanceMeters;
+      final directed = route.matchProgressWindow(
+        point,
+        startMeters: turnProgress - 8,
+        endMeters: turnProgress + 220,
+        hintSegment: previous.segment,
+        heading: heading,
+      );
+      final directionDelta =
+          (route.bearingAt(directed) - heading + 540) % 360 - 180;
+      if (directed.distanceFromRoute <= math.max(20, accuracy + 8) &&
+          directionDelta.abs() <= 55 &&
+          route.progressAt(directed) >= turnProgress + 8) {
+        _challenger = null;
+        _report(
+          route,
+          previous,
+          local,
+          directed,
+          reach,
+          'u_turn_outgoing_direction',
+        );
+        return (
+          match: directed,
+          routeOffset: directed.distanceFromRoute,
+          pendingRematch: false,
+        );
+      }
+    }
     if (local.distanceFromRoute <= 20) {
       _challenger = null;
       if (NavigationTrace.sink != null) {

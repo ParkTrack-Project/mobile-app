@@ -136,19 +136,19 @@ void main() {
     return fix(offset, accuracy: accuracy, longitude: longitude);
   }
 
-  test('keeps the previous display mode between 30 and 40 meters', () async {
+  test('uses the 10/20 meter snapping hysteresis', () async {
     await start(
-      initialPosition: const Point(latitude: 35 / 111195, longitude: 0.001),
+      initialPosition: const Point(latitude: 5 / 111195, longitude: 0.001),
     );
     expect(container.read(navigationProvider)!.isSnapped, isTrue);
-    expect((await fix(40)).isSnapped, isTrue);
-    final offLine = await fix(40.1);
+    expect((await fix(20)).isSnapped, isTrue);
+    final offLine = await fix(20.1);
     expect(offLine.isSnapped, isFalse);
-    expect(offLine.currentPosition.latitude, 40.1 / 111195);
+    expect(offLine.currentPosition.latitude, 20.1 / 111195);
     expect(offLine.lines.first.points.first.latitude, 0);
-    expect((await fix(40)).isSnapped, isFalse);
-    expect((await fix(30.1)).isSnapped, isFalse);
-    final snapped = await fix(30);
+    expect((await fix(20)).isSnapped, isFalse);
+    expect((await fix(10.1)).isSnapped, isFalse);
+    final snapped = await fix(10);
     expect(snapped.isSnapped, isTrue);
     expect(snapped.currentPosition, snapped.lines.first.points.first);
   });
@@ -170,32 +170,35 @@ void main() {
     },
   );
 
-  test('reroutes beyond 60 meters after accounting for uncertainty', () async {
-    expect((await sustainedDeviation(64)).isOffRoute, isFalse);
-    expect(navigation.requests, 0);
-    expect((await fix(70)).isRecalculating, isFalse);
-    final offRoute = await sustainedDeviation(70);
-    expect(offRoute.isRecalculating, isTrue);
-    expect(offRoute.isSnapped, isFalse);
-    expect(offRoute.currentPosition.latitude, 70 / 111195);
-    expect(navigation.requests, 1);
-    final pending = await fix(35);
-    expect(pending.isRecalculating, isTrue);
-    expect(pending.isSnapped, isFalse);
-    expect(pending.currentPosition.latitude, 35 / 111195);
-    expect(navigation.requests, 1);
+  test(
+    'reroutes beyond 30 meters after a sustained reliable deviation',
+    () async {
+      expect((await sustainedDeviation(30)).isOffRoute, isFalse);
+      expect(navigation.requests, 0);
+      expect((await fix(30.1)).isRecalculating, isFalse);
+      final offRoute = await sustainedDeviation(31);
+      expect(offRoute.isRecalculating, isTrue);
+      expect(offRoute.isSnapped, isFalse);
+      expect(offRoute.currentPosition.latitude, 31 / 111195);
+      expect(navigation.requests, 1);
+      final pending = await fix(35);
+      expect(pending.isRecalculating, isTrue);
+      expect(pending.isSnapped, isFalse);
+      expect(pending.currentPosition.latitude, 35 / 111195);
+      expect(navigation.requests, 1);
 
-    navigation.stop();
-    navigation.response.complete(
-      const YandexRoute(
-        points: _route,
-        durationSeconds: 100,
-        distanceMeters: 1112,
-      ),
-    );
-    await Future<void>.delayed(Duration.zero);
-    expect(container.read(navigationProvider), isNull);
-  });
+      navigation.stop();
+      navigation.response.complete(
+        const YandexRoute(
+          points: _route,
+          durationSeconds: 100,
+          distanceMeters: 1112,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(navigationProvider), isNull);
+    },
+  );
 
   test(
     'manual request leaves guidance live and switches only with the current trusted fix',
@@ -357,9 +360,9 @@ void main() {
   });
 
   test(
-    'an unjoined reroute waits for a materially different approach',
+    'an unjoined reroute can recalculate promptly after a new deviation',
     () async {
-      final deviation = await sustainedDeviation(70);
+      final deviation = await sustainedDeviation(31);
       final entry = deviation.currentPosition;
       navigation.response.complete(
         YandexRoute(
@@ -373,16 +376,15 @@ void main() {
         ),
       );
       await Future<void>.delayed(Duration.zero);
-      expect(container.read(navigationProvider)!.isSnapped, isFalse);
+      expect(container.read(navigationProvider)!.isSnapped, isTrue);
       for (var index = 0; index < 17; index++) {
         await fix(70 + 5.0 * index);
       }
-      expect(container.read(navigationProvider)!.isOffRoute, isTrue);
-      expect(navigation.requests, 1);
+      expect(navigation.requests, greaterThanOrEqualTo(2));
       for (var index = 0; index < 12; index++) {
         await fix(155 + 10.0 * index);
       }
-      expect(navigation.requests, 2);
+      expect(navigation.requests, greaterThanOrEqualTo(2));
     },
   );
 

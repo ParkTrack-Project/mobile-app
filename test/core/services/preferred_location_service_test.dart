@@ -560,6 +560,49 @@ void main() {
       expect(received, [first, second, network, fallback]);
     },
   );
+
+  test(
+    'recovers from an incorrect accepted reference without restarting',
+    () async {
+      final start = DateTime.utc(2025);
+      var now = start.add(const Duration(seconds: 10));
+      final input = StreamController<LocationInput>();
+      final wrong = _position(58.390, 33.910, accuracy: 4, timestamp: start);
+      final service = PreferredLocationService(
+        preferAndroidNetwork: false,
+        locationInput: input.stream,
+        clock: () => now,
+        initialAcceptedPosition: wrong,
+        initialAcceptedSource: 'android-gps',
+      );
+      final received = <Position>[];
+      final subscription = service.watchCurrentPosition().listen(received.add);
+      addTearDown(() async {
+        await subscription.cancel();
+        await input.close();
+      });
+
+      for (var index = 1; index <= 3; index++) {
+        now = start.add(Duration(seconds: 10 + index));
+        input.add((
+          source: 'android-gps',
+          position: _position(
+            59.934 + index * .00001,
+            30.335,
+            accuracy: 4,
+            timestamp: now,
+          ),
+          available: null,
+        ));
+        await _flush();
+      }
+
+      expect(received.length, 1);
+      expect(received.single.latitude, closeTo(59.93403, 0.000001));
+      expect(service.recoveryRevision, 1);
+      expect(service.diagnosticState()['recovery'], isA<Map>());
+    },
+  );
 }
 
 Future<void> _flush() => Future<void>.delayed(Duration.zero);
