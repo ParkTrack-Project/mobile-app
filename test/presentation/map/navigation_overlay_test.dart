@@ -139,9 +139,9 @@ void main() {
       paints
         ..rect()
         ..rect(color: const Color(0xff67b41a))
-        ..rect(color: const Color(0xffe0b924))
+        ..rect(color: const Color(0xfff4d44d))
         ..rect(color: const Color(0xffeb6538))
-        ..rect(color: const Color(0xffb83b2b)),
+        ..rect(color: const Color(0xffde5254)),
     );
 
     await _pumpOverlay(tester, data, brightness: Brightness.dark);

@@ -538,10 +538,10 @@ class _TrafficStrip extends CustomPainter {
       paint.color = switch (run.traffic) {
         RouteTraffic.unknown => unknown,
         RouteTraffic.free when !dark => const Color(0xff67b41a),
-        RouteTraffic.slow when !dark => const Color(0xffe0b924),
+        RouteTraffic.slow when !dark => const Color(0xfff4d44d),
         RouteTraffic.heavy when !dark => const Color(0xffeb6538),
         RouteTraffic.jam ||
-        RouteTraffic.standstill when !dark => const Color(0xffb83b2b),
+        RouteTraffic.standstill when !dark => const Color(0xffde5254),
         RouteTraffic.jam => const Color(0xffbd7956),
         _ => Color(run.traffic.colorFor(dark: dark)),
       };
