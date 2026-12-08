@@ -6,6 +6,7 @@ import 'core/router/url_strategy.dart';
 import 'core/theme/app_theme.dart';
 import 'presentation/providers/settings_provider.dart';
 import 'presentation/screens/map/widgets/pwa_install_guide.dart';
+import 'presentation/screens/profile/navigation_diagnostics_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +55,7 @@ class _AppBuilder extends StatelessWidget {
         children: [
           RepaintBoundary(child: child!),
           const PwaInstallGuide(),
+          const NavigationRecordingIndicator(),
         ],
       ),
     );

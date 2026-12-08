@@ -55,6 +55,26 @@ const lines = [
   ['#f03b44', '#9a242b', [[0.001, 0], [0.002, 0]]],
 ];
 
+test('shared geometry stays beneath the selected line and unrelated features are reused', () => {
+  const entry = createEntry();
+  const alternative = [42, [[0, 0], [0.001, 0], [0.002, 0.001]]];
+  const untouched = [43, [[0, 0], [0.001, 0], [0.002, -0.001]]];
+  const state = {
+    navigationMapStyle: routeStyle, previewLines: lines,
+    alternatives: [alternative, untouched], alternativeColor: '#818b90',
+  };
+  window.render(entry, state);
+  const selected = entry.routeObjects[0];
+  const gray = entry.alternativeFeatures.get(42).object;
+  const retained = entry.alternativeFeatures.get(43).object;
+  assert(gray.props.style.zIndex < selected.props.style.zIndex);
+  assert.equal(gray.props.style.stroke[0].color, '#818b90');
+  window.render(entry, { ...state, alternatives: [untouched], previewLines: lines.slice(0, 1) });
+  assert(!entry.objects.has(gray));
+  assert.equal(entry.routeObjects[0], selected);
+  assert.equal(entry.alternativeFeatures.get(43).object, retained);
+});
+
 test('renders one joined route with matching five-pixel traffic transitions', () => {
   const entry = createEntry();
   const state = { navigationMapStyle: routeStyle, navigationLines: lines };
@@ -170,6 +190,41 @@ test('carries the displayed marker position across both navigation handoffs', ()
   assert.equal(entry.userMarkerCoordinates[0], 0);
 });
 
+test('keeps the navigation marker alive through landing and resumes the browsing marker at touchdown', () => {
+  const entry = createEntry();
+  const bridge = loadBridge({
+    document: {
+      getElementById: () => ({}),
+      createElement: () => ({ style: { setProperty() {} }, setAttribute() {} }),
+    },
+    performance: { now: () => 0 },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+  });
+  let landingDone;
+  let destroys = 0;
+  bridge.parkTrackNavigationMarker.createOverlay = () => ({
+    setPosition() {},
+    setHeading() {},
+    beginLanding(done) {
+      landingDone = done;
+      return true;
+    },
+    destroy() { destroys++; },
+  });
+  bridge.renderPositions(entry, { user: [0, 0] });
+  bridge.renderPositions(entry, { navigation: [0, 0.001] });
+  entry.latestState = { user: [0, 0.002] };
+  bridge.renderPositions(entry, entry.latestState);
+  assert.equal(destroys, 0);
+  assert.equal(entry.userMarkerElement.style.display, 'none');
+
+  landingDone();
+  assert.equal(destroys, 1);
+  assert.equal(entry.userMarkerElement.style.display, '');
+  assert.equal(entry.userMarkerCoordinates[0], 0);
+});
+
 test('OSRM exposes route-vertex decisions only where a legal alternative exists', async () => {
   const coordinates = Array.from({ length: 7 }, (_, index) => [index, 0]);
   const step = (index, type, entry, out = 1, modifier = 'left') => ({
@@ -227,4 +282,51 @@ test('keeps the OSRM road departure and rejects unsuccessful or invalid payloads
   assert.equal(await request({ code: 'Ok', routes: [{
     geometry: { ...geometry, coordinates: [...geometry.coordinates, [null, 61.7]] },
   }] }).then(r => r.error), 'osrm_invalid_geometry');
+});
+
+test('asks OSRM for real alternatives in one request and drops invalid geometry', async () => {
+  const first = [[34, 61], [34.5, 61]];
+  const second = [[34, 61], [34.25, 61.2], [34.5, 61]];
+  let requests = 0;
+  const bridge = loadBridge({
+    AbortController, setTimeout, clearTimeout,
+    fetch: async url => {
+      requests++;
+      assert.match(url, /[?&]alternatives=3/);
+      return { ok: true, json: async () => ({
+        code: 'Ok',
+        routes: [
+          { geometry: { type: 'LineString', coordinates: first }, duration: 300, distance: 27000 },
+          { geometry: null },
+          { geometry: { type: 'LineString', coordinates: second }, duration: 420, distance: 45000 },
+        ],
+      }) };
+    },
+  });
+  const result = JSON.parse(await bridge.parkTrackYandexMaps.route(61, 34, 61, 34.5, null, true));
+  assert.equal(requests, 1);
+  assert.deepEqual(result.routes.map(route => route.duration), [300, 420]);
+  assert.deepEqual(result.routes[1].points, [[61, 34], [61.2, 34.25], [61, 34.5]]);
+});
+
+test('forwards a trusted departure heading to the OSRM fallback', async () => {
+  let requested;
+  const bridge = loadBridge({
+    AbortController, setTimeout, clearTimeout,
+    fetch: async url => {
+      requested = String(url);
+      return {
+        ok: true,
+        json: async () => ({
+          code: 'Ok',
+          routes: [{
+            geometry: { type: 'LineString', coordinates: [[34, 61], [34.01, 61.01]] },
+            legs: [],
+          }],
+        }),
+      };
+    },
+  });
+  await bridge.parkTrackYandexMaps.route(61, 34, 61.01, 34.01, null, false, 270);
+  assert.match(requested, /[?&]bearings=270,45;/);
 });
