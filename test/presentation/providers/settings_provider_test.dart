@@ -11,6 +11,24 @@ class _DelayedSettingsStorage extends SettingsStorage {
   final themeRead = Completer<ThemeMode>();
   final savedThemes = <ThemeMode>[];
   String? savedLanguage;
+  bool trafficVisible = true;
+  bool markerLights = true;
+
+  @override
+  Future<bool> getTrafficLayerVisible() async => trafficVisible;
+
+  @override
+  Future<bool> getNavigationMarkerLights() async => markerLights;
+
+  @override
+  Future<void> saveTrafficLayerVisible(bool visible) async {
+    trafficVisible = visible;
+  }
+
+  @override
+  Future<void> saveNavigationMarkerLights(bool enabled) async {
+    markerLights = enabled;
+  }
 
   @override
   Future<ThemeMode> getThemeMode() => themeRead.future;
@@ -32,6 +50,27 @@ class _DelayedSettingsStorage extends SettingsStorage {
 }
 
 void main() {
+  test(
+    'loads the existing traffic preference and restores marker choice',
+    () async {
+      final storage = _DelayedSettingsStorage()
+        ..themeRead.complete(ThemeMode.system);
+      final notifier = SettingsNotifier(storage);
+      await Future<void>.delayed(Duration.zero);
+      expect(notifier.state.trafficLayerVisible, isTrue);
+      expect(notifier.state.navigationMarkerLights, isTrue);
+      await Future.wait([
+        notifier.setTrafficLayerVisible(false),
+        notifier.setNavigationMarkerLights(false),
+      ]);
+      notifier.dispose();
+      final reloaded = SettingsNotifier(storage);
+      await Future<void>.delayed(Duration.zero);
+      expect(reloaded.state.trafficLayerVisible, isFalse);
+      expect(reloaded.state.navigationMarkerLights, isFalse);
+      reloaded.dispose();
+    },
+  );
   test('updates locale before persistence completes', () async {
     final storage = _DelayedSettingsStorage()
       ..themeRead.complete(ThemeMode.system);

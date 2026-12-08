@@ -256,7 +256,7 @@ def rear_lights():
     return leds, glow
 
 
-def ground_effects():
+def ground_effects(lights=True):
     ground = Surface('Ground effects', 0)
 
     def decal(x, y, z, rx, ry, rgb, stops):
@@ -270,6 +270,8 @@ def ground_effects():
 
     decal(0, 0.64, .006, .465, .465, '000000', [(0, .23), (.38, .225),
           (.68, .177), (.85, .10), (.94, .047), (1, 0)])
+    if not lights:
+        return ground
     decal(0, -.064, .008, .159, .216, 'FFFFFF', [(0, .89), (.20, .84),
           (.39, .69), (.60, .40), (.78, .17), (.91, .045), (1, 0)])
     for side in (-1, 1):
@@ -278,13 +280,14 @@ def ground_effects():
     return ground
 
 
-def build_glb():
+def build_glb(lights=True):
+    surfaces = (ground_effects(lights), body_surface(), *(rear_lights() if lights else ()))
     gltf = {
         'asset': {'version': '2.0', 'generator': 'ParkTrack'},
         'extensionsUsed': ['KHR_materials_unlit'],
         'extras': {'zoomLengths': [[zoom, round(length*DISPLAY_SCALE, 1)]
                                    for zoom, length in ZOOM_LENGTHS]},
-        'scene': 0, 'scenes': [{'nodes': [0, 1, 2, 3]}],
+        'scene': 0, 'scenes': [{'nodes': list(range(len(surfaces)))}],
         'nodes': [], 'meshes': [], 'bufferViews': [], 'accessors': [],
         'images': [], 'textures': [],
         'samplers': [{'magFilter': 9729, 'minFilter': 9987, 'wrapS': 33071, 'wrapT': 33071}],
@@ -321,7 +324,7 @@ def build_glb():
         gltf['accessors'].append(item)
         return len(gltf['accessors']) - 1
 
-    for surface in (ground_effects(), body_surface(), *rear_lights()):
+    for surface in surfaces:
         material = gltf['materials'][surface.material]
         # MapKit composites unlit translucent textures with premultiplied
         # alpha. Mark the convention so the web renderer uses the same atlas.
@@ -354,3 +357,4 @@ def build_glb():
 if __name__ == '__main__':
     output = Path(__file__).resolve().parents[1] / 'assets' / 'navigation_marker.glb'
     output.write_bytes(build_glb())
+    output.with_name('navigation_marker_unlit.glb').write_bytes(build_glb(lights=False))

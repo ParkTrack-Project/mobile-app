@@ -6,6 +6,7 @@ import '../../../../domain/models/route_result.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/utils/nav_math.dart';
 import 'parking_result_formatter.dart';
+import 'external_navigation_alert.dart';
 
 @visibleForTesting
 String? resolveRouteArrivalText({
@@ -79,7 +80,7 @@ class _RoutePreviewSheetState extends ConsumerState<RoutePreviewSheet> {
       final lat = widget.zoneLat;
       final lon = widget.zoneLon;
       if (lat != null && lon != null) {
-        await openYandexMapsRoute(lat, lon);
+        await openYandexMapsRoute(lat, lon, reportMissingApp: true);
       } else if (url != null) {
         await openYandexMapsUrl(url);
       } else {
@@ -91,13 +92,14 @@ class _RoutePreviewSheetState extends ConsumerState<RoutePreviewSheet> {
         }
         return;
       }
-    } catch (error, stackTrace) {
+    } catch (error) {
       if (mounted) {
         final s = ref.read(l10nProvider);
-        ScaffoldMessenger.of(
+        await showExternalNavigationAlert(
           context,
-        ).showSnackBar(SnackBar(content: Text(s.externalMapOpenError)));
-        debugPrint('Failed to open Yandex Maps: $error\n$stackTrace');
+          error,
+          s.externalMapOpenError,
+        );
       }
     } finally {
       if (mounted) setState(() => _launching = false);

@@ -550,6 +550,49 @@ class PreparedRoute {
     return _lastLines = List.unmodifiable(lines);
   }
 
+  /// Short leading slice that can change without rebuilding the route tail.
+  List<NavigationRouteLine> linesBetween(RouteMatch from, RouteMatch to) {
+    if (from.segment + from.t >= to.segment + to.t) return const [];
+    final lines = <NavigationRouteLine>[];
+    var start = from.segment;
+    var point = from.projectedPoint;
+    while (start <= to.segment) {
+      final traffic = _traffic.isEmpty ? RouteTraffic.unknown : _traffic[start];
+      var end = start;
+      while (end < to.segment &&
+          (_traffic.isEmpty || _traffic[end + 1] == traffic)) {
+        end++;
+      }
+      final endPoint = end == to.segment ? to.projectedPoint : points[end + 1];
+      if (end > start || point != endPoint) {
+        lines.add(
+          NavigationRouteLine(start, [
+            point,
+            ...points.getRange(start + 1, end + 1),
+            endPoint,
+          ], traffic),
+        );
+      }
+      start = end + 1;
+      point = endPoint;
+    }
+    return lines;
+  }
+
+  double bearingAt(RouteMatch match) =>
+      navBearingDeg(points[match.segment], points[match.segment + 1]);
+
+  List<Point> pathBetweenMatches(RouteMatch from, RouteMatch to) {
+    if (from.segment + from.t > to.segment + to.t) {
+      return pathBetweenMatches(to, from).reversed.toList(growable: false);
+    }
+    return [
+      from.projectedPoint,
+      ...points.getRange(from.segment + 1, to.segment + 1),
+      to.projectedPoint,
+    ];
+  }
+
   double _distanceAt(double position) {
     final edge = position.floor();
     return _remainingAtPoint[edge] -
