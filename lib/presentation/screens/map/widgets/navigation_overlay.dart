@@ -187,15 +187,17 @@ class _TurnCard extends ConsumerWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (distance != null)
-                      Text(
-                        distance,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 32,
-                          height: 1.05,
-                          fontWeight: FontWeight.w800,
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          distance,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 32,
+                            height: 1.05,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
                     if (approachDistance != null ||
