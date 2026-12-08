@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart'
         setEquals,
         visibleForTesting;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -27,11 +28,11 @@ import '../../providers/parking_search_provider.dart';
 import '../../providers/routing_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/settings_provider.dart';
-import '../../widgets/content_skeleton.dart';
 import '../../providers/time_selector_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/utils/navigation_deeplink.dart';
+import '../../../core/utils/navigation_camera_motion.dart';
 import '../../../core/utils/navigation_visual_motion.dart';
 import '../../../core/utils/nav_math.dart';
 import '../../../core/utils/app_share.dart';
@@ -60,6 +61,7 @@ import 'widgets/web_map_view.dart';
 import 'widgets/web_map_types.dart';
 import 'widgets/parking_card_sheet.dart';
 import 'widgets/route_preview_sheet.dart';
+import 'widgets/route_calculation_indicator.dart';
 import 'widgets/pwa_install_guide.dart';
 
 const double _minMapZoom = 3;
@@ -280,16 +282,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Timer? _navigationCameraTransition;
   bool _navigationFrameScheduled = false;
   AnimationController? _navigationMarkerAnimation;
-  Point Function(int elapsedMs)? _navigationMotionSample;
+  NavigationPoseMotion? _navigationPoseMotion;
   NavigationMotionPolicy _navigationMotionPolicy = NavigationMotionPolicy.snap;
   RouteMatch? _navigationTailStart;
   List<NavigationRouteLine> _navigationTailLines = const [];
   List<NavigationRouteLine> _navigationLeadLines = const [];
-  final Stopwatch _navigationCameraClock = Stopwatch()..start();
-  int _lastNavigationCameraMs = -100;
   bool _navigationFollowMovePending = false;
+  Ticker? _navigationCameraTicker;
+  Duration _lastCameraFrame = Duration.zero;
+  NavigationCameraPose? _displayedNavigationCamera;
   bool _navigationVisualSuspended = false;
-  Point? _navigationMarkerPoint;
+  NavigationPose? _navigationPose;
+  Point? get _navigationMarkerPoint => _navigationPose?.point;
   AnimationController? _navigationHeadingAnimation;
   double? _navigationHeadingTarget;
   List<Point> _navigationMotionPath = const [];
@@ -553,6 +557,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _userLocationAnimation?.dispose();
     _navigationFollowTimer?.cancel();
     _navigationCameraTransition?.cancel();
+    _navigationCameraTicker?.dispose();
     _navigationMarkerAnimation?.dispose();
     _navigationHeadingAnimation?.dispose();
     _compassAzimuth.dispose();
@@ -637,9 +642,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
       _navigationMarkerAnimation?.stop();
       _navigationHeadingAnimation?.stop();
       _navigationHeadingTarget = null;
-      _navigationMotionSample = null;
+      _navigationPoseMotion = null;
       _navigationMotionPolicy = NavigationMotionPolicy.snap;
-      _navigationMarkerPoint = ref.read(navigationProvider)?.currentPosition;
+      final nav = ref.read(navigationProvider);
+      if (nav != null) {
+        _navigationPose = (
+          point: nav.currentPosition,
+          match: nav.isSnapped ? nav.routeMatch : null,
+        );
+      }
       _queueNavigationPoseUpdate();
     } else if (state == AppLifecycleState.resumed) {
       _navigationVisualSuspended = false;
@@ -1032,12 +1043,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
       : _deviceHeading ?? _validUserHeading(_userPosition) ?? 0;
 
   EdgeInsets _navigationMargins() {
-    final height = MediaQuery.sizeOf(context).height;
+    final media = MediaQuery.of(context);
+    final height = media.size.height;
     return EdgeInsets.fromLTRB(
-      22,
-      math.min(_navigationHeaderHeight + 104, height * 0.38),
-      22,
-      math.min(_navigationPanelHeight + 34, height * 0.28),
+      media.padding.left + 18,
+      math.min(media.padding.top + _navigationHeaderHeight + 20, height * .48),
+      media.padding.right + 64,
+      math.min(
+        media.padding.bottom + _navigationPanelHeight + 18,
+        height * .35,
+      ),
     );
   }
 
@@ -1045,6 +1060,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (_navigationFrameScheduled ||
         !_navigationFollowing ||
         (_navigationCameraTransition?.isActive ?? false)) {
+      return;
+    }
+    if (!kIsWeb) {
+      _startNavigationCameraTicker();
       return;
     }
     _navigationFrameScheduled = true;
@@ -1058,6 +1077,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Future<bool>? _moveNavigationCamera({
     double seconds = 0.44,
     bool recenter = false,
+    double? frameSeconds,
   }) {
     final nav = ref.read(navigationProvider);
     if (nav == null ||
@@ -1068,16 +1088,30 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final heading = _navigationHeadingUp ? _visualNavigationHeading(nav) : 0.0;
     final target = _navigationMarkerPoint ?? nav.currentPosition;
     final margins = _navigationMargins();
+    final viewport = MediaQuery.sizeOf(context);
+    final frame = frameNavigationManeuver(
+      marker: target,
+      route: nav.isSnapped && !nav.isRecalculating ? nav.preparedRoute : null,
+      match: nav.routeMatch,
+      turn: nav.nextTurn,
+      viewport: Size(
+        viewport.width - margins.horizontal,
+        viewport.height - margins.vertical,
+      ),
+      bearing: heading,
+      zoom: _myLocationZoom,
+      tilt: 0,
+    );
     Future<bool>? nativeMove;
     if (kIsWeb) {
       final departureDistance = nav.distanceToRouteStart;
       _webMapController.follow(
-        target.latitude,
-        target.longitude,
+        frame.center.latitude,
+        frame.center.longitude,
         departureDistance == null
-            ? _myLocationZoom
+            ? frame.zoom
             : navigationDepartureZoom(
-                normalZoom: _myLocationZoom,
+                normalZoom: frame.zoom,
                 latitude: target.latitude,
                 distanceMeters: departureDistance,
                 viewportShortSide: MediaQuery.sizeOf(context).shortestSide,
@@ -1090,19 +1124,45 @@ class _MapScreenState extends ConsumerState<MapScreen>
         durationSeconds: seconds,
       );
     } else {
+      final desired = NavigationCameraPose(
+        center: frame.center,
+        bearing: heading,
+        zoom: frame.zoom,
+        tilt: 0,
+      );
+      final current =
+          _displayedNavigationCamera ??
+          NavigationCameraPose(
+            center: _lastCameraTarget ?? frame.center,
+            bearing: _currentAzimuth,
+            zoom: _currentZoom,
+            tilt: _currentTilt,
+          );
+      final next = frameSeconds == null
+          ? desired
+          : current.advance(desired, frameSeconds);
+      if (frameSeconds != null &&
+          current.near(desired) &&
+          _navigationMarkerAnimation?.isAnimating != true &&
+          _navigationHeadingAnimation?.isAnimating != true) {
+        _navigationCameraTicker?.stop();
+        return null;
+      }
+      _displayedNavigationCamera = recenter ? null : next;
       nativeMove = _mapController?.moveCamera(
         CameraUpdate.newCameraPosition(
           CameraPosition(
-            target: target,
-            zoom: _myLocationZoom,
-            azimuth: heading,
-            tilt: 0,
+            target: next.center,
+            zoom: next.zoom,
+            azimuth: next.bearing,
+            tilt: next.tilt,
           ),
         ),
         animation: seconds > 0 ? MapAnimation(duration: seconds) : null,
       );
     }
     if (recenter) {
+      _navigationCameraTicker?.stop();
       _navigationCameraTransition?.cancel();
       _navigationCameraTransition = Timer(
         Duration(milliseconds: (seconds * 1000).round()),
@@ -1112,10 +1172,59 @@ class _MapScreenState extends ConsumerState<MapScreen>
     return nativeMove;
   }
 
+  void _startNavigationCameraTicker() {
+    if (_mapController == null ||
+        _navigationVisualSuspended ||
+        (_navigationCameraTransition?.isActive ?? false)) {
+      return;
+    }
+    final ticker = _navigationCameraTicker ??= createTicker(
+      _tickNavigationCamera,
+    );
+    if (ticker.isActive) return;
+    _lastCameraFrame = Duration.zero;
+    ticker.start();
+  }
+
+  void _tickNavigationCamera(Duration elapsed) {
+    if (!_navigationFollowing ||
+        _navigationVisualSuspended ||
+        ref.read(navigationProvider) == null) {
+      _navigationCameraTicker?.stop();
+      return;
+    }
+    final frame = elapsed - _lastCameraFrame;
+    if (frame < const Duration(milliseconds: 31) ||
+        _navigationFollowMovePending) {
+      return;
+    }
+    _lastCameraFrame = elapsed;
+    final move = _moveNavigationCamera(
+      seconds: 0,
+      frameSeconds: (frame.inMicroseconds / 1000000).clamp(.015, .07),
+    );
+    if (move == null) return;
+    _navigationFollowMovePending = true;
+    unawaited(
+      move
+          .then<void>(
+            (_) {},
+            onError: (Object error, StackTrace stack) {
+              if (error is! PlatformException) {
+                Error.throwWithStackTrace(error, stack);
+              }
+            },
+          )
+          .whenComplete(() => _navigationFollowMovePending = false),
+    );
+  }
+
   void _pauseNavigationFollow({required bool finished}) {
     if (ref.read(navigationProvider) == null) return;
     _navigationFollowTimer?.cancel();
     _navigationCameraTransition?.cancel();
+    _navigationCameraTicker?.stop();
+    _displayedNavigationCamera = null;
     if (_navigationFollowing) {
       setState(() => _navigationFollowing = false);
     }
@@ -1134,111 +1243,61 @@ class _MapScreenState extends ConsumerState<MapScreen>
     unawaited(_moveNavigationCamera(seconds: 0.9, recenter: true));
   }
 
-  void _animateNavigationMarker(
-    Point target,
-    List<Point> routePath,
-    CursorForecast? forecast,
-  ) {
-    final start = _navigationMarkerPoint ?? target;
+  void _animateNavigationMarker(NavigationData nav, NavigationData? previous) {
+    final motion = nav.poseMotionFrom(
+      previous,
+      _navigationPose ??
+          (previous == null && _displayedUserPoint != null
+              ? (point: _displayedUserPoint!, match: null)
+              : null),
+      suspended: _navigationVisualSuspended,
+    );
     _navigationMarkerAnimation?.stop();
-    _navigationMotionSample = null;
-    _navigationMarkerPoint ??= target;
-    final policy = _navigationMotionPolicy;
-    if (policy.correction == Duration.zero) {
-      _navigationMarkerPoint = target;
+    _navigationPoseMotion = motion;
+    _navigationTailStart = motion.tail;
+    _navigationTailLines = motion.route != null && _navigationTailStart != null
+        ? motion.route!.remainingLines(_navigationTailStart!)
+        : nav.lines;
+    if (motion.duration == Duration.zero) {
+      _navigationPose = motion.sample(1);
       _queueNavigationPoseUpdate();
       return;
     }
-    if (policy.jitterMeters > 0 &&
-        navDistanceM(start, target) < policy.jitterMeters) {
-      return;
-    }
-    final resumed = forecast == null || !policy.allowForecast
-        ? null
-        : resumeCursorForecast(forecast, start);
-    final approachMs = start == target || resumed?.path.first == start
-        ? 0
-        : policy.correction.inMilliseconds;
-    final forecastMs = resumed?.duration.inMilliseconds ?? 0;
-    final totalMs = approachMs + forecastMs;
-    if (totalMs == 0) return;
     final animation = _navigationMarkerAnimation ??= AnimationController(
       vsync: this,
     )..addListener(_sampleNavigationMarker);
-    final nav = ref.read(navigationProvider);
-    final route = nav?.isSnapped == true ? nav?.preparedRoute : null;
-    final end = nav?.routeMatch;
-    final origin = route == null || end == null
-        ? null
-        : route.match(start, hintSegment: end.segment);
-    final correctionPath = NavigationMotionPath(
-      origin != null &&
-              origin.distanceFromRoute <= 4 &&
-              route != null &&
-              end != null
-          ? [start, ...route.pathBetweenMatches(origin, end)]
-          : routePath.isEmpty
-          ? [start, target]
-          : [start, ...routePath.skip(1)],
-    );
-    final forecastPath = forecastMs == 0
-        ? null
-        : NavigationMotionPath(resumed!.path);
-    _navigationMotionSample = (elapsedMs) {
-      if (elapsedMs < approachMs) {
-        return correctionPath.pointAt(elapsedMs / approachMs);
-      }
-      return forecastPath?.pointAt((elapsedMs - approachMs) / forecastMs) ??
-          target;
-    };
-    animation.duration = Duration(milliseconds: totalMs);
+    animation.duration = motion.duration;
     animation.forward(from: 0);
   }
 
   void _sampleNavigationMarker() {
-    final sample = _navigationMotionSample;
-    if (sample == null) return;
-    final elapsed = _navigationMarkerAnimation!.lastElapsedDuration;
-    _navigationMarkerPoint = sample(elapsed?.inMilliseconds ?? 0);
+    final motion = _navigationPoseMotion;
+    if (motion == null) return;
+    // At completion Flutter clears lastElapsedDuration before this listener.
+    _navigationPose = motion.sample(_navigationMarkerAnimation!.value);
     _queueNavigationPoseUpdate();
   }
 
   void _queueNavigationPoseUpdate() {
     _dynamicMapRevision.value++;
-    final now = _navigationCameraClock.elapsedMilliseconds;
-    if (kIsWeb ||
-        !_navigationFollowing ||
-        _navigationVisualSuspended ||
-        _navigationFollowMovePending ||
-        (now - _lastNavigationCameraMs < 32 &&
-            _navigationMarkerAnimation?.isAnimating == true)) {
-      return;
-    }
-    _lastNavigationCameraMs = now;
-    _navigationFollowMovePending = true;
-    scheduleMicrotask(() async {
-      try {
-        if (mounted) await _moveNavigationCamera(seconds: 0);
-      } on PlatformException {
-        // A disposed map may finish a queued frame after navigation stops.
-      } finally {
-        _navigationFollowMovePending = false;
+    final nav = ref.read(navigationProvider);
+    if (!kIsWeb && nav != null) {
+      final match = _navigationPose?.match;
+      final route = nav.preparedRoute;
+      if (match != null && route != null && nav.speedKmh >= 2.5) {
+        final tangent = route.bearingAt(match);
+        final reverse =
+            nav.hasMoved &&
+            navigationBearingDelta(tangent, nav.heading).abs() > 125;
+        _animateNavigationHeading((tangent + (reverse ? 180 : 0)) % 360);
       }
-    });
+      if (_navigationFollowing) _startNavigationCameraTicker();
+    }
   }
 
   double _visualNavigationHeading(NavigationData nav) {
-    final route = nav.preparedRoute;
-    final match = nav.routeMatch;
-    final point = _navigationMarkerPoint;
-    if (nav.isSnapped &&
-        nav.speedKmh >= 2 &&
-        route != null &&
-        match != null &&
-        point != null) {
-      return route.bearingAt(route.match(point, hintSegment: match.segment));
-    }
-    return (_navigationHeadingAnimation?.value ?? _navigationHeading(nav)) %
+    return ((_navigationHeadingAnimation?.value ?? _navigationHeading(nav)) +
+            360) %
         360;
   }
 
@@ -1256,19 +1315,24 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
     var earliest = match;
     var latest = match;
-    final candidates = [
-      if (previous?.isSnapped == true &&
-          identical(previous?.route, nav.route)) ...[
-        previous!.currentPosition,
-        if (previous.cursorForecast case final forecast?) forecast.path.last,
+    final oldMatch = _navigationMotionPath.isNotEmpty
+        ? previous?.routeMatch
+        : null;
+    RouteMatch forecastEnd(RouteMatch from, CursorForecast forecast) =>
+        route.matchAtProgress(
+          route.progressAt(from) + NavigationMotionPath(forecast.path).length,
+          hintSegment: from.segment,
+        );
+    for (final candidate in [
+      if (oldMatch != null) ...[
+        oldMatch,
+        if (previous?.cursorForecast case final forecast?)
+          forecastEnd(oldMatch, forecast),
       ],
-      ?_navigationMarkerPoint,
-      if (_navigationMotionPolicy.allowForecast && nav.cursorForecast != null)
-        nav.cursorForecast!.path.last,
-    ];
-    for (final point in candidates) {
-      final candidate = route.match(point, hintSegment: match.segment);
-      if (candidate.distanceFromRoute > 4) continue;
+      if (_navigationMotionPolicy.allowForecast)
+        if (nav.cursorForecast case final forecast?)
+          forecastEnd(match, forecast),
+    ]) {
       if (candidate.segment + candidate.t < earliest.segment + earliest.t) {
         earliest = candidate;
       }
@@ -3230,15 +3294,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
         }
         _navigationFollowTimer?.cancel();
         _navigationCameraTransition?.cancel();
+        _navigationCameraTicker?.stop();
+        _displayedNavigationCamera = null;
         final lastNavigationPoint = _navigationMarkerPoint;
         _navigationMarkerAnimation?.dispose();
         _navigationMarkerAnimation = null;
-        _navigationMotionSample = null;
+        _navigationPoseMotion = null;
         _navigationMotionPolicy = NavigationMotionPolicy.snap;
         _navigationHeadingAnimation?.dispose();
         _navigationHeadingAnimation = null;
         _navigationHeadingTarget = null;
-        _navigationMarkerPoint = null;
+        _navigationPose = null;
         _navigationMotionPath = const [];
         _cachedManeuverInput = null;
         _cachedManeuvers = const [];
@@ -3261,7 +3327,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
         }
         return;
       }
-      if (!kIsWeb && !_navigationVisualSuspended) {
+      if (!kIsWeb &&
+          !_navigationVisualSuspended &&
+          (!nav.isSnapped && nav.speedKmh >= 2.5 ||
+              _navigationHeadingAnimation == null)) {
         _animateNavigationHeading(_navigationHeading(nav));
       }
       if (prev?.fixId != nav.fixId ||
@@ -3283,14 +3352,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
               (prev == null || identical(prev.route, nav.route)),
           matchedPath: _navigationMotionPath.length >= 2,
         );
-        _prepareNavigationLines(nav, prev);
-        if (!kIsWeb) {
-          if (prev == null) _navigationMarkerPoint = _displayedUserPoint;
-          _animateNavigationMarker(
-            nav.currentPosition,
-            _navigationMotionPath,
-            nav.cursorForecast,
-          );
+        if (kIsWeb) {
+          _prepareNavigationLines(nav, prev);
+        } else {
+          _animateNavigationMarker(nav, prev);
           _dynamicMapRevision.value++;
         }
       }
@@ -3609,13 +3674,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
         if (_navigationTailStart case final end?
             when navState?.isSnapped == true)
           if (navState?.preparedRoute case final route?)
-            if (_navigationMarkerPoint case final marker?)
+            if ((_navigationPose?.match ?? navState?.routeMatch)
+                case final marker?)
               ...routeLine(
                 'navigation_route_head',
-                route.linesBetween(
-                  route.match(marker, hintSegment: end.segment),
-                  end,
-                ),
+                route.linesBetween(marker, end),
               ),
         for (final maneuver
             in showManeuvers
@@ -4599,7 +4662,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 420),
                       child: Card(
-                        child: RouteSummarySkeleton(label: s.routeBuilding),
+                        child: RouteCalculationIndicator(
+                          label: s.routeBuilding,
+                        ),
                       ),
                     ),
                   ),

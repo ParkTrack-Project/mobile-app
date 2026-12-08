@@ -7,6 +7,8 @@ import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/utils/nav_math.dart';
 import '../../core/utils/navigation_lanes.dart';
 import '../../core/utils/navigation_movement.dart';
+import '../../core/utils/navigation_route_matching.dart';
+import '../../core/utils/navigation_visual_motion.dart';
 import '../../core/services/yandex_web_route.dart';
 import '../../core/services/preferred_location_service.dart';
 import '../../core/network/api_exception.dart';
@@ -69,6 +71,56 @@ class NavigationData {
 
   bool get hasArrived => isNearDestination && remainingMeters < 30;
 
+  NavigationPoseMotion poseMotionFrom(
+    NavigationData? previous,
+    NavigationPose? displayed, {
+    required bool suspended,
+  }) {
+    final sameRoute = identical(previous?.route, route);
+    final target = (
+      point: currentPosition,
+      match: isSnapped ? routeMatch : null,
+    );
+    final start = displayed == null
+        ? target
+        : (point: displayed.point, match: sameRoute ? displayed.match : null);
+    final policy = NavigationMotionPolicy.forFix(
+      fixTime: fixId ?? previous?.fixId,
+      previousFixTime: sameRoute && previous?.fixId != fixId
+          ? previous?.fixId
+          : null,
+      distanceMeters: navDistanceM(start.point, target.point),
+      speedKmh: speedKmh,
+      stationary: movement.stationary,
+      sameRoute: !suspended,
+      matchedPath: start.match != null && target.match != null,
+    );
+    final hold =
+        sameRoute &&
+        (start.match == null) == (target.match == null) &&
+        (start.match == null ||
+            (preparedRoute!.progressAt(start.match!) -
+                        preparedRoute!.progressAt(target.match!))
+                    .abs() <=
+                3) &&
+        policy.jitterMeters > navDistanceM(start.point, target.point);
+    final previousMatch = sameRoute ? previous?.routeMatch : null;
+    final correctingBackward =
+        previousMatch != null &&
+        target.match != null &&
+        preparedRoute!.progressAt(target.match!) <
+            preparedRoute!.progressAt(previousMatch) - 1;
+    return NavigationPoseMotion(
+      start: start,
+      target: hold ? start : target,
+      route: isSnapped ? preparedRoute : null,
+      policy: policy,
+      forecast: hold || isRecalculating || correctingBackward
+          ? null
+          : cursorForecast,
+    );
+  }
+
   List<Point> advancedAlongRouteFrom(NavigationData? previous) {
     final from = previous?.routeMatch;
     final to = routeMatch;
@@ -78,21 +130,22 @@ class NavigationData {
         !identical(route, previous.route) ||
         !previous.isSnapped ||
         !isSnapped ||
-        to.segment + to.t <= from.segment + from.t) {
+        preparedRoute == null) {
       return const [];
     }
-    return [
-      previous.currentPosition,
-      ...route.getRange(from.segment + 1, to.segment + 1),
-      currentPosition,
-    ];
+    final index = preparedRoute!;
+    final delta = (index.progressAt(to) - index.progressAt(from)).abs();
+    final chord = navDistanceM(from.projectedPoint, to.projectedPoint);
+    return delta == 0 || delta > 25 + 2.5 * chord
+        ? const []
+        : index.pathBetweenMatches(from, to);
   }
 }
 
 class NavigationNotifier extends Notifier<NavigationData?> {
-  static const _snapEnterMeters = 10.0;
-  static const _snapExitMeters = 20.0;
-  static const _offRouteMeters = 30.0;
+  static const _snapEnterMeters = 30.0;
+  static const _snapExitMeters = 40.0;
+  static const _offRouteMeters = 60.0;
 
   StreamSubscription<Position>? _sub;
   DateTime? _arrivalCandidateAt;
@@ -101,7 +154,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   DrivingSession? _drivingSession;
   YandexWebRouteCancellation? _webRouteCancellation;
 
-  int _segmentIndex = 0;
+  var _routeMatcher = NavigationRouteMatcher();
+  RouteObservation? _routeObservation;
+  DateTime? _deviationSince;
   double _totalSeconds = 0;
   double _totalMeters = 0;
   List<Point> _route = [];
@@ -120,6 +175,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   int _locationRevision = 0;
   DateTime? _retryAfter;
   Point? _lastRerouteOrigin;
+  ({Point origin, double? course})? _unjoinedReroute;
   final _movementEstimator = NavigationMovementEstimator();
   NavigationMovement _movement = const NavigationMovement();
   Position? _movementFix;
@@ -285,16 +341,20 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _route = prepared.points;
     _preparedRoute = prepared;
     _confirmedMatch = null;
+    _routeMatcher = NavigationRouteMatcher();
+    _routeObservation = null;
+    _deviationSince = null;
+    _unjoinedReroute = null;
+    final origin = requestedOrigin;
     _departureApproach =
-        requestedOrigin != null &&
+        origin != null &&
             prepared.isValid &&
-            navDistanceM(requestedOrigin, points.first) > 40
-        ? PreparedRoute([requestedOrigin, points.first])
+            navDistanceM(origin, points.first) > _snapExitMeters
+        ? PreparedRoute([origin, points.first])
         : null;
     _setLaneSigns(prepared, routeLaneSigns);
     _totalMeters = meters > 0 ? meters : prepared.totalDistance;
     _totalSeconds = seconds > 0 ? seconds : _totalMeters / 10;
-    _segmentIndex = 0;
     _cursorForecast = null;
     _cursorFixId = null;
     _movementEstimator.routeChanged();
@@ -323,6 +383,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _firstUTurnRight = firstUTurnRight;
     }
     if (equivalentGeometry != null) {
+      _routeObservation = null;
       _route = List.unmodifiable(equivalentGeometry);
       _cursorForecast = null;
       _cursorFixId = null;
@@ -341,6 +402,16 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       routeLaneSigns ??
           (equivalentGeometry == null ? _routeLaneSigns : const []),
     );
+    if (equivalentGeometry != null && prepared.isValid) {
+      _routeMatcher = NavigationRouteMatcher();
+      _confirmedMatch = prepared.nearestMatch(current);
+      _routeMatcher.confirm(
+        _confirmedMatch!,
+        current,
+        _lastFixAt,
+        _positionAccuracy,
+      );
+    }
     _publishPosition(current);
   }
 
@@ -356,6 +427,10 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       return;
     }
     if (!LocationAccuracyPolicy.isValid(position)) return;
+    if (lastFixAt != null &&
+        position.timestamp.difference(lastFixAt) > const Duration(seconds: 3)) {
+      _deviationSince = null;
+    }
     _lastFixAt = position.timestamp;
     _positionAccuracy = position.accuracy;
     _locationUncertain = false;
@@ -406,8 +481,30 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _retryAfter = null;
       _rerouteFailed = false;
     }
-    if (nav.isOffRoute &&
-        !switchedOnRoute &&
+    if (!nav.isOffRoute || switchedOnRoute) {
+      _deviationSince = null;
+      return;
+    }
+    final deviationSince = _deviationSince ??= position.timestamp;
+    final unjoined = _unjoinedReroute;
+    if (unjoined != null) {
+      final travel = navDistanceM(unjoined.origin, current);
+      final course = _movement.heading;
+      final originalCourse = unjoined.course;
+      final changedDirection =
+          course != null &&
+          originalCourse != null &&
+          (_movement.speedMps ?? 0) >= 1.5 &&
+          ((course - originalCourse + 540) % 360 - 180).abs() >= 65;
+      // Repeatedly asking for a road entry from the same unjoined approach
+      // tends to return the same road. Retry as the approach itself changes.
+      if (travel < 3 * _offRouteMeters &&
+          !(changedDirection && travel > _offRouteMeters + position.accuracy)) {
+        return;
+      }
+    }
+    if (position.timestamp.difference(deviationSince) >=
+            const Duration(milliseconds: 600) &&
         !_recalculating &&
         (retryAfter == null || !_now().isBefore(retryAfter)) &&
         (lastRerouteOrigin == null ||
@@ -443,33 +540,54 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   void _publishPosition(Point point, {bool fromFix = false}) {
     final prepared = _preparedRoute;
     if (prepared == null || !prepared.isValid) return;
-    final observedMatch = prepared.match(point, hintSegment: _segmentIndex);
+    final freshObservation = fromFix || _routeObservation == null;
+    final observation = freshObservation
+        ? _routeObservation = _routeMatcher.observe(
+            prepared,
+            point,
+            time: _lastFixAt,
+            accuracy: _positionAccuracy,
+            fix: fromFix ? _movementFix : null,
+            estimatedSpeed: _movement.speedMps,
+          )
+        : _routeObservation!;
+    final observedMatch = observation.match;
     final offset = observedMatch.distanceFromRoute;
     final coarse = _positionAccuracy > LocationAccuracyPolicy.navigationStart;
+    if (_unjoinedReroute != null &&
+        !coarse &&
+        !observation.pendingRematch &&
+        offset <= 20 &&
+        prepared.progressAt(observedMatch) >= 12) {
+      _unjoinedReroute = null;
+    }
     _snapped =
-        !coarse && offset <= (_snapped ? _snapExitMeters : _snapEnterMeters);
+        !coarse &&
+        _unjoinedReroute == null &&
+        !observation.pendingRematch &&
+        offset <= (_snapped ? _snapExitMeters : _snapEnterMeters);
     final approach = _departureApproach;
     if (approach != null &&
         (_snapped ||
-            approach.match(point).distanceFromRoute > _offRouteMeters)) {
+            approach.match(point).distanceFromRoute >
+                _offRouteMeters + _positionAccuracy)) {
       _departureApproach = null;
     }
     final approaching = _departureApproach != null;
     // The departure corridor only classifies fixes before the driver joins.
     // Keep the GPS marker honest and leave the driving route untrimmed.
-    final match = coarse
-        ? _confirmedMatch ?? prepared.match(prepared.points.first)
-        : approaching
-        ? prepared.match(prepared.points.first)
-        : observedMatch;
-    if (!coarse && (_snapped || approaching || _confirmedMatch == null)) {
+    final match = _snapped
+        ? observedMatch
+        : _confirmedMatch ?? prepared.matchAtProgress(0, hintSegment: 0);
+    if (_snapped && freshObservation) {
       _confirmedMatch = match;
+      _routeMatcher.confirm(match, point, _lastFixAt, _positionAccuracy);
     }
-    _segmentIndex = match.segment;
     final offRoute =
         !approaching &&
-        offset >
-            (coarse ? _positionAccuracy + _offRouteMeters : _offRouteMeters);
+        !coarse &&
+        !_locationUncertain &&
+        observation.routeOffset > _offRouteMeters + _positionAccuracy;
     if (_snapped && !_recalculating) _rerouteFailed = false;
     if (kIsWeb &&
         (!fromFix ||
@@ -564,6 +682,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final destination = _destination;
     if (destination == null) return;
     _lastRerouteOrigin = from;
+    final requestCourse = _movement.heading;
     _recalculating = true;
     _rerouteFailed = false;
     try {
@@ -576,7 +695,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         debugPrint(
           '[ParkTrackRoute] reroute start trigger=off_route source=$source '
           'accuracyM=${_positionAccuracy.round()} '
-          'ageMs=${fix == null ? null : DateTime.now().difference(fix).inMilliseconds}',
+          'ageMs=${fix == null ? null : _now().difference(fix).inMilliseconds}',
         );
       }
       final route = await requestRoute(
@@ -600,8 +719,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         firstUTurnRight: route.firstUTurnRight,
         routeLaneSigns: route.routeLaneSigns,
         maneuverPositions: route.maneuverPositions,
-        requestedOrigin: route.requestedOrigin,
+        requestedOrigin: route.requestedOrigin ?? from,
       );
+      _unjoinedReroute = (origin: from, course: requestCourse);
       if (kIsWeb) {
         debugPrint(
           '[ParkTrackRoute] reroute accepted: vertices=${route.points.length}, '
