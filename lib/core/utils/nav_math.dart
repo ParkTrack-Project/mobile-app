@@ -401,7 +401,6 @@ class PreparedRoute {
     return result;
   }
 
-
   NavTurn? nextTurn(RouteMatch match) {
     final turnIndex = _nextTurnIndex(match);
     if (turnIndex == _turns.length) return null;
@@ -646,6 +645,17 @@ class PreparedRoute {
 
   double bearingAt(RouteMatch match) =>
       navBearingDeg(points[match.segment], points[match.segment + 1]);
+
+  List<Point> pathBetweenMatches(RouteMatch from, RouteMatch to) {
+    if (from.segment + from.t > to.segment + to.t) {
+      return pathBetweenMatches(to, from).reversed.toList(growable: false);
+    }
+    return [
+      from.projectedPoint,
+      ...points.getRange(from.segment + 1, to.segment + 1),
+      to.projectedPoint,
+    ];
+  }
 
   double _distanceAt(double position) {
     final edge = position.floor();

@@ -157,7 +157,7 @@ void main() {
     expect(bridge, contains('left:-16px;top:-35px'));
     expect(
       bridge,
-      contains("pin.src = 'assets/assets/destination_marker.svg'"),
+      contains("'destination_marker_dark.svg' : 'destination_marker.svg'"),
     );
     expect(bridge, contains('left: -32px'));
     expect(bridge, contains('top: -32px'));

@@ -92,7 +92,9 @@ class AdaptiveNavigationZoom {
     final candidate = neutralZoom + zoomOffset;
     if (_target == null ||
         (candidate - _target!).abs() >= _minimumZoomChange ||
-        (nextTurn == null && (candidate - _target!).abs() > .001)) {
+        (nextTurn == null &&
+            _target! > neutralZoom &&
+            (candidate - _target!).abs() > .001)) {
       final previous = _target;
       _target = previous == null
           ? candidate
