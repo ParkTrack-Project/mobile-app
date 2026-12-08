@@ -3,19 +3,22 @@
 ## Navigation field-test build
 
 The optimized Android ARM64 APK and Web build were compiled from application
-commit `ab6e5a5` with the diagnostics flag. The APK is signed and installed
-and launched on a read-only Android emulator. The app remained on
-`integration/2.0.0` after the merges. The common positioning, routing,
-presentation and settings changes are in `release/2.0.0` at `cc10515`.
+commit `1c0af45` with the diagnostics flag. The signed APK installed and
+launched on a read-only Android emulator in 1.30 seconds. The APK SHA-256 is
+`a1ae7c32759e8f805097e36742dd4b7c0da755e54eb3ecc99c5ace7bf0631684`.
+The common positioning, routing,
+presentation and settings changes are in `release/2.0.0` at `6264ef5`.
 The field-build instructions cover on-device recording and offline analysis.
 [Diagnostics and replay](navigation-diagnostics.md)
 
 | Check | Observed result |
 |---|---|
 | Same synthetic input before and after | Accepted cadence rose from 0.39 Hz to 2.10 Hz. The longest gap fell from 30.42 s to 1.10 s. Nine false zero-speed updates became three unavailable readings and zero false zeros. |
-| Optimized Chrome with simulated coordinates and a recorded route response | Fifteen moving fixes delivered and accepted at 2.34 Hz, with a 0.43 s longest accepted gap during that segment. The speed badge showed 13 km/h and confirmed route progress advanced from 1.7 m to 25.1 m. Guidance ran with no uncaught browser exception. |
+| Optimized Chrome with simulated coordinates and a recorded route response | Fifteen moving fixes delivered and accepted at 2.31 Hz, with a 0.44 s longest accepted gap during that segment. The speed badge showed 13 km/h and confirmed route progress advanced from 1.7 m to 25.1 m. Guidance ran with no uncaught browser exception. Across the mixed test window, 10 of 605 Flutter frames took more than 16.7 ms to build or raster. |
 | Chrome diagnostic ZIP | Recorded through Settings, route selection and guidance. The app exported the archive. The analyzer and production pipeline replay both processed it locally. The recorder tests verified schema, redaction, decimation and recovery of complete lines. |
-| Automated and build checks | Integration analysis passed. 302 Flutter tests and 34 Node tests passed. The trip replay ran separately with synthetic and browser archives. The release baseline passed 32 targeted tests. The generated Android marker check, optimized Web build and signed Android APK build passed. |
+| Web marker elevation | The production WebGL overlay over a real Yandex basemap visibly lifted and lowered both marker variants at 0° and 20° tilt. The ground reference stayed fixed. All four landing transitions ran without renderer errors. |
+| Chrome recording overhead | Four 12-second guided-motion windows on the optimized `ab6e5a5` build alternated recording off, on, on, off. Chrome renderer task time was 4.46–4.55 s with recording off and 4.35–4.42 s with recording on. The sample is too small to estimate an overhead margin or infer Android CPU and battery use. |
+| Automated and build checks | Integration analysis passed. 310 Flutter tests and 34 Node tests passed. The production replay regressions include a temporary provider outage, failed and successful timed reroutes, and speed estimation from 5 to 25 km/h and at 80 km/h. The release baseline passed 32 targeted tests. The generated Android marker check and both optimized builds passed. |
 
 Android requests explicit network and fallback measurements every 400 ms, subject
 to provider delivery. The fallback stream stays subscribed, network preference
