@@ -219,6 +219,35 @@ void main() {
     expect(stopped.heading, 87);
   });
 
+  test('only repeated fresh destination fixes complete navigation', () async {
+    Future<void> atDestination(Duration gap, {double accuracy = 5}) async {
+      timestamp = timestamp.add(gap);
+      location.positions.add(
+        Position(
+          latitude: _route.last.latitude,
+          longitude: _route.last.longitude,
+          timestamp: timestamp,
+          accuracy: accuracy,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: -1,
+          headingAccuracy: 0,
+          speed: -1,
+          speedAccuracy: 0,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    await atDestination(const Duration(milliseconds: 400), accuracy: 60);
+    expect(navigation.completedByArrival, isFalse);
+    await atDestination(const Duration(milliseconds: 400));
+    expect(container.read(navigationProvider), isNotNull);
+    await atDestination(const Duration(milliseconds: 700));
+    expect(navigation.completedByArrival, isTrue);
+    expect(container.read(navigationProvider), isNull);
+  });
+
   test('coarse fixes hold guidance and never trigger rerouting', () async {
     final reliable = await fix(0);
     final lost = await fix(160, accuracy: 150);

@@ -5,12 +5,18 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 class DiagnosticStorage {
+  DiagnosticStorage({Directory? directory}) : _directory = directory;
+
   static const sessionLimit = 12 * 1024 * 1024;
   static const maxTrips = 6;
 
-  late final Future<Directory> _root = getApplicationSupportDirectory().then(
-    (parent) => Directory('${parent.path}/navigation-diagnostics').create(),
-  );
+  final Directory? _directory;
+  late final Future<Directory> _root = _directory == null
+      ? getApplicationSupportDirectory().then(
+          (parent) =>
+              Directory('${parent.path}/navigation-diagnostics').create(),
+        )
+      : _directory.create(recursive: true);
   static const platform = MethodChannel('com.parktrack.mobile/diagnostics');
 
   Future<File> _file(String id, String name) async =>

@@ -194,7 +194,6 @@
           outgoingStreetNames: osrmOutgoingStreetNames(optionLegs, points),
           maneuverPositions: osrmManeuverPositions(optionLegs, points),
           routeLaneSigns: osrmRouteLaneSigns(optionLegs, points),
-          signalTopology: osrmSignalTopology(optionLegs, points),
         };
       };
       if (!multiple) return convert(route);
@@ -339,91 +338,6 @@
       }
     }
     return index === points.length - 1 ? signs : [];
-  }
-
-  function osrmSignalTopology(legs, points) {
-    const topology = [];
-    const samePosition = (coordinate, i) => Array.isArray(coordinate) &&
-      points[i]?.[1] === coordinate[0] && points[i]?.[0] === coordinate[1];
-    const turnAngle = (from, to) => (to - from + 540) % 360 - 180;
-    const leadTimes = {
-      turn: 4, 'end of road': 4, fork: 3.5, continue: 3.5, merge: 5,
-      ramp: 5, 'on ramp': 5, 'off ramp': 5, 'use lane': 3,
-      'roundabout turn': 3.5, 'exit roundabout': 3.5, 'exit rotary': 3.5,
-      roundabout: 3, rotary: 3,
-    };
-    const noSide = new Set(['roundabout', 'rotary']);
-    let index = 0;
-    for (const leg of Array.isArray(legs) ? legs : []) {
-      for (const step of Array.isArray(leg?.steps) ? leg.steps : []) {
-        if (!step) return [];
-        const { maneuver, geometry, intersections } = step;
-        if (maneuver?.type === 'arrive') continue;
-        const coordinates = geometry?.coordinates;
-        if (!Array.isArray(coordinates) || !coordinates.length ||
-            !coordinates.every((coordinate, i) => samePosition(coordinate, index + i)) ||
-            !Array.isArray(intersections) || !intersections.length ||
-            !samePosition(intersections[0]?.location, index)) return [];
-
-        let vertex = index;
-        for (const [j, intersection] of intersections.entries()) {
-          while (vertex < index + coordinates.length && !samePosition(intersection?.location, vertex)) vertex++;
-          if (vertex >= index + coordinates.length) return [];
-          if (index === 0 && j === 0 && maneuver?.type === 'depart') continue;
-          const { bearings, entry, in: inIndex, out } = intersection;
-          if (!Array.isArray(bearings) || !bearings.every((value) =>
-              Number.isFinite(value) && value >= 0 && value <= 360) ||
-              !Array.isArray(entry) || entry.length !== bearings.length ||
-              !entry.every((legal) => typeof legal === 'boolean') ||
-              !Number.isInteger(inIndex) || inIndex < 0 || inIndex >= bearings.length ||
-              !Number.isInteger(out) || out < 0 || out >= bearings.length || !entry[out]) return [];
-          if (vertex >= points.length - 1) continue;
-
-          let left = false, right = false;
-          const approach = (bearings[inIndex] + 180) % 360;
-          for (let k = 0; k < bearings.length; k++) {
-            if (!entry[k] || k === out) continue;
-            const angle = turnAngle(approach, bearings[k]);
-            if (k === inIndex || Math.abs(angle) >= 165) {
-              left = right = true;
-            } else {
-              if (angle < -15) left = true;
-              if (angle > 15) right = true;
-            }
-          }
-
-          let side = null, lead = 0;
-          if (j === 0 && samePosition(maneuver?.location, vertex) &&
-              Object.hasOwn(leadTimes, maneuver.type)) {
-            lead = leadTimes[maneuver.type];
-            const modifier = maneuver.modifier;
-            if (!noSide.has(maneuver.type)) {
-              if (modifier === 'uturn') {
-                const angle = turnAngle(maneuver.bearing_before, maneuver.bearing_after);
-                if (Math.abs(angle) >= 135 && Math.abs(angle) < 175) {
-                  side = angle < 0 ? 'left' : 'right';
-                }
-              } else if (['left', 'slight left', 'sharp left'].includes(modifier)) {
-                side = 'left';
-              } else if (['right', 'slight right', 'sharp right'].includes(modifier)) {
-                side = 'right';
-              }
-            }
-            if (ordinaryCurvature(maneuver, entry, inIndex, out)) side = null;
-          }
-          topology.push([vertex, left, right, side, lead]);
-        }
-        index += coordinates.length - 1;
-      }
-    }
-    return index === points.length - 1 ? topology : [];
-  }
-
-  function ordinaryCurvature(maneuver, entry, incoming, outgoing) {
-    if (!['turn', 'continue'].includes(maneuver.type) || maneuver.modifier === 'uturn') {
-      return false;
-    }
-    return !entry.some((legal, i) => legal && i !== incoming && i !== outgoing);
   }
 
   function loadSearchServiceConfig(locale, apiKey, forceRefresh = false) {
@@ -1574,6 +1488,35 @@
     entry.navigationMarkerObject?.setPosition(coordinates);
     if (entry.latestState) renderSafely(entry, 'route lead', () =>
       updateNavigationTrail(entry, coordinates));
+    if (entry.latestState?.navigationDiagnosticEnabled && entry.onNavigationPose) {
+      const now = performance.now();
+      if (now - (entry.lastNavigationPoseTrace ?? -Infinity) >= 250) {
+        entry.lastNavigationPoseTrace = now;
+        const camera = entry.map?.center;
+        entry.onNavigationPose(JSON.stringify({
+          latitude: coordinates[1],
+          longitude: coordinates[0],
+          heading: entry.visualNavigationBearing ?? entry.latestState.navigation?.[2],
+          zoom: entry.map?.zoom,
+          tilt: entry.navigationFollowCamera?.tilt,
+          cameraLatitude: camera?.[1],
+          cameraLongitude: camera?.[0],
+          cameraBearing: entry.map ? mapAzimuthDegrees(entry.map) : null,
+          following: entry.latestState.navigationFollowing,
+          durationMs: entry.navigationCorrectionMs,
+          roll: entry.latestState.navigationBodyRoll,
+          brakes: entry.latestState.navigationBrakeIntensity,
+          headlights: entry.latestState.navigationHeadlightReach,
+          signal: entry.latestState.navigationSignal?.[1],
+          skippedSamples: entry.skippedNavigationPoseSamples ?? 0,
+        }));
+        entry.skippedNavigationPoseSamples = 0;
+      } else {
+        entry.skippedNavigationPoseSamples = (entry.skippedNavigationPoseSamples ?? 0) + 1;
+      }
+    } else {
+      entry.skippedNavigationPoseSamples = 0;
+    }
   }
 
   function updateNavigationTrail(entry, cursor) {
@@ -2271,11 +2214,11 @@
   }
 
   window.parkTrackYandexMaps = {
-    create(element, locale, theme, onCamera, onZoneTap, onMapTap, onError, onHeading) {
+    create(element, locale, theme, onCamera, onZoneTap, onMapTap, onError, onHeading, onNavigationPose) {
       const elementId = element.id;
       const entry = {
         element, locale: normalizeLocale(locale), theme,
-        onCamera, onZoneTap, onMapTap, onError, onHeading,
+        onCamera, onZoneTap, onMapTap, onError, onHeading, onNavigationPose,
         map: null,
         zoneGeometryObjects: [],
         zoneMarkerObjects: [],

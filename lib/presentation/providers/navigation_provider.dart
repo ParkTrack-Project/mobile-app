@@ -136,6 +136,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   final _movementEstimator = NavigationMovementEstimator();
   NavigationMovement _movement = const NavigationMovement();
   Position? _movementFix;
+  String? _lastMovementSource;
   double? _course;
   Point? _lastPosition;
   DateTime? _lastFixAt;
@@ -176,7 +177,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required double destLon,
     List<RouteLaneSign> routeLaneSigns = const [],
     Map<double, String> outgoingStreetNames = const {},
-    List<dynamic> signalTopology = const [],
   }) async {
     final generation = ++_navigationGeneration;
     completedByArrival = false;
@@ -200,6 +200,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _movementEstimator.reset();
     _movement = const NavigationMovement();
     _movementFix = null;
+    _lastMovementSource = null;
     _course = null;
     _snapped = true;
     _lastPosition = initialPosition;
@@ -222,7 +223,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       firstUTurnRight: firstUTurnRight,
       outgoingStreetNames: outgoingStreetNames,
       routeLaneSigns: routeLaneSigns,
-      signalTopology: signalTopology,
       requestedOrigin: requestedOrigin,
       maneuverPositions: maneuverPositions,
     );
@@ -328,7 +328,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       requestedOrigin: route.requestedOrigin,
       outgoingStreetNames: route.outgoingStreetNames,
       routeLaneSigns: route.routeLaneSigns,
-      signalTopology: route.signalTopology,
     );
     _publishPosition(Point(latitude: fix.latitude, longitude: fix.longitude));
     return true;
@@ -343,7 +342,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     bool? firstUTurnRight,
     required Map<double, String> outgoingStreetNames,
     required List<RouteLaneSign> routeLaneSigns,
-    required List<dynamic> signalTopology,
     Point? requestedOrigin,
     required List<double> maneuverPositions,
   }) {
@@ -461,6 +459,14 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       latitude: position.latitude,
       longitude: position.longitude,
     );
+    final source = ref
+        .read(preferredLocationServiceProvider)
+        .sourceOf(position);
+    final switchedOnRoute =
+        state?.isSnapped == true &&
+        _lastMovementSource != null &&
+        _lastMovementSource != source;
+    _lastMovementSource = source;
     _lastPosition = current;
     _movementFix = position;
     _publishPosition(current, fromFix: true);
@@ -498,6 +504,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       _rerouteFailed = false;
     }
     if (nav.isOffRoute &&
+        !switchedOnRoute &&
         !_recalculating &&
         (retryAfter == null || !_now().isBefore(retryAfter)) &&
         (lastRerouteOrigin == null ||
@@ -749,7 +756,6 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         firstUTurnRight: route.firstUTurnRight,
         outgoingStreetNames: route.outgoingStreetNames,
         routeLaneSigns: route.routeLaneSigns,
-        signalTopology: route.signalTopology,
         requestedOrigin: route.requestedOrigin,
         maneuverPositions: route.maneuverPositions,
       );

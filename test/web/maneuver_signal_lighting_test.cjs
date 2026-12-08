@@ -33,7 +33,7 @@ test('maneuver lamps wait for startup and preserve the other rear light', () => 
   assert.equal(signal.nextVisualChange(end + 2800), Infinity);
 });
 
-test('OSRM reports an intermediate legal right turn absent from the instructions', async () => {
+test('OSRM maneuver positions ignore intervening intersection topology', async () => {
   const window = {};
   const coordinates = [[0, 0], [0, .001], [0, .002], [.001, .002]];
   const intersection = (i, out, entry) => ({
@@ -59,9 +59,7 @@ test('OSRM reports an intermediate legal right turn absent from the instructions
     },
   );
   const route = () => window.parkTrackYandexMaps.route(0, 0, .002, .001).then(JSON.parse);
-  assert.deepEqual((await route()).signalTopology, [
-    [1, false, true, null, 0], [2, false, false, 'right', 4],
-  ]);
+  assert.deepEqual((await route()).maneuverPositions, [2]);
   delete steps[0].intersections[1].entry;
-  assert.deepEqual((await route()).signalTopology, []);
+  assert.deepEqual((await route()).maneuverPositions, [2]);
 });

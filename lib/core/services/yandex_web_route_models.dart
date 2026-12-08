@@ -59,7 +59,6 @@ class YandexRoute {
     this.originalPoints,
     this.outgoingStreetNames = const {},
     this.routeLaneSigns = const [],
-    this.signalTopology = const [],
     this.requestedOrigin,
     this.maneuverPositions = const [],
     this.hasTolls = false,
@@ -89,7 +88,6 @@ class YandexRoute {
   final List<Point>? originalPoints;
   final Map<double, String> outgoingStreetNames;
   final List<RouteLaneSign> routeLaneSigns;
-  final List<dynamic> signalTopology;
 
   factory YandexRoute.fromMapKit(DrivingRoute route) {
     var points = route.geometry;

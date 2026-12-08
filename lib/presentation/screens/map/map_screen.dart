@@ -293,6 +293,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   List<NavigationRouteLine> _navigationTailLines = const [];
   List<NavigationRouteLine> _navigationLeadLines = const [];
   final Stopwatch _navigationCameraClock = Stopwatch()..start();
+  int _lastNativeTraceMs = -250;
+  int _skippedNativeTraceFrames = 0;
   int _lastNavigationCameraMs = -100;
   bool _navigationFollowMovePending = false;
   bool _navigationVisualSuspended = false;
@@ -313,7 +315,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   DateTime? _previewOptionsAt;
   bool _activeAlternativesOpen = false;
   bool _activeAlternativesLoading = false;
-  bool _activeAlternativesFailed = false;
+  AppFailure? _activeAlternativesFailure;
   List<RouteOption> _activeOptions = const [];
   RouteOption? _selectedActiveOption;
   DateTime? _activeOptionsAt;
@@ -364,6 +366,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   bool _parkingDetailsLoading = false;
   final _acceptedParkingPrices = <int, int>{};
+  ({int zoneId, Point point})? _arrivedParkingMarker;
   int _parkingDetailsGeneration = 0;
   Zone? _standaloneSelectedZone;
   final Map<int, Zone> _resultZonesById = {};
@@ -1351,19 +1354,47 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _dynamicMapRevision.value++;
     final trace = NavigationTrace.sink;
     final point = _navigationMarkerPoint;
-    if (trace != null && point != null) {
+    final now = _navigationCameraClock.elapsedMilliseconds;
+    if (trace != null && point != null && now - _lastNativeTraceMs >= 250) {
+      _lastNativeTraceMs = now;
       final nav = ref.read(navigationProvider);
+      final route = nav?.isSnapped == true ? nav?.preparedRoute : null;
+      final routeMatch = nav?.routeMatch;
+      double? progress;
+      double? trim;
+      if (route != null && routeMatch != null) {
+        final visualMatch = route.match(point, hintSegment: routeMatch.segment);
+        progress = route.totalDistance - route.remainingDistance(visualMatch);
+        trim = _navigationTailStart == null
+            ? nav?.confirmedProgressMeters
+            : progress;
+      }
       trace('visual', {
         'latitude': point.latitude,
         'longitude': point.longitude,
         'heading': nav == null ? null : _visualNavigationHeading(nav),
         'speedMps': nav == null ? null : nav.speedKmh / 3.6,
-        'zoom': _myLocationZoom,
+        'zoom': _currentZoom,
+        'tilt': _currentTilt,
+        'cameraLatitude': _lastCameraTarget?.latitude,
+        'cameraLongitude': _lastCameraTarget?.longitude,
+        'cameraBearing': _currentAzimuth,
+        'visualMeters': progress,
+        'trimMeters': trim,
+        'roll': _navigationBodyRoll,
+        'signal': nav?.maneuverSignal?.side,
+        'brakes': nav?.brakeLightIntensity,
+        'headlights': nav?.headlightReach,
+        'skippedSamples': _skippedNativeTraceFrames,
         'following': _navigationFollowing,
         'durationMs': _navigationMarkerAnimation?.duration?.inMilliseconds,
-      }, true);
+      }, false);
+      _skippedNativeTraceFrames = 0;
+    } else if (trace != null && point != null) {
+      _skippedNativeTraceFrames++;
+    } else {
+      _skippedNativeTraceFrames = 0;
     }
-    final now = _navigationCameraClock.elapsedMilliseconds;
     if (kIsWeb ||
         !_navigationFollowing ||
         _navigationVisualSuspended ||
@@ -2811,6 +2842,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   Future<List<RouteOption>> _requestOptions(Point from, Point to) async {
+    NavigationTrace.sink?.call('route', {
+      'operation': 'options',
+      'status': 'requested',
+      'latitude': from.latitude,
+      'longitude': from.longitude,
+    }, false);
     if (validRoutePoints([from, to]).length != 2) {
       throw const FormatException('Invalid routing coordinates');
     }
@@ -2819,19 +2856,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final cancellation = YandexWebRouteCancellation();
       _optionsCancellation = cancellation;
       try {
-        return routeOptions(
-          await requestYandexWebRoutes(
-            fromLatitude: from.latitude,
-            fromLongitude: from.longitude,
-            toLatitude: to.latitude,
-            toLongitude: to.longitude,
-            cancellation: cancellation,
-          ).timeout(
-            const Duration(seconds: 25),
-            onTimeout: () {
-              cancellation.cancel();
-              throw TimeoutException('Alternative routing timed out');
-            },
+        return _traceRouteOptions(
+          routeOptions(
+            await requestYandexWebRoutes(
+              fromLatitude: from.latitude,
+              fromLongitude: from.longitude,
+              toLatitude: to.latitude,
+              toLongitude: to.longitude,
+              cancellation: cancellation,
+            ).timeout(
+              const Duration(seconds: 25),
+              onTimeout: () {
+                cancellation.cancel();
+                throw TimeoutException('Alternative routing timed out');
+              },
+            ),
           ),
         );
       } finally {
@@ -2853,13 +2892,36 @@ class _MapScreenState extends ConsumerState<MapScreen>
         const Duration(seconds: 10),
       );
       if (!identical(_optionsDrivingSession, request.session)) return const [];
-      return routeOptions(YandexRoute.alternativesFromDrivingResult(response));
+      return _traceRouteOptions(
+        routeOptions(YandexRoute.alternativesFromDrivingResult(response)),
+      );
     } finally {
       if (identical(_optionsDrivingSession, request.session)) {
         _optionsDrivingSession = null;
         await _closeOptionsSession(request.session);
       }
     }
+  }
+
+  List<RouteOption> _traceRouteOptions(List<RouteOption> options) {
+    NavigationTrace.sink?.call('route', {
+      'operation': 'options',
+      'status': options.isEmpty ? 'empty' : 'received',
+      'alternatives': [
+        for (final option in options)
+          [
+            option.route.hasTolls,
+            option.route.distanceMeters,
+            option.route.durationSeconds,
+            [
+              for (final p in option.route.points) [p.latitude, p.longitude],
+            ],
+            option.route.maneuverPositions,
+            [for (final edge in option.route.traffic) edge.name],
+          ],
+      ],
+    }, false);
+    return options;
   }
 
   Future<void> _closeOptionsSession(DrivingSession session) async {
@@ -2998,7 +3060,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     setState(() {
       _activeAlternativesOpen = true;
       _activeAlternativesLoading = token != null;
-      _activeAlternativesFailed = token == null;
+      _activeAlternativesFailure = null;
       _activeOptions = [guided];
       _selectedActiveOption = guided;
     });
@@ -3007,7 +3069,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final origin = Point(latitude: fix.latitude, longitude: fix.longitude);
       final options = await _requestOptions(origin, destination);
       if (!mounted || generation != _alternativesGeneration) return;
-      if (options.isEmpty) throw StateError('No valid alternative routes');
+      if (options.isEmpty) throw const AppFailure(AppFailureKind.routeNoRoad);
       final latest = ref.read(navigationProvider);
       if (latest == null) return;
       final current = _guidedOption(latest);
@@ -3029,9 +3091,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       .firstOrNull ??
                   choices.first;
       });
-    } catch (_) {
+    } catch (error) {
+      final failure = AppFailure.from(
+        error,
+        fallback: AppFailureKind.routeLoad,
+      );
+      NavigationTrace.sink?.call('route', {
+        'operation': 'active_options',
+        'status': 'failed',
+        'failure': failure.kind.name,
+      }, false);
       if (mounted && generation == _alternativesGeneration) {
-        setState(() => _activeAlternativesFailed = true);
+        setState(() => _activeAlternativesFailure = failure);
       }
     } finally {
       notifier.finishAlternativeRequest(token);
@@ -3046,7 +3117,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _cancelOptionsRequest();
     _activeAlternativesOpen = false;
     _activeAlternativesLoading = false;
-    _activeAlternativesFailed = false;
+    _activeAlternativesFailure = null;
     _activeOptions = const [];
     _selectedActiveOption = null;
   }
@@ -3514,7 +3585,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
         destLon: toLon,
         routeLaneSigns: metadata?.routeLaneSigns ?? const [],
         outgoingStreetNames: metadata?.outgoingStreetNames ?? const {},
-        signalTopology: metadata?.signalTopology ?? const [],
       );
       if (!mounted) return;
       if (selectedOption == null &&
@@ -3684,6 +3754,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
     final mapDestinationPoint =
         navState?.route.lastOrNull ??
+        (_arrivedParkingMarker?.zoneId == _standaloneSelectedZone?.zoneId
+            ? _arrivedParkingMarker?.point
+            : null) ??
         (destination == null
             ? routePreviewTarget
             : Point(
@@ -3767,6 +3840,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     visibleZones
                         .where((zone) => zone.zoneId == prev.zoneId)
                         .firstOrNull;
+          final point = prev.route.lastOrNull;
+          if (zone != null && point != null) {
+            _arrivedParkingMarker = (zoneId: zone.zoneId, point: point);
+          } else if (prev.zoneId != destinationRouteZoneId && point != null) {
+            ref.read(destinationProvider.notifier).state = Destination(
+              latitude: point.latitude,
+              longitude: point.longitude,
+              name: '${s.parkingNumber}${prev.zoneId}',
+            );
+          }
           _routeFitGeneration++;
           ref.read(routingProvider.notifier).reset();
           if (zone != null) unawaited(_openParkingDetails(zone));
@@ -5208,13 +5291,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               options: _activeOptions,
                               selected: _selectedActiveOption,
                               loading: _activeAlternativesLoading,
-                              error: _activeAlternativesFailed
-                                  ? (navState.locationUncertain
-                                        ? s.navigationSignalLost
-                                        : const AppFailure(
-                                            AppFailureKind.routeLoad,
-                                          ).localizedMessage(s))
-                                  : null,
+                              error: navState.locationUncertain
+                                  ? s.navigationSignalLost
+                                  : _activeAlternativesFailure
+                                        ?.localizedMessage(s),
                               onRetry: _openActiveAlternatives,
                               onSelect: _selectRouteOption,
                               onStart: _selectedActiveOption == null

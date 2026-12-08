@@ -8,6 +8,7 @@ import 'package:web/web.dart' as web;
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 import '../../../../core/utils/nav_math.dart';
+import '../../../../core/services/navigation_trace.dart';
 import '../../../../domain/models/zone.dart';
 import 'parking_zone_layer.dart';
 import 'web_map_types.dart';
@@ -23,6 +24,7 @@ external void _createYandexMap(
   JSFunction mapTapCallback,
   JSFunction errorCallback,
   JSFunction headingCallback,
+  JSFunction poseCallback,
 );
 
 @JS('parkTrackYandexMaps.update')
@@ -469,6 +471,13 @@ class _WebMapViewState extends State<WebMapView> {
       ((JSNumber heading) => widget.onDeviceHeading?.call(
         heading.toDartDouble,
       )).toJS,
+      ((JSString pose) {
+        NavigationTrace.sink?.call(
+          'visual',
+          (jsonDecode(pose.toDart) as Map<String, dynamic>),
+          false,
+        );
+      }).toJS,
     );
     _updateMap();
   }
@@ -570,6 +579,7 @@ class _WebMapViewState extends State<WebMapView> {
   }
 
   Map<String, Object?> _positionState() => {
+    'navigationDiagnosticEnabled': NavigationTrace.sink != null,
     'navigationMarkerLights': widget.navigationMarkerLights,
     'user': widget.userLatitude != null && widget.userLongitude != null
         ? [
