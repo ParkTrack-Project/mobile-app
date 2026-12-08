@@ -105,7 +105,7 @@ void main() {
     expect(find.byIcon(Icons.speed_rounded), findsNothing);
   });
 
-  testWidgets('bottom traffic strip uses a deeper palette in the light theme', (
+  testWidgets('traffic strip paints lighter colors in the light theme', (
     tester,
   ) async {
     final route = PreparedRoute(
@@ -138,10 +138,10 @@ void main() {
       strip,
       paints
         ..rect()
-        ..rect(color: const Color(0xff529e0a))
-        ..rect(color: const Color(0xffad9000))
-        ..rect(color: const Color(0xffc7430f))
-        ..rect(color: const Color(0xff761b04)),
+        ..rect(color: const Color(0xff67b41a))
+        ..rect(color: const Color(0xffe0b924))
+        ..rect(color: const Color(0xffeb6538))
+        ..rect(color: const Color(0xffb83b2b)),
     );
 
     await _pumpOverlay(tester, data, brightness: Brightness.dark);

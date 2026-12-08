@@ -39,6 +39,7 @@ import '../../../core/utils/navigation_deeplink.dart';
 import '../../../core/utils/navigation_camera_motion.dart';
 import '../../../core/utils/navigation_visual_motion.dart';
 import '../../../core/services/navigation_trace.dart';
+import '../../../core/utils/maneuver_signal.dart';
 import '../../../core/utils/nav_math.dart';
 import '../../../core/utils/navigation_body_roll.dart';
 import '../../../core/utils/app_share.dart';
@@ -1569,27 +1570,44 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void _updateNativeTurnSignal(({String key, String side})? signal) {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     _nativeSignalBlink?.cancel();
+    final side = switch (signal?.side) {
+      'left' => -1,
+      'right' => 1,
+      _ => 0,
+    };
     void show(bool on) {
       final controller = _mapController;
       if (mounted && controller != null) {
         unawaited(
           controller
               .setAndroidNavigationMarkerVisualState(
-                turnSignalLeftIntensity: on && signal?.side == 'left' ? 1 : 0,
-                turnSignalRightIntensity: on && signal?.side == 'right' ? 1 : 0,
+                turnSignalSide: side,
+                turnSignalLeftIntensity: on && side < 0 ? 1 : 0,
+                turnSignalRightIntensity: on && side > 0 ? 1 : 0,
               )
               .onError<PlatformException>((_, _) {}),
         );
       }
     }
 
-    show(signal != null);
-    if (signal != null) {
-      _nativeSignalBlink = Timer.periodic(
-        const Duration(milliseconds: 333),
-        (timer) => show(timer.tick.isEven),
-      );
+    if (side == 0) {
+      show(false);
+      return;
     }
+
+    final clock = Stopwatch()..start();
+    void blink() {
+      final phase = maneuverSignalBlinkPhase(clock.elapsed);
+      show(phase.amberOn);
+      // Native timers truncate to milliseconds. Round up to avoid firing early.
+      const microsPerMs = Duration.microsecondsPerMillisecond;
+      final delayMs =
+          (phase.timeToNextPhase.inMicroseconds + microsPerMs - 1) ~/
+          microsPerMs;
+      _nativeSignalBlink = Timer(Duration(milliseconds: delayMs), blink);
+    }
+
+    blink();
   }
 
   void _animateNavigationMarker(NavigationData nav, NavigationData? previous) {
