@@ -1,5 +1,54 @@
-import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../services/navigation_trace.dart';
+
+enum YandexTarget { maps, navigator }
+
+enum ExternalLaunchFailure { missing, unsupported, failed }
+
+class YandexLaunchException implements Exception {
+  const YandexLaunchException(this.target, this.failure);
+  final YandexTarget target;
+  final ExternalLaunchFailure failure;
+}
+
+Future<void> launchYandexApp(Uri uri) async {
+  final target = switch (uri.scheme) {
+    'yandexmaps' => YandexTarget.maps,
+    'yandexnavi' => YandexTarget.navigator,
+    _ => throw const YandexLaunchException(
+      YandexTarget.maps,
+      ExternalLaunchFailure.unsupported,
+    ),
+  };
+  ExternalLaunchFailure? failure;
+  try {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      const channel = MethodChannel('com.parktrack.mobile/external_navigation');
+      final result = await channel.invokeMethod<String>('open', uri.toString());
+      failure = switch (result) {
+        'opened' => null,
+        'missing' => ExternalLaunchFailure.missing,
+        'unsupported' => ExternalLaunchFailure.unsupported,
+        _ => ExternalLaunchFailure.failed,
+      };
+    } else if (!await canLaunchUrl(uri)) {
+      failure = ExternalLaunchFailure.unsupported;
+    } else if (!await _launchUrl(uri, LaunchMode.externalApplication)) {
+      failure = ExternalLaunchFailure.failed;
+    }
+  } on PlatformException {
+    failure = ExternalLaunchFailure.failed;
+  }
+  NavigationTrace.sink?.call('route', {
+    'operation': 'external_${target.name}',
+    'status': failure == null ? 'opened' : 'failed',
+    'failure': failure?.name,
+  }, false);
+  if (failure != null) throw YandexLaunchException(target, failure);
+}
 
 typedef CanLaunchExternalUri = Future<bool> Function(Uri uri);
 typedef LaunchExternalUri =
@@ -17,9 +66,7 @@ Future<void> openYandexNavigatorRoute(double latitude, double longitude) async {
         'appmetrica_tracking_id': '1178268795219767552',
       },
     );
-    if (await launchUrl(navigator, mode: LaunchMode.externalApplication)) {
-      return;
-    }
+    return launchYandexApp(navigator);
   }
   await openYandexMapsRoute(latitude, longitude);
 }
@@ -47,8 +94,12 @@ Future<void> openYandexMapsRoute(
   double longitude, {
   CanLaunchExternalUri canLaunch = canLaunchUrl,
   LaunchExternalUri launch = _launchUrl,
+  bool reportMissingApp = false,
 }) async {
   final appUri = buildYandexMapsRouteUri(latitude, longitude);
+  if (reportMissingApp && !kIsWeb) {
+    return launchYandexApp(appUri);
+  }
   if (await canLaunch(appUri) &&
       await launch(appUri, LaunchMode.externalApplication)) {
     return;
@@ -61,10 +112,8 @@ Future<void> openYandexMapsRoute(
 
 Future<void> openYandexMapsUrl(String url) async {
   final uri = Uri.tryParse(url);
-  if (uri != null &&
-      await canLaunchUrl(uri) &&
-      await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-    return;
+  if (uri != null && !kIsWeb) {
+    return launchYandexApp(uri);
   }
   final fallback = Uri.https('yandex.ru', '/maps/');
   if (await launchUrl(fallback, mode: LaunchMode.externalApplication)) return;
