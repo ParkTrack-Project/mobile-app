@@ -18,11 +18,41 @@ import '../../core/services/navigation_trace.dart';
 import '../../core/network/api_exception.dart';
 import 'app_providers.dart';
 
+/// Context supplied to a reroute request while guidance is active.
+///
+/// The legacy two-point callback remains supported for tests and integrations
+/// that do not expose directional routing. Native Yandex MapKit and the OSRM
+/// Web fallback consume [lastReliableHeading]; Yandex Web APIs currently do
+/// not expose a documented departure-heading parameter.
+class NavigationRerouteContext {
+  const NavigationRerouteContext({
+    required this.origin,
+    required this.destination,
+    required this.currentHeading,
+    required this.lastReliableHeading,
+    required this.matchedSegment,
+    required this.confirmedProgressMeters,
+  });
+
+  final Point origin;
+  final Point destination;
+  final double? currentHeading;
+  final double? lastReliableHeading;
+  final int? matchedSegment;
+  final double confirmedProgressMeters;
+
+  double? get appliedHeading => currentHeading ?? lastReliableHeading;
+}
+
+typedef NavigationRerouteRequest =
+    Future<YandexRoute?> Function(NavigationRerouteContext context);
+
 class NavigationData {
   final int zoneId;
   final List<Point> route;
   final double remainingMeters;
   final double confirmedProgressMeters;
+  final double sessionTravelledMeters;
   final int remainingSeconds;
   final double speedKmh;
   final NavigationMovement movement;
@@ -53,6 +83,7 @@ class NavigationData {
     required this.route,
     required this.remainingMeters,
     this.confirmedProgressMeters = 0,
+    this.sessionTravelledMeters = 0,
     required this.remainingSeconds,
     required this.speedKmh,
     this.movement = const NavigationMovement(),
@@ -152,6 +183,13 @@ class NavigationData {
   }
 }
 
+double navigationSessionProgress(NavigationData nav) {
+  final total = nav.sessionTravelledMeters + nav.remainingMeters;
+  return total <= 0
+      ? 0
+      : (nav.sessionTravelledMeters / total).clamp(0, 1).toDouble();
+}
+
 class NavigationNotifier extends Notifier<NavigationData?> {
   static const _snapEnterMeters = 30.0;
   static const _snapExitMeters = 40.0;
@@ -171,6 +209,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   DateTime? _deviationSince;
   double _totalSeconds = 0;
   double _totalMeters = 0;
+  double _sessionTravelledMeters = 0;
+  double _routeProgressAccounted = 0;
   List<Point> _route = [];
   PreparedRoute? _preparedRoute;
   PreparedRoute? _departureApproach;
@@ -194,6 +234,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
   Position? _movementFix;
   String? _lastMovementSource;
   double? _course;
+  double? _pendingRerouteAzimuth;
   Point? _lastPosition;
   DateTime? _lastFixAt;
   DateTime _now() => ref.read(navigationClockProvider)();
@@ -267,6 +308,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _locationUncertain = false;
     _positionAccuracy = initialAccuracy;
     _confirmedMatch = null;
+    _sessionTravelledMeters = 0;
+    _routeProgressAccounted = 0;
     _rerouteFailed = false;
     _retryAfter = null;
     _lastRerouteOrigin = null;
@@ -403,6 +446,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     required List<double> maneuverPositions,
     String change = 'start',
   }) {
+    if (change != 'start') _accountConfirmedProgress();
     final destination = _destination;
     NavigationTrace.sink?.call('route', {
       'operation': 'guidance',
@@ -461,6 +505,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _signalRouteRevision++;
     _signalCommand = null;
     _confirmedMatch = null;
+    _routeProgressAccounted = 0;
     _routeMatcher = NavigationRouteMatcher();
     _routeObservation = null;
     _deviationSince = null;
@@ -477,6 +522,18 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     _cursorForecast = null;
     _cursorFixId = null;
     _movementEstimator.routeChanged();
+  }
+
+  void _accountConfirmedProgress() {
+    final prepared = _preparedRoute;
+    final match = _confirmedMatch;
+    if (prepared == null || match == null || !prepared.isValid) return;
+    final progress = prepared
+        .progressAt(match)
+        .clamp(0, prepared.totalDistance);
+    if (progress <= _routeProgressAccounted) return;
+    _sessionTravelledMeters += progress - _routeProgressAccounted;
+    _routeProgressAccounted = progress.toDouble();
   }
 
   void setRouteMetadata(
@@ -710,6 +767,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (_snapped && freshObservation) {
       _confirmedMatch = match;
       _routeMatcher.confirm(match, point, _lastFixAt, _positionAccuracy);
+      _accountConfirmedProgress();
     }
     final offRoute =
         !approaching &&
@@ -801,6 +859,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           ? 0
           : prepared.totalDistance -
                 prepared.remainingDistance(_confirmedMatch!),
+      sessionTravelledMeters: _sessionTravelledMeters,
       remainingSeconds: (_totalSeconds * fraction).round(),
       speedKmh: _speedKmh,
       speedAvailable: _movement.speedMps != null,
@@ -833,6 +892,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       'latitude': next.currentPosition.latitude,
       'longitude': next.currentPosition.longitude,
       'confirmedMeters': prepared.totalDistance - remaining,
+      'sessionTravelledMeters': _sessionTravelledMeters,
       'remainingMeters': remaining,
       'offsetMeters': offset,
       'matchedMeters': prepared.progressAt(observedMatch),
@@ -880,7 +940,18 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     final destination = _destination;
     if (destination == null) return;
     _lastRerouteOrigin = from;
-    final requestCourse = _movement.heading;
+    final currentHeading = _movement.stationary ? null : _movement.heading;
+    final requestCourse = currentHeading ?? _course;
+    final context = NavigationRerouteContext(
+      origin: from,
+      destination: destination,
+      currentHeading: currentHeading,
+      lastReliableHeading: _course,
+      matchedSegment: _routeObservation?.match.segment,
+      confirmedProgressMeters: _confirmedMatch == null || _preparedRoute == null
+          ? 0
+          : _preparedRoute!.progressAt(_confirmedMatch!),
+    );
     NavigationTrace.sink?.call('route', {
       'operation': 'reroute',
       'status': 'requested',
@@ -893,6 +964,11 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       'unjoinedReroute': _unjoinedReroute != null,
       'latitude': from.latitude,
       'longitude': from.longitude,
+      'currentHeading': currentHeading,
+      'lastReliableHeading': _course,
+      'matchedSegment': context.matchedSegment,
+      'confirmedProgressMeters': context.confirmedProgressMeters,
+      'directionConstraint': requestCourse,
     }, false);
     _recalculating = true;
     _rerouteFailed = false;
@@ -909,12 +985,16 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           'ageMs=${fix == null ? null : _now().difference(fix).inMilliseconds}',
         );
       }
-      final request =
-          ref.read(navigationRerouteRequestProvider) ?? requestRoute;
-      final route = await request(
-        from,
-        destination,
-      ).timeout(const Duration(seconds: 16));
+      final contextualRequest = ref.read(navigationRerouteContextProvider);
+      final request = ref.read(navigationRerouteRequestProvider);
+      _pendingRerouteAzimuth = requestCourse;
+      final route =
+          await (contextualRequest != null
+                  ? contextualRequest(context)
+                  : request != null
+                  ? request(from, destination)
+                  : requestRoute(from, destination))
+              .timeout(const Duration(seconds: 16));
       if (generation != _navigationGeneration ||
           locationRevision != _locationRevision) {
         NavigationTrace.sink?.call('route', {
@@ -935,6 +1015,17 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       if (route == null || !PreparedRoute(route.points).isValid) {
         throw const FormatException('Invalid reroute geometry');
       }
+      NavigationTrace.sink?.call('route', {
+        'operation': 'reroute',
+        'status': 'response',
+        'firstManeuver': route.firstUTurnIndex == null
+            ? (route.maneuverPositions.isEmpty
+                  ? null
+                  : route.maneuverPositions.first)
+            : 'u_turn',
+        'requestedHeading': requestCourse,
+        'providerHeadingApplied': contextualRequest == null,
+      }, false);
       _setRoute(
         route.points,
         route.durationSeconds,
@@ -980,6 +1071,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         }
       }
     } finally {
+      _pendingRerouteAzimuth = null;
       if (generation == _navigationGeneration) {
         _retryAfter = _now().add(const Duration(seconds: 5));
         _recalculating = false;
@@ -990,6 +1082,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
 
   @protected
   Future<YandexRoute?> requestRoute(Point from, Point to) async {
+    final initialAzimuth = _pendingRerouteAzimuth;
     if (kIsWeb) {
       final cancellation = YandexWebRouteCancellation();
       _webRouteCancellation = cancellation;
@@ -999,6 +1092,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
           fromLongitude: from.longitude,
           toLatitude: to.latitude,
           toLongitude: to.longitude,
+          heading: initialAzimuth,
           cancellation: cancellation,
         ).timeout(
           const Duration(seconds: 15),
@@ -1018,7 +1112,10 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         RequestPoint(point: from, requestPointType: RequestPointType.wayPoint),
         RequestPoint(point: to, requestPointType: RequestPointType.wayPoint),
       ],
-      drivingOptions: const DrivingOptions(routesCount: 1),
+      drivingOptions: DrivingOptions(
+        routesCount: 1,
+        initialAzimuth: initialAzimuth,
+      ),
     );
     _drivingSession = request.session;
     try {
@@ -1048,3 +1145,7 @@ final navigationClockProvider = Provider<DateTime Function()>(
 
 final navigationRerouteRequestProvider =
     Provider<Future<YandexRoute?> Function(Point, Point)?>((ref) => null);
+
+final navigationRerouteContextProvider = Provider<NavigationRerouteRequest?>(
+  (ref) => null,
+);

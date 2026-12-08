@@ -308,3 +308,25 @@ test('asks OSRM for real alternatives in one request and drops invalid geometry'
   assert.deepEqual(result.routes.map(route => route.duration), [300, 420]);
   assert.deepEqual(result.routes[1].points, [[61, 34], [61.2, 34.25], [61, 34.5]]);
 });
+
+test('forwards a trusted departure heading to the OSRM fallback', async () => {
+  let requested;
+  const bridge = loadBridge({
+    AbortController, setTimeout, clearTimeout,
+    fetch: async url => {
+      requested = String(url);
+      return {
+        ok: true,
+        json: async () => ({
+          code: 'Ok',
+          routes: [{
+            geometry: { type: 'LineString', coordinates: [[34, 61], [34.01, 61.01]] },
+            legs: [],
+          }],
+        }),
+      };
+    },
+  });
+  await bridge.parkTrackYandexMaps.route(61, 34, 61.01, 34.01, null, false, 270);
+  assert.match(requested, /[?&]bearings=270,45;/);
+});

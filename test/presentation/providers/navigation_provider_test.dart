@@ -16,6 +16,51 @@ const _route = [
 ];
 
 void main() {
+  test(
+    'reroute context prefers moving heading and falls back to last heading',
+    () {
+      const context = NavigationRerouteContext(
+        origin: Point(latitude: 0, longitude: 0),
+        destination: Point(latitude: 1, longitude: 1),
+        currentHeading: null,
+        lastReliableHeading: 270,
+        matchedSegment: 4,
+        confirmedProgressMeters: 120,
+      );
+      expect(context.appliedHeading, 270);
+      expect(context.matchedSegment, 4);
+      expect(context.confirmedProgressMeters, 120);
+      expect(
+        const NavigationRerouteContext(
+          origin: Point(latitude: 0, longitude: 0),
+          destination: Point(latitude: 1, longitude: 1),
+          currentHeading: 90,
+          lastReliableHeading: 270,
+          matchedSegment: null,
+          confirmedProgressMeters: 0,
+        ).appliedHeading,
+        90,
+      );
+    },
+  );
+
+  test(
+    'session traffic progress does not reset when remaining route changes',
+    () {
+      final first = _dataForProgress(
+        remainingMeters: 800,
+        sessionTravelledMeters: 200,
+      );
+      final rerouted = _dataForProgress(
+        remainingMeters: 1200,
+        sessionTravelledMeters: first.sessionTravelledMeters,
+      );
+      expect(navigationSessionProgress(first), closeTo(0.2, 1e-9));
+      expect(navigationSessionProgress(rerouted), closeTo(1 / 7, 1e-9));
+      expect(rerouted.sessionTravelledMeters, first.sessionTravelledMeters);
+    },
+  );
+
   late _Location location;
   late _Navigation navigation;
   late ProviderContainer container;
@@ -374,6 +419,20 @@ void main() {
     expect(stopped.fixId, isNot(moving.fixId));
   });
 }
+
+NavigationData _dataForProgress({
+  required double remainingMeters,
+  required double sessionTravelledMeters,
+}) => NavigationData(
+  zoneId: 1,
+  route: const [],
+  remainingMeters: remainingMeters,
+  sessionTravelledMeters: sessionTravelledMeters,
+  remainingSeconds: 100,
+  speedKmh: 0,
+  currentPosition: const Point(latitude: 0, longitude: 0),
+  heading: 0,
+);
 
 class _Location extends PreferredLocationService {
   final positions = StreamController<Position>.broadcast();

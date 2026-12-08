@@ -18,6 +18,7 @@ external JSPromise<JSString> _requestRoute(
   JSNumber toLongitude,
   web.AbortSignal? signal,
   JSBoolean multiple,
+  JSNumber? heading,
 );
 
 class YandexWebRouteCancellation {
@@ -31,12 +32,14 @@ Future<YandexRoute?> requestYandexWebRoute({
   required double fromLongitude,
   required double toLatitude,
   required double toLongitude,
+  double? heading,
   YandexWebRouteCancellation? cancellation,
 }) async => (await _requestWebRoutes(
   fromLatitude: fromLatitude,
   fromLongitude: fromLongitude,
   toLatitude: toLatitude,
   toLongitude: toLongitude,
+  heading: heading,
   cancellation: cancellation,
   multiple: false,
 )).firstOrNull;
@@ -46,12 +49,14 @@ Future<List<YandexRoute>> requestYandexWebRoutes({
   required double fromLongitude,
   required double toLatitude,
   required double toLongitude,
+  double? heading,
   YandexWebRouteCancellation? cancellation,
 }) => _requestWebRoutes(
   fromLatitude: fromLatitude,
   fromLongitude: fromLongitude,
   toLatitude: toLatitude,
   toLongitude: toLongitude,
+  heading: heading,
   cancellation: cancellation,
   multiple: true,
 );
@@ -62,6 +67,7 @@ Future<List<YandexRoute>> _requestWebRoutes({
   required double toLatitude,
   required double toLongitude,
   required bool multiple,
+  double? heading,
   YandexWebRouteCancellation? cancellation,
 }) async {
   final response = await _requestRoute(
@@ -71,6 +77,7 @@ Future<List<YandexRoute>> _requestWebRoutes({
     toLongitude.toJS,
     cancellation?._controller.signal,
     multiple.toJS,
+    heading?.toJS,
   ).toDart;
   final value = jsonDecode(response.toDart) as Map<String, dynamic>;
   if (value['error'] case final String error) {
