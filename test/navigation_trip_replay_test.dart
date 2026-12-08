@@ -28,7 +28,6 @@ void main() {
     final outputs = <Map<String, Object?>>[];
     var timeUs = 0;
     var wallUs = 0;
-    int? measurementOrigin = manifest['clockAnchorMs'] as int?;
     final epoch = DateTime.utc(2025);
     DateTime clock() => epoch.add(Duration(microseconds: timeUs));
     final input = StreamController<LocationInput>();
@@ -85,15 +84,11 @@ void main() {
         wallUs = eventUs;
         await tester.pump(elapsed);
         if (event == 'raw_location') {
-          final received = row['receivedMs'] as int;
-          final measured = row['measurementMs'] as int;
-          measurementOrigin ??= received - eventUs ~/ 1000;
+          final ageMs = row['ageMs'] as int;
           final fix = Position(
             latitude: _number(row, 'latitude'),
             longitude: _number(row, 'longitude'),
-            timestamp: epoch.add(
-              Duration(milliseconds: measured - measurementOrigin),
-            ),
+            timestamp: clock().subtract(Duration(milliseconds: ageMs)),
             accuracy: _number(row, 'accuracy'),
             altitude: _number(row, 'altitude', 0),
             altitudeAccuracy: _number(row, 'altitudeAccuracy', 0),
