@@ -159,11 +159,8 @@ class _TurnCard extends ConsumerWidget {
         borderRadius: BorderRadius.circular(18),
         elevation: 3,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: Row(
             children: [
               Icon(
                 approachDistance != null
@@ -175,65 +172,61 @@ class _TurnCard extends ConsumerWidget {
                 color: Colors.white,
                 size: 54,
               ),
-              if (distance != null)
-                Column(
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
+                    if (distance != null)
+                      Text(
                         distance,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 34,
+                          fontSize: 32,
+                          height: 1.05,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                    ),
                     if (streetName != null)
-                      SizedBox(
-                        width: (MediaQuery.sizeOf(context).width - 132).clamp(
-                          125,
-                          245,
-                        ),
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            const style = TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            );
-                            final measure = TextPainter(
-                              text: TextSpan(text: streetName, style: style),
-                              textDirection: Directionality.of(context),
-                              textScaler: MediaQuery.textScalerOf(context),
-                              maxLines: 2,
-                            )..layout(maxWidth: constraints.maxWidth);
-                            final fits = !measure.didExceedMaxLines;
-                            measure.dispose();
-                            return Text(
-                              streetName,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: fits
-                                  ? style
-                                  : style.copyWith(fontSize: 13),
-                            );
-                          },
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          const style = TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          );
+                          final measure = TextPainter(
+                            text: TextSpan(text: streetName, style: style),
+                            textDirection: Directionality.of(context),
+                            textScaler: MediaQuery.textScalerOf(context),
+                            maxLines: 2,
+                          )..layout(maxWidth: constraints.maxWidth);
+                          final fits = !measure.didExceedMaxLines;
+                          measure.dispose();
+                          return Text(
+                            streetName,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: fits ? style : style.copyWith(fontSize: 13),
+                          );
+                        },
+                      ),
+                    if (approachDistance != null ||
+                        direction == TurnDirection.arrive)
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                   ],
                 ),
-              if (approachDistance != null || direction == TurnDirection.arrive)
-                Text(
-                  label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+              ),
             ],
           ),
         ),
