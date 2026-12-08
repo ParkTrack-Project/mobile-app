@@ -2,6 +2,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/core/utils/brake_light_controller.dart';
 
 void main() {
+  test(
+    'bicycle deceleration lights the marker and an unknown estimate clears it',
+    () {
+      final controller = BrakeLightController();
+      final start = DateTime.utc(2025);
+      expect(controller.observe(time: start, speed: 4, acceleration: -.9), 0);
+      final braking = start.add(const Duration(milliseconds: 400));
+      expect(
+        controller.observe(time: braking, speed: 3.6, acceleration: -1),
+        greaterThan(.3),
+      );
+      final switched = braking.add(const Duration(milliseconds: 400));
+      expect(
+        controller.observe(time: switched, speed: 3.6, acceleration: null),
+        0,
+      );
+    },
+  );
   final time = DateTime.utc(2026, 12, 1);
   late BrakeLightController brake;
   setUp(() => brake = BrakeLightController());

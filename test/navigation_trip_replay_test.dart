@@ -21,9 +21,18 @@ void main() {
   testWidgets('replay the recorded production navigation inputs', (
     tester,
   ) async {
-    final archive = ZipDecoder().decodeBytes(File(path!).readAsBytesSync());
-    String read(String name) => utf8.decode(archive.findFile(name)!.content);
-    final manifest = jsonDecode(read('manifest.json')) as Map<String, dynamic>;
+    final archive = path == null
+        ? null
+        : ZipDecoder().decodeBytes(File(path).readAsBytesSync());
+    final manifest = archive == null
+        ? {'version': 1, 'platform': 'android'}
+        : jsonDecode(utf8.decode(archive.findFile('manifest.json')!.content))
+              as Map<String, dynamic>;
+    final events = archive == null
+        ? File(
+            'test/fixtures/navigation_fallback_reroute.jsonl',
+          ).readAsStringSync()
+        : utf8.decode(archive.findFile('events.jsonl')!.content);
     expect(manifest['version'], 1);
     final start = _option('PARKTRACK_REPLAY_START', 0) * 1000000;
     final end = _option('PARKTRACK_REPLAY_END', double.infinity) * 1000000;
@@ -83,7 +92,7 @@ void main() {
     };
     try {
       final notifier = container.read(navigationProvider.notifier);
-      for (final line in const LineSplitter().convert(read('events.jsonl'))) {
+      for (final line in const LineSplitter().convert(events)) {
         final row = jsonDecode(line) as Map<String, dynamic>;
         final event = row['event'];
         if (event != 'raw_location' &&
@@ -204,6 +213,41 @@ void main() {
         ).writeAsStringSync('${outputs.map(jsonEncode).join('\n')}\n');
       }
       expect(fixes, greaterThan(0));
+      if (archive == null) {
+        expect(
+          outputs,
+          contains(
+            predicate<Map<String, Object?>>(
+              (row) =>
+                  row['tUs'] == 680000 &&
+                  row['source'] == 'android-fused' &&
+                  row['accepted'] == true,
+            ),
+          ),
+        );
+        expect(
+          outputs,
+          contains(
+            predicate<Map<String, Object?>>(
+              (row) =>
+                  row['tUs'] == 2300000 &&
+                  row['operation'] == 'reroute' &&
+                  row['failure'] == 'timeout',
+            ),
+          ),
+        );
+        expect(
+          outputs,
+          contains(
+            predicate<Map<String, Object?>>(
+              (row) =>
+                  row['tUs'] == 9100000 &&
+                  row['status'] == 'installed' &&
+                  row['reason'] == 'reroute',
+            ),
+          ),
+        );
+      }
     } finally {
       NavigationTrace.sink = null;
       returnReroute(null);
@@ -213,7 +257,7 @@ void main() {
       unawaited(input.close());
       await tester.pump();
     }
-  }, skip: path == null);
+  });
 }
 
 YandexRoute _recordedRoute(Map<String, dynamic> row) => YandexRoute(
