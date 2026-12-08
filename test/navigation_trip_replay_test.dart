@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/animation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
@@ -12,6 +13,7 @@ import 'package:mobile/core/services/preferred_location_service.dart';
 import 'package:mobile/core/services/yandex_web_route.dart';
 import 'package:mobile/core/utils/nav_math.dart';
 import 'package:mobile/core/utils/navigation_lanes.dart';
+import 'package:mobile/core/utils/navigation_visual_motion.dart';
 import 'package:mobile/presentation/providers/app_providers.dart';
 import 'package:mobile/presentation/providers/navigation_provider.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
@@ -33,6 +35,27 @@ void main() {
             'test/fixtures/navigation_fallback_reroute.jsonl',
           ).readAsStringSync()
         : utf8.decode(archive.findFile('events.jsonl')!.content);
+    final rows = [
+      for (final line in const LineSplitter().convert(events))
+        jsonDecode(line) as Map<String, dynamic>,
+    ];
+    final checkpoints =
+        Platform.environment['PARKTRACK_REPLAY_ROUTE_MODE'] == 'checkpoints';
+    final responses =
+        <({Map<String, dynamic> request, Map<String, dynamic> response})>[];
+    Map<String, dynamic>? recordedRequest;
+    for (final row in rows) {
+      if (row['operation'] == 'reroute' && row['status'] == 'requested') {
+        recordedRequest = row;
+      } else if (row['operation'] == 'guidance' &&
+          row['status'] == 'installed' &&
+          row['reason'] == 'reroute' &&
+          recordedRequest != null) {
+        responses.add((request: recordedRequest, response: row));
+        recordedRequest = null;
+      }
+    }
+    final pairResponses = !checkpoints && responses.isNotEmpty;
     expect(manifest['version'], 1);
     final start = _option('PARKTRACK_REPLAY_START', 0) * 1000000;
     final end = _option('PARKTRACK_REPLAY_END', double.infinity) * 1000000;
@@ -66,9 +89,50 @@ void main() {
       overrides: [
         preferredLocationServiceProvider.overrideWithValue(service),
         navigationClockProvider.overrideWithValue(clock),
-        navigationRerouteRequestProvider.overrideWithValue(
-          (_, _) => (pendingReroute = Completer<YandexRoute?>()).future,
-        ),
+        navigationRerouteRequestProvider.overrideWithValue((from, _) async {
+          if (!pairResponses) {
+            return (pendingReroute = Completer<YandexRoute?>()).future;
+          }
+          int? best;
+          var bestScore = double.infinity;
+          for (final (index, item) in responses.indexed) {
+            final request = item.request;
+            final seconds = (timeUs - (request['tUs'] as int)).abs() / 1000000;
+            if (seconds > 45) continue;
+            final distance = navDistanceM(
+              from,
+              Point(
+                latitude: _number(request, 'latitude'),
+                longitude: _number(request, 'longitude'),
+              ),
+            );
+            if (distance > 65 || distance + seconds >= bestScore) continue;
+            best = index;
+            bestScore = distance + seconds;
+          }
+          if (best == null) {
+            outputs.add({
+              'tUs': timeUs,
+              'event': 'replay_route_outcome',
+              'status': 'no_recorded_response',
+            });
+            return null;
+          }
+          final item = responses.removeAt(best);
+          outputs.add({
+            'tUs': timeUs,
+            'event': 'replay_route_outcome',
+            'status': 'recorded_response',
+            'recordedRequestUs': item.request['tUs'],
+          });
+          await Future<void>.delayed(
+            Duration(
+              microseconds:
+                  (item.response['tUs'] as int) - (item.request['tUs'] as int),
+            ),
+          );
+          return _recordedRoute(item.response);
+        }),
       ],
     );
     final accepted = service.watchCurrentPosition().listen((_) {});
@@ -78,7 +142,8 @@ void main() {
           (event == 'location_decision' ||
               event == 'navigation' ||
               event == 'provider' ||
-              event == 'route')) {
+              event == 'route' ||
+              event == 'route_match')) {
         outputs.add({
           'tUs': timeUs,
           'event': event,
@@ -90,15 +155,39 @@ void main() {
         });
       }
     };
+    final animation = AnimationController(vsync: const TestVSync());
+    NavigationPose? displayed;
+    NavigationPoseMotion? motion;
+    animation.addListener(() => displayed = motion?.sample(animation.value));
+    final poseSubscription = container.listen(navigationProvider, (prev, nav) {
+      if (nav == null) {
+        animation.stop();
+        motion = null;
+        displayed = null;
+      } else if (prev?.fixId != nav.fixId ||
+          prev?.isRecalculating != nav.isRecalculating ||
+          prev?.currentPosition != nav.currentPosition ||
+          !identical(prev?.route, nav.route)) {
+        final next = nav.poseMotionFrom(prev, displayed, suspended: false);
+        animation.stop();
+        motion = next;
+        if (next.duration == Duration.zero) {
+          displayed = next.sample(1);
+        } else {
+          animation.duration = next.duration;
+          animation.forward(from: 0);
+        }
+      }
+    });
     try {
       final notifier = container.read(navigationProvider.notifier);
-      for (final line in const LineSplitter().convert(events)) {
-        final row = jsonDecode(line) as Map<String, dynamic>;
+      for (final row in rows) {
         final event = row['event'];
         if (event != 'raw_location' &&
             event != 'route' &&
             event != 'provider' &&
-            event != 'navigation') {
+            event != 'navigation' &&
+            event != 'visual') {
           continue;
         }
         final eventUs = row['tUs'] as int;
@@ -152,7 +241,7 @@ void main() {
           }
         } else if (event == 'route' && row['operation'] == 'reroute') {
           final status = row['status'];
-          if (status == 'failed' || status == 'ignored') {
+          if (!pairResponses && (status == 'failed' || status == 'ignored')) {
             final kind = AppFailureKind.values.asNameMap()[row['failure']];
             returnReroute(
               null,
@@ -166,12 +255,16 @@ void main() {
           final route = _recordedRoute(row);
           if (route.points.length < 2) continue;
           if (row['reason'] == 'reroute') {
-            returnReroute(route);
-            await tester.pump();
-            continue;
+            if (pairResponses) continue;
+            if (!checkpoints || pendingReroute != null) {
+              returnReroute(route);
+              await tester.pump();
+              continue;
+            }
           }
           final initial = service.recentAcceptedPosition;
-          if (row['reason'] == 'selection') {
+          if (row['reason'] == 'selection' ||
+              (checkpoints && row['reason'] == 'reroute')) {
             if (initial != null) notifier.replaceGuidedRoute(route, initial);
             await tester.pump();
             continue;
@@ -200,6 +293,21 @@ void main() {
             destLat: destination.latitude,
             destLon: destination.longitude,
           );
+        } else if (event == 'visual' && timeUs >= start && displayed != null) {
+          final pose = displayed!;
+          final nav = container.read(navigationProvider);
+          final progress = pose.match == null
+              ? null
+              : nav?.preparedRoute?.progressAt(pose.match!);
+          outputs.add({
+            'tUs': timeUs,
+            'event': 'visual',
+            'latitude': pose.point.latitude,
+            'longitude': pose.point.longitude,
+            'visualMeters': progress,
+            'trimMeters': progress ?? nav?.confirmedProgressMeters,
+            'segment': pose.match?.segment,
+          });
         } else if (event == 'navigation' &&
             row['state'] == 'stopped' &&
             container.read(navigationProvider) != null) {
@@ -250,6 +358,8 @@ void main() {
       }
     } finally {
       NavigationTrace.sink = null;
+      poseSubscription.close();
+      animation.dispose();
       returnReroute(null);
       await tester.pump();
       container.dispose();

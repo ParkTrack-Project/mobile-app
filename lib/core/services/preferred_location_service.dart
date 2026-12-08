@@ -672,6 +672,15 @@ class PreferredLocationService {
         'accepted': accepted,
         'reason': reason,
         'reliability': _reliability.value.name,
+        'ageMs': now.difference(position.timestamp).inMilliseconds,
+        'accuracy': position.accuracy,
+        'freshnessLimitMs':
+            (network && _preferAndroidNetwork
+                    ? _networkEvidenceAge
+                    : LocationAccuracyPolicy.maximumFixAge)
+                .inMilliseconds,
+        if (network)
+          'comparisonWindowMs': _networkComparisonWindow.inMilliseconds,
       }, false);
       return accepted;
     }

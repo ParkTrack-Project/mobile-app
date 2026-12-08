@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
+import '../services/navigation_trace.dart';
 import 'nav_math.dart';
 
 typedef RouteObservation = ({
@@ -17,6 +18,7 @@ class NavigationRouteMatcher {
   Point? _anchorFix;
   double _anchorAccuracy = 0;
   ({RouteMatch match, DateTime first, DateTime last})? _challenger;
+  (int, int, String)? _lastDecision;
 
   RouteObservation observe(
     PreparedRoute route,
@@ -72,6 +74,22 @@ class NavigationRouteMatcher {
     );
     if (local.distanceFromRoute <= 20) {
       _challenger = null;
+      if (NavigationTrace.sink != null) {
+        final geographic = route.match(point, hintSegment: previous.segment);
+        if ((route.progressAt(geographic) - route.progressAt(previous)).abs() >
+                reach &&
+            geographic.distanceFromRoute <=
+                local.distanceFromRoute + accuracy) {
+          _report(
+            route,
+            previous,
+            local,
+            geographic,
+            reach,
+            'local_continuity',
+          );
+        }
+      }
       return (
         match: local,
         routeOffset: local.distanceFromRoute,
@@ -105,6 +123,14 @@ class NavigationRouteMatcher {
       _challenger = (match: nearest, first: first, last: time);
       if (time.difference(first) >= const Duration(milliseconds: 1500)) {
         _challenger = null;
+        _report(
+          route,
+          previous,
+          local,
+          nearest,
+          reach,
+          'distant_match_confirmed',
+        );
         return (
           match: nearest,
           routeOffset: nearest.distanceFromRoute,
@@ -114,11 +140,57 @@ class NavigationRouteMatcher {
     } else {
       _challenger = null;
     }
+    if (nearest.segment != local.segment) {
+      _report(
+        route,
+        previous,
+        local,
+        nearest,
+        reach,
+        strongAlternative ? 'distant_match_pending' : 'distant_match_weak',
+      );
+    }
     return (
       match: local,
       routeOffset: math.min(local.distanceFromRoute, nearest.distanceFromRoute),
       pendingRematch: strongAlternative,
     );
+  }
+
+  void _report(
+    PreparedRoute route,
+    RouteMatch previous,
+    RouteMatch local,
+    RouteMatch alternative,
+    double reach,
+    String reason,
+  ) {
+    final trace = NavigationTrace.sink;
+    if (trace == null) return;
+    final key = (local.segment, alternative.segment, reason);
+    if (key == _lastDecision) return;
+    _lastDecision = key;
+    final remote = reason == 'distant_match_confirmed';
+    trace('route_match', {
+      'reason': reason,
+      'previousSegment': previous.segment,
+      'previousMeters': route.progressAt(previous),
+      'selectedSegment': (remote ? alternative : local).segment,
+      'reachableMeters': reach,
+      'candidates': [
+        for (final (candidate, selected) in [
+          (local, !remote),
+          (alternative, remote),
+        ])
+          {
+            'segment': candidate.segment,
+            'meters': route.progressAt(candidate),
+            'offsetMeters': candidate.distanceFromRoute,
+            'bearing': route.bearingAt(candidate),
+            'selected': selected,
+          },
+      ],
+    }, false);
   }
 
   void confirm(RouteMatch match, Point fix, DateTime? time, double accuracy) {

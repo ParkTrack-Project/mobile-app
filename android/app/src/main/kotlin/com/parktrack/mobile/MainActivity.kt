@@ -81,6 +81,7 @@ class MainActivity : FlutterActivity() {
                         "deviceModel" to Build.MODEL,
                         "osVersion" to Build.VERSION.RELEASE,
                         "apiLevel" to Build.VERSION.SDK_INT,
+                        "gitCommit" to getString(R.string.diagnostic_git_commit),
                         "wifiEnabled" to wifi?.isWifiEnabled,
                         "gpsEnabled" to runCatching {
                             location?.isProviderEnabled(LocationManager.GPS_PROVIDER)
