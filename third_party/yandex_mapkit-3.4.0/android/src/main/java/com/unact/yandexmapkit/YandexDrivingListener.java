@@ -155,20 +155,23 @@ public class YandexDrivingListener implements DrivingSession.DrivingRouteListene
     List<Double> maneuvers = maneuverPositions(route);
     List<Object> result = new ArrayList<>();
     for (LaneSign sign : route.getLaneSigns()) {
-      if (!Boolean.TRUE.equals(sign.getAnnotated())) continue;
       double position = routePosition(sign.getPosition());
       int index = java.util.Collections.binarySearch(maneuvers, position);
       if (index < 0) index = -index - 1;
       if (index >= maneuvers.size()) continue;
       List<Object> lanes = new ArrayList<>();
+      boolean hasRecommendation = false;
       for (Lane lane : sign.getLanes()) {
         List<String> directions = new ArrayList<>();
         for (LaneDirection direction : lane.getDirections()) directions.add(direction.name());
         LaneDirection highlighted = lane.getHighlightedDirection();
         boolean recommended = highlighted != null && lane.getDirections().contains(highlighted);
+        hasRecommendation |= recommended;
         lanes.add(java.util.Arrays.asList(directions, recommended, recommended));
       }
-      result.add(java.util.Arrays.asList(position, maneuvers.get(index), lanes));
+      if (hasRecommendation) {
+        result.add(java.util.Arrays.asList(position, maneuvers.get(index), lanes));
+      }
     }
     return result;
   }
