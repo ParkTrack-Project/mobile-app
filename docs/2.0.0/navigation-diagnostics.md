@@ -1,0 +1,47 @@
+# Navigation diagnostics
+
+Use the optimized testing APK built with `--dart-define=NAVIGATION_DIAGNOSTICS=true`.
+The same flag exposes Diagnostics on Web. Recording starts only when you tap
+**Start recording**.
+
+1. Open Settings → Diagnostics and start recording before requesting the route.
+2. Leave Settings and complete the trip. The red dot indicates recording.
+3. Return to Diagnostics, stop recording, and use **Save ZIP** or **Share ZIP**.
+   Android opens the document picker or system share sheet. Web downloads a file.
+   The ZIP contains precise locations and route geometry. Choose who receives it.
+4. Open the ZIP on a computer or run:
+
+   ```sh
+   python3 tools/navigation_diagnostics/analyze.py /path/to/recording.zip
+   ```
+
+The manifest describes the build and trip. Events use monotonic elapsed
+microseconds in `tUs`, with provider timestamps and reception times stored
+separately. Visual rows are sampled. Frame counts report Flutter build/raster
+timings and do not measure independently rendered native or WebGL map frames.
+After a process exit, the saved trip is recoverable through the last flushed
+complete event. Browser data is local to the origin and subject to browser
+storage quotas and eviction. Sessions stop at a storage limit.
+
+Replay the same archive on both implementations:
+
+```sh
+PARKTRACK_REPLAY=/absolute/recording.zip PARKTRACK_REPLAY_OUTPUT=/tmp/candidate.jsonl \
+  flutter test test/navigation_trip_replay_test.dart
+```
+
+Use the same archive and command with a different output file on the other
+branch, then compare the JSON Lines with `diff -u`. By default replay advances
+a virtual clock without waiting for wall time. Use `PARKTRACK_REPLAY_RATE=1`
+for original timing or `PARKTRACK_REPLAY_RATE=8` for accelerated wall-time replay.
+`PARKTRACK_REPLAY_START` and `PARKTRACK_REPLAY_END` select elapsed seconds.
+Earlier events warm up the processing state before the start time.
+The harness injects locations into the production arbiter and starts
+guidance with recorded normalized geometry at the corresponding trip events.
+It uses no functioning provider sessions or live rerouting. The harness
+exercises navigation state, independent of the platform map renderer.
+
+Android exposes provider identities. Browsers expose a single position stream
+and cannot verify which hardware or network produced a given fix. A recording
+is evidence of what the device measured and the app did. Field validation needs
+separate ground truth, a controlled trip, and optimized device profiling.
