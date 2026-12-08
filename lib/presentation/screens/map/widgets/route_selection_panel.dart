@@ -19,6 +19,7 @@ class RouteSelectionPanel extends ConsumerWidget {
     this.loading = false,
     this.error,
     this.active = false,
+    this.startLabel,
   });
 
   final List<RouteOption> options;
@@ -31,6 +32,7 @@ class RouteSelectionPanel extends ConsumerWidget {
   final bool loading;
   final bool active;
   final String? error;
+  final String? startLabel;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -120,9 +122,10 @@ class RouteSelectionPanel extends ConsumerWidget {
                       minimumSize: const Size.fromHeight(48),
                     ),
                     child: Text(
-                      active && selected?.guided == true
-                          ? s.continueNavigation
-                          : s.startRouteOption,
+                      startLabel ??
+                          (active && selected?.guided == true
+                              ? s.continueNavigation
+                              : s.startRouteOption),
                     ),
                   ),
                 ],

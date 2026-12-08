@@ -3,6 +3,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/presentation/screens/map/widgets/map_bottom_panel_switcher.dart';
 
 void main() {
+  testWidgets('outgoing parking actions stop receiving taps immediately', (
+    tester,
+  ) async {
+    Widget screen(Widget? panel) => MaterialApp(
+      home: Scaffold(
+        body: MapBottomPanelSwitcher(transitionKey: 'parking', child: panel),
+      ),
+    );
+    await tester.pumpWidget(
+      screen(TextButton(onPressed: () {}, child: const Text('Route here'))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Route here').hitTestable(), findsOneWidget);
+
+    await tester.pumpWidget(screen(null));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('Route here'), findsOneWidget);
+    expect(find.text('Route here').hitTestable(), findsNothing);
+  });
+
   testWidgets('slides a panel through its full height on entry and exit', (
     tester,
   ) async {

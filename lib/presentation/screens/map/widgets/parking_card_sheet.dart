@@ -98,6 +98,7 @@ class ParkingCardSheet extends ConsumerWidget {
     required this.onClose,
     this.onShare,
     this.onOpenExternal,
+    this.onReturnToRoute,
     this.originLatitude,
     this.originLongitude,
     this.candidate,
@@ -110,10 +111,11 @@ class ParkingCardSheet extends ConsumerWidget {
 
   final Zone zone;
   final RouteCandidate? candidate;
-  final VoidCallback onBuildRoute;
+  final VoidCallback? onBuildRoute;
   final VoidCallback onClose;
   final ValueChanged<String?>? onShare;
   final VoidCallback? onOpenExternal;
+  final VoidCallback? onReturnToRoute;
   final double? originLatitude;
   final double? originLongitude;
   final VoidCallback? onBack;
@@ -357,7 +359,11 @@ class ParkingCardSheet extends ConsumerWidget {
                   child: FilledButton.icon(
                     onPressed: onBuildRoute,
                     icon: const Icon(Icons.navigation_rounded),
-                    label: Text(s.buildRoute),
+                    label: Text(
+                      onReturnToRoute == null
+                          ? s.buildRoute
+                          : s.routeToThisParking,
+                    ),
                   ),
                 ),
                 if (onOpenExternal != null) ...[
@@ -375,6 +381,14 @@ class ParkingCardSheet extends ConsumerWidget {
                 ],
               ],
             ),
+            if (onReturnToRoute case final onReturn?)
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  onPressed: onReturn,
+                  child: Text(s.returnToRoute),
+                ),
+              ),
           ],
         ),
       ),

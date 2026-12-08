@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart'
     show debugPrint, kDebugMode, kIsWeb, protected, ValueListenable;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
@@ -407,6 +408,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
 
   Point? get destination => _destination;
 
+  double? get routingHeading =>
+      (_movement.stationary ? null : _movement.heading) ?? _course;
+
   Object? beginAlternativeRequest() {
     if (state == null || _recalculating || _manualRouteRequest != null) {
       return null;
@@ -418,16 +422,34 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (identical(_manualRouteRequest, token)) _manualRouteRequest = null;
   }
 
-  bool replaceGuidedRoute(YandexRoute route, Position fix) {
+  bool replaceGuidedRoute(
+    YandexRoute route,
+    Position fix, {
+    ({int zoneId, Point point})? parkingDestination,
+  }) {
     if (state == null ||
         _locationUncertain ||
-        _recalculating ||
         !route.hasValidGeometry ||
         !identical(
           ref.read(preferredLocationServiceProvider).recentAcceptedPosition,
           fix,
         )) {
       return false;
+    }
+    if (_recalculating) {
+      _navigationGeneration++;
+      _recalculating = false;
+      _pendingRerouteAzimuth = null;
+      _webRouteCancellation?.cancel();
+      final session = _drivingSession;
+      _drivingSession = null;
+      if (session != null) {
+        unawaited(session.close().onError<PlatformException>((_, _) {}));
+      }
+    }
+    if (parkingDestination != null) {
+      _destination = parkingDestination.point;
+      _zoneId = parkingDestination.zoneId;
     }
     _arrivalCandidateAt = null;
     _rerouteFailed = false;
@@ -444,7 +466,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       requestedOrigin: route.requestedOrigin,
       outgoingStreetNames: route.outgoingStreetNames,
       routeLaneSigns: route.routeLaneSigns,
-      change: 'selection',
+      change: parkingDestination == null ? 'selection' : 'parking_replacement',
     );
     _publishPosition(Point(latitude: fix.latitude, longitude: fix.longitude));
     return true;
@@ -1006,7 +1028,7 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     if (destination == null) return;
     _lastRerouteOrigin = from;
     final currentHeading = _movement.stationary ? null : _movement.heading;
-    final requestCourse = currentHeading ?? _course;
+    final requestCourse = routingHeading;
     final context = NavigationRerouteContext(
       origin: from,
       destination: destination,
@@ -1136,8 +1158,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         }
       }
     } finally {
-      _pendingRerouteAzimuth = null;
       if (generation == _navigationGeneration) {
+        _pendingRerouteAzimuth = null;
         _retryAfter = _now().add(const Duration(seconds: 1));
         _recalculating = false;
         _publishPosition(_lastPosition ?? from);

@@ -55,6 +55,28 @@ const lines = [
   ['#f03b44', '#9a242b', [[0.001, 0], [0.002, 0]]],
 ];
 
+test('clustered parking geometry can be selected during route selection', () => {
+  const entry = createEntry();
+  const bridge = loadBridge({
+    document: { createElement: () => ({ style: {} }) },
+    performance: { now: () => 1 },
+  });
+  const zone = id => ({
+    id, center: [61, 34], points: [[61, 34], [61.001, 34], [61, 34.001]],
+    freeCount: 6, isActive: true,
+  });
+  const zones = [zone(1), zone(2)];
+  const taps = [];
+  entry.onZoneTap = id => taps.push(id);
+  bridge.render(entry, { zones });
+  assert.equal(entry.zoneFeatures.get(2).props.onClick, undefined);
+  bridge.render(entry, { zones, previewLines: lines });
+  entry.zoneFeatures.get(2).props.onClick();
+  assert.deepEqual(taps, [2]);
+  bridge.render(entry, { zones });
+  assert.equal(entry.zoneFeatures.get(2).props.onClick, undefined);
+});
+
 test('shared geometry stays beneath the selected line and unrelated features are reused', () => {
   const entry = createEntry();
   const alternative = [42, [[0, 0], [0.001, 0], [0.002, 0.001]]];
@@ -300,7 +322,10 @@ test('asks OSRM for real alternatives in one request and drops invalid geometry'
         routes: [
           { geometry: { type: 'LineString', coordinates: first }, duration: 300, distance: 27000 },
           { geometry: null },
-          { geometry: { type: 'LineString', coordinates: second }, duration: 420, distance: 45000 },
+          {
+            geometry: { type: 'LineString', coordinates: second }, duration: 420, distance: 45000,
+            legs: [{ steps: [{ intersections: [{ classes: ['toll'] }] }] }],
+          },
         ],
       }) };
     },
@@ -308,6 +333,7 @@ test('asks OSRM for real alternatives in one request and drops invalid geometry'
   const result = JSON.parse(await bridge.parkTrackYandexMaps.route(61, 34, 61, 34.5, null, true));
   assert.equal(requests, 1);
   assert.deepEqual(result.routes.map(route => route.duration), [300, 420]);
+  assert.deepEqual(result.routes.map(route => route.hasTolls), [false, true]);
   assert.deepEqual(result.routes[1].points, [[61, 34], [61.2, 34.25], [61, 34.5]]);
 });
 

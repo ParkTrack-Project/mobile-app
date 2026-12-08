@@ -105,6 +105,12 @@ class AppStrings {
       : 'Allow precise location';
   String get paidParkingConfirmation =>
       identical(this, ru) ? 'Платная парковка' : 'Paid parking';
+  String get routeToThisParking =>
+      identical(this, ru) ? 'Маршрут сюда' : 'Route here';
+  String get returnToRoute =>
+      identical(this, ru) ? 'Вернуться к маршруту' : 'Return to route';
+  String get confirmParkingRoute =>
+      identical(this, ru) ? 'Выбрать маршрут' : 'Use this route';
 
   final String appTitle;
   final String findParking;

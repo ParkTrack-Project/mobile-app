@@ -107,6 +107,21 @@
     return points;
   }
 
+  function matchesDepartureHeading(route, heading) {
+    if (!Number.isFinite(heading)) return true;
+    const [lat, lon] = route.points[0];
+    const next = route.points.find(([latitude, longitude]) => latitude !== lat || longitude !== lon);
+    if (!next) return false;
+    const radians = Math.PI / 180;
+    const deltaLongitude = (next[1] - lon) * radians;
+    const from = lat * radians, to = next[0] * radians;
+    const bearing = Math.atan2(
+      Math.sin(deltaLongitude) * Math.cos(to),
+      Math.cos(from) * Math.sin(to) - Math.sin(from) * Math.cos(to) * Math.cos(deltaLongitude)
+    ) / radians;
+    return Math.abs(((bearing - heading) % 360 + 540) % 360 - 180) < 70;
+  }
+
   async function routeViaYandexV21(from, to, signal) {
     const api = await withTimeout(loadLegacyApi(), yandexRouteTimeoutMs,
       'ymaps21_load_timeout', signal);
@@ -194,6 +209,8 @@
           roadStart: lngLatPoint(departure?.location),
           duration: Number(option.duration) || 0,
           distance: Number(option.distance) || 0,
+          hasTolls: optionLegs.some(leg => leg?.steps?.some(step =>
+            step?.intersections?.some(intersection => intersection?.classes?.includes('toll')))),
           firstUTurnIndex: osrmFirstUTurnIndex(optionLegs[0]?.steps, points),
           outgoingStreetNames: osrmOutgoingStreetNames(optionLegs, points),
           maneuverPositions: osrmManeuverPositions(optionLegs, points),
@@ -2107,8 +2124,10 @@
     const { YMapFeature, YMapMarker } = renderingApi;
 
     const zoomBucket = clusterZoomBucket(entry.map.zoom);
+    const parkingWhileRouting = Boolean(state.navigation || state.route?.length || state.previewLines?.length);
     const zoneRenderSignature = JSON.stringify([
       zoomBucket,
+      parkingWhileRouting,
       zones.map(zone => [
         zone.id,
         zone.type,
@@ -2150,7 +2169,7 @@
             ? { type: 'LineString', coordinates: coords }
             : { type: 'Polygon', coordinates: [coords] },
           style: zoneFeatureStyle(zone),
-          onClick: clustering.singletonIds.has(zone.id)
+          onClick: parkingWhileRouting || clustering.singletonIds.has(zone.id)
             ? () => {
                 entry.zoneTapAt = performance.now();
                 entry.onZoneTap(zone.id);
@@ -2513,7 +2532,8 @@
       }
       if (document.querySelector('meta[name="yandex-v21-traffic-routing"]')?.content === 'enabled') {
         try {
-          return JSON.stringify(await routeViaYandexV21([fLat, fLon], [tLat, tLon], signal));
+          const route = await routeViaYandexV21([fLat, fLon], [tLat, tLon], signal);
+          if (!multiple || matchesDepartureHeading(route, heading)) return JSON.stringify(route);
         } catch (error) {
           if (signal?.aborted) return '{}';
           console.warn('Yandex Maps v2.1 traffic routing failed; trying the configured fallback.');
@@ -2551,7 +2571,8 @@
           if (!multiple) {
             return JSON.stringify(convert(Array.isArray(responses) ? responses[0] : null));
           }
-          const routes = validRouteOptions(responses, convert);
+          const routes = validRouteOptions(responses, convert)
+            .filter(route => matchesDepartureHeading(route, heading));
           if (!routes.length) throw new Error('ymaps3_invalid_geometry');
           return JSON.stringify({ routes });
         } catch (error) {

@@ -101,7 +101,6 @@ void main() {
     expect(bridge, contains('!Number.isFinite(firstLatitude)'));
     expect(bridge, contains('return zones'));
     expect(bridge, contains('clustering.singletonIds.has(zone.id)'));
-    expect(bridge, contains('onClick: clustering.singletonIds.has(zone.id)'));
     expect(bridge, contains(': undefined'));
     expect(bridge, contains('for (const zone of zones) {'));
     expect(bridge, contains('if (zoomBucket >= parkingCounterMinZoom)'));
