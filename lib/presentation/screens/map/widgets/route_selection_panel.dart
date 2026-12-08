@@ -3,8 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/utils/nav_math.dart';
-import '../../../widgets/content_skeleton.dart';
 import '../route_alternatives.dart';
+import 'route_calculation_indicator.dart';
 
 class RouteSelectionPanel extends ConsumerWidget {
   const RouteSelectionPanel({
@@ -65,7 +65,7 @@ class RouteSelectionPanel extends ConsumerWidget {
                     ),
                   ],
                 ),
-                if (loading) RouteSummarySkeleton(label: s.routeBuilding),
+                if (loading) RouteCalculationIndicator(label: s.routeBuilding),
                 if (error case final message?)
                   Row(
                     children: [
