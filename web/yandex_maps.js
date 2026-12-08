@@ -197,6 +197,7 @@
           firstUTurnIndex: osrmFirstUTurnIndex(optionLegs[0]?.steps, points),
           outgoingStreetNames: osrmOutgoingStreetNames(optionLegs, points),
           maneuverPositions: osrmManeuverPositions(optionLegs, points),
+          signalTopology: osrmSignalTopology(optionLegs, points),
           routeLaneSigns: osrmRouteLaneSigns(optionLegs, points),
         };
       };
@@ -280,6 +281,89 @@
       }
     }
     return positions;
+  }
+
+  function osrmSignalTopology(legs, points) {
+    // The existing point-to-point request has one leg. Do not infer topology
+    // across a waypoint without a provider-supplied incoming edge.
+    const steps = legs.length === 1 ? legs[0]?.steps : null;
+    if (!Array.isArray(steps) || steps[0]?.maneuver?.type !== 'depart' ||
+        steps.at(-1)?.maneuver?.type !== 'arrive') return [];
+    const samePosition = (coords, index) => Array.isArray(coords) &&
+      coords[0] === points[index]?.[1] && coords[1] === points[index]?.[0];
+    const angle = (from, to) => (to - from + 540) % 360 - 180;
+    const bearing = value => Number.isInteger(value) && value >= 0 && value < 360;
+    const result = [];
+    let start = 0;
+    for (const [stepIndex, step] of steps.entries()) {
+      const { maneuver, geometry, intersections } = step ?? {};
+      const coordinates = geometry?.coordinates;
+      if (!Array.isArray(coordinates) || !coordinates.length ||
+          !samePosition(maneuver?.location, start) ||
+          !Array.isArray(intersections) || !intersections.length ||
+          !samePosition(intersections[0]?.location, start)) return [];
+      if (stepIndex === steps.length - 1) {
+        return start === points.length - 1 &&
+          coordinates.every(point => samePosition(point, start)) ? result : [];
+      }
+      if (!coordinates.every((point, i) => samePosition(point, start + i))) return [];
+      const end = start + coordinates.length - 1;
+      let vertex = start;
+      for (const [i, intersection] of intersections.entries()) {
+        while (vertex < end && !samePosition(intersection?.location, vertex)) vertex++;
+        if (vertex >= end) return [];
+        const { bearings, entry, in: incoming, out } = intersection;
+        if (!Array.isArray(bearings) || !bearings.every(bearing) ||
+            !Array.isArray(entry) || entry.length !== bearings.length ||
+            !entry.every(allowed => typeof allowed === 'boolean') ||
+            !Number.isInteger(out) || entry[out] !== true) return [];
+        if (stepIndex === 0 && i === 0) {
+          // A departure has no incoming edge, so its alternative exits have
+          // no verified side until we are past the departure vertex.
+          if (entry.some((allowed, exit) => allowed && exit !== out)) {
+            result.push([vertex, true, true, null, null]);
+          }
+          vertex++;
+          continue;
+        }
+        if (!Number.isInteger(incoming) || !bearing(bearings[incoming]) ||
+            result.at(-1)?.[0] >= vertex) return [];
+        const approach = (bearings[incoming] + 180) % 360;
+        let left = false, right = false;
+        for (const [exit, direction] of bearings.entries()) {
+          if (!entry[exit] || exit === out || exit === incoming) continue;
+          const delta = angle(approach, direction);
+          left ||= delta < 0 && delta > -180;
+          right ||= delta > 0;
+          // An exactly reversed alternative has an unresolved side.
+          if (delta === -180) left = right = true;
+        }
+        let instruction = null, side = null;
+        if (i === 0) {
+          const { type, modifier } = maneuver;
+          const isBend = ['turn', 'continue'].includes(type) &&
+            modifier !== 'uturn' && bearings.length === 2;
+          const informational = ['new name', 'notification', 'use lane'].includes(type);
+          if (!isBend && !informational && !(type === 'continue' && modifier === 'straight')) {
+            if (typeof type !== 'string') return [];
+            instruction = modifier ? `${type} ${modifier}` : type;
+            if (modifier === 'uturn' && bearing(maneuver.bearing_before) &&
+                bearing(maneuver.bearing_after)) {
+              const delta = angle(maneuver.bearing_before, maneuver.bearing_after);
+              if (Math.abs(delta) >= 135 && Math.abs(delta) < 175) {
+                side = delta < 0 ? 'left' : 'right';
+              }
+            } else if (['turn', 'continue', 'end of road', 'fork', 'ramp', 'on ramp', 'off ramp'].includes(type)) {
+              if (['left', 'sharp left', 'slight left'].includes(modifier)) side = 'left';
+              if (['right', 'sharp right', 'slight right'].includes(modifier)) side = 'right';
+            }
+          }
+        }
+        result.push([vertex++, left, right, instruction, side]);
+      }
+      start = end;
+    }
+    return [];
   }
 
   function osrmOutgoingStreetNames(legs, points) {
@@ -1986,7 +2070,12 @@
           const start = navigationEntry || coordinates;
           entry.navigationMarkerObject = window.parkTrackNavigationMarker.createOverlay(
             renderingApi, entry.map, entry.element, entry.navigationMarkerStartup,
-            error => failNavigationMarker(entry, error), state.navigationMarkerLights !== false);
+            error => failNavigationMarker(entry, error), state.navigationMarkerLights !== false,
+            lighting => {
+              if (entry.latestState?.navigationDiagnosticEnabled) {
+                entry.onNavigationPose?.(JSON.stringify({ kind: 'turnSignalLighting', ...lighting }));
+              }
+            });
           entry.navigationMarkerStartup = entry.navigationMarkerObject.startup;
           entry.navigationMarkerObject.setHeading(navigationHeading);
           setNavigationCoordinates(entry, start);
@@ -2001,8 +2090,7 @@
           headlightReach: state.navigationMarkerLights === false ? 1 : state.navigationHeadlightReach ?? 1,
           bodyRoll: state.navigationBodyRoll ?? 0,
         });
-        entry.navigationMarkerObject.setManeuverSignal?.(
-          state.navigationSignal, state.navigationFixId);
+        entry.navigationMarkerObject.setManeuverSignal?.(state.navigationSignal);
         animateNavigationMarker(entry, coordinates, state, Boolean(navigationEntry));
       } catch (error) {
         failNavigationMarker(entry, error);

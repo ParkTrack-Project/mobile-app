@@ -6,6 +6,7 @@ import 'package:web/web.dart' as web;
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 import '../utils/nav_math.dart';
+import '../utils/maneuver_signal.dart';
 import '../network/api_exception.dart';
 import 'yandex_web_route_models.dart';
 import '../utils/navigation_lanes.dart';
@@ -137,6 +138,7 @@ YandexRoute _decodeRoute(Map<String, dynamic> value, Point origin) {
     durationSeconds: _nonNegative(value['duration']),
     distanceMeters: _nonNegative(value['distance']),
     hasTolls: value['hasTolls'] == true,
+    signalTopology: parseSignalTopology(value['signalTopology']),
     maneuverPositions: maneuvers is List
         ? [
             for (final position in maneuvers.whereType<num>())

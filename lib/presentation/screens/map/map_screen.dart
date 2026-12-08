@@ -1577,6 +1577,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
               .setAndroidNavigationMarkerVisualState(
                 turnSignalLeftIntensity: on && signal?.side == 'left' ? 1 : 0,
                 turnSignalRightIntensity: on && signal?.side == 'right' ? 1 : 0,
+                turnSignalSide: switch (signal?.side) {
+                  'left' => -1,
+                  'right' => 1,
+                  _ => 0,
+                },
               )
               .onError<PlatformException>((_, _) {}),
         );
@@ -3913,6 +3918,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         initialAccuracy: fix.accuracy,
         requestedOrigin: metadata?.requestedOrigin,
         maneuverPositions: maneuverPositions,
+        signalTopology: metadata?.signalTopology ?? const [],
         totalSeconds: totalSeconds,
         totalMeters: totalMeters,
         destLat: toLat,
@@ -4010,6 +4016,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
           splitGeometry ?? active,
         ),
         outgoingStreetNames: sameGeometry ? source.outgoingStreetNames : null,
+        signalTopology: sameGeometry && source.signalTopology.isNotEmpty
+            ? source.signalTopology
+            : null,
       );
     } catch (_) {
       // The chosen route remains usable when traffic data is unavailable.
@@ -4975,6 +4984,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 focusRect: nativeFocusRect,
                 onMapCreated: (controller) async {
                   _mapController = controller;
+                  _updateNativeTurnSignal(
+                    ref.read(navigationProvider)?.maneuverSignal,
+                  );
                   unawaited(
                     _applyTrafficLayer(
                       controller,

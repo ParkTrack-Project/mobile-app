@@ -35,6 +35,9 @@ final class NavigationMarkerRenderer {
   }
 
   private static final String TAG = "NavigationMarker";
+  private static final String LIGHT_TAG = "ParkTrackTurnSignal";
+  private int lastSignalSide;
+  private boolean lastSignalOn;
   private final SurfaceTexture texture;
   private final NavigationMarkerModel model;
   private static final class Presentation {
@@ -288,6 +291,16 @@ final class NavigationMarkerRenderer {
       glVertexAttribPointer(uv, 2, GL_FLOAT, false, NavigationMarkerModel.Part.STRIDE, 24);
       glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers[i * 2 + 1]);
       glDrawElements(GL_TRIANGLES, part.indices.capacity(), GL_UNSIGNED_SHORT, 0);
+    }
+    final boolean on = state.turnSide != 0 && (state.turnLeft > 0 || state.turnRight > 0);
+    if (state.turnSide != lastSignalSide || on != lastSignalOn) {
+      lastSignalSide = state.turnSide;
+      lastSignalOn = on;
+      final float brakeGain = 1 + .62f * state.brake;
+      Log.d(LIGHT_TAG, "phase=" + (state.turnSide == 0 ? "inactive" : on ? "on" : "off")
+          + " side=" + (state.turnSide < 0 ? "left" : state.turnSide > 0 ? "right" : "none")
+          + " redLeft=" + state.rearLeft * brakeGain + " redRight=" + state.rearRight * brakeGain
+          + " amberLeft=" + state.turnLeft + " amberRight=" + state.turnRight);
     }
   }
 
