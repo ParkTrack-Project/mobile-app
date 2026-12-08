@@ -104,6 +104,21 @@
         }
         vec3 offset = vec3(c*p.x - s*p.z, uNorthSign*(-s*p.x - c*p.z), p.y);
         gl_Position = uViewProjection * vec4(vec3(uAnchor, 0.0) + uScale*offset, 1.0);
+        if (uAttached > 0.5 && uHover > 0.0) {
+          vec4 ground = uViewProjection * vec4(uAnchor, 0.0, 1.0);
+          vec4 lifted = ground + uViewProjection[2] * (uScale * uHover);
+          if (ground.w > .0001 && lifted.w > .0001) {
+            float y = ground.y / ground.w;
+            float naturalLift = max(0.0, lifted.y / lifted.w - y);
+            vec2 groundY = vec2(
+              uViewProjection[0].y - y * uViewProjection[0].w,
+              uViewProjection[1].y - y * uViewProjection[1].w
+            ) * uScale / ground.w;
+            float minimumLift = length(groundY) * uHover * 2.7;
+            float facingDown = smoothstep(.35, .9, abs(uViewDirection.y));
+            gl_Position.y += gl_Position.w * facingDown * max(0.0, minimumLift - naturalLift);
+          }
+        }
         gl_Position.xy = gl_Position.xy * uCrop.xy + gl_Position.w * uCrop.zw;
         vUv = aUv;
         vLocal = aPosition;
