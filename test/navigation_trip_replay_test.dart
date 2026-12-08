@@ -88,7 +88,7 @@ void main() {
           for (final (index, item) in responses.indexed) {
             final request = item.request;
             final seconds = (timeUs - (request['tUs'] as int)).abs() / 1000000;
-              if (seconds > 45) continue;
+            if (seconds > 45) continue;
             final distance = navDistanceM(
               from,
               Point(

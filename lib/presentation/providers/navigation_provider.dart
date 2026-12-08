@@ -678,6 +678,9 @@ class NavigationNotifier extends Notifier<NavigationData?> {
       'confirmedMeters': prepared.totalDistance - remaining,
       'remainingMeters': remaining,
       'offsetMeters': offset,
+      'matchedMeters': prepared.progressAt(observedMatch),
+      'matchedSegment': observedMatch.segment,
+      'matchedBearing': prepared.bearingAt(observedMatch),
       'snapped': next.isSnapped,
       'speedKmh': next.speedAvailable ? next.speedKmh : null,
       'acceleration': next.movement.accelerationMps2,
@@ -702,6 +705,13 @@ class NavigationNotifier extends Notifier<NavigationData?> {
     NavigationTrace.sink?.call('route', {
       'operation': 'reroute',
       'status': 'requested',
+      'reason': 'sustained_reliable_deviation',
+      'offsetMeters': _routeObservation?.routeOffset,
+      'deviationMeters': _offRouteMeters,
+      'accuracyMeters': _positionAccuracy,
+      'snapEntryMeters': _snapEnterMeters,
+      'snapExitMeters': _snapExitMeters,
+      'unjoinedReroute': _unjoinedReroute != null,
       'latitude': from.latitude,
       'longitude': from.longitude,
     }, false);

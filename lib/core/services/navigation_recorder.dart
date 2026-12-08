@@ -107,6 +107,8 @@ class NavigationRecorder extends ChangeNotifier {
       }
       final time = DateTime.now();
       final package = await PackageInfo.fromPlatform();
+      final environment = await storage.environment();
+      const buildCommit = String.fromEnvironment('GIT_COMMIT');
       final id = time.microsecondsSinceEpoch.toString();
       _manifest = {
         'version': 1,
@@ -115,8 +117,10 @@ class NavigationRecorder extends ChangeNotifier {
         'timeUnit': 'microseconds',
         'appVersion': package.version,
         'buildNumber': package.buildNumber,
-        'gitCommit': const String.fromEnvironment('GIT_COMMIT'),
-        ...await storage.environment(),
+        ...environment,
+        'gitCommit': buildCommit.isNotEmpty
+            ? buildCommit
+            : environment['gitCommit'] ?? 'unknown',
         'configuration': {
           'markerLights': markerLights,
           'trafficLayer': trafficLayer,

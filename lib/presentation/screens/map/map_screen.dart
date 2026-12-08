@@ -1153,6 +1153,35 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     _navigationMarkerAnimation?.stop();
     _navigationPoseMotion = motion;
+    final trace = NavigationTrace.sink;
+    final route = motion.route;
+    if (trace != null &&
+        (previous?.route != nav.route ||
+            motion.start.match?.segment != motion.target.match?.segment ||
+            motion.duration == Duration.zero &&
+                motion.start.point != motion.target.point)) {
+      trace('visual_transition', {
+        'reason': previous?.route != nav.route
+            ? 'route_replacement'
+            : _navigationVisualSuspended
+            ? 'visual_suspended'
+            : motion.start.match == null
+            ? 'geographic_handoff'
+            : motion.target.match == null
+            ? 'unsnapped'
+            : 'matched_segment_changed',
+        'durationMs': motion.duration.inMilliseconds,
+        'originSegment': motion.start.match?.segment,
+        'targetSegment': motion.target.match?.segment,
+        'confirmedMeters': nav.confirmedProgressMeters,
+        'targetMeters': motion.target.match == null
+            ? null
+            : route?.progressAt(motion.target.match!),
+        'endMeters': motion.tail == null
+            ? null
+            : route?.progressAt(motion.tail!),
+      }, false);
+    }
     _navigationTailStart = motion.tail;
     _navigationTailLines = motion.route != null && _navigationTailStart != null
         ? motion.route!.remainingLines(_navigationTailStart!)
@@ -1183,12 +1212,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final point = _navigationMarkerPoint;
     if (trace != null && point != null) {
       final nav = ref.read(navigationProvider);
+      final match = _navigationPose?.match;
+      final meters = match == null
+          ? null
+          : nav?.preparedRoute?.progressAt(match);
       trace('visual', {
         'latitude': point.latitude,
         'longitude': point.longitude,
         'heading': nav == null ? null : _visualNavigationHeading(nav),
         'speedMps': nav == null ? null : nav.speedKmh / 3.6,
         'zoom': _myLocationZoom,
+        'visualMeters': meters,
+        'trimMeters': meters ?? nav?.confirmedProgressMeters,
         'following': _navigationFollowing,
         'durationMs': _navigationMarkerAnimation?.duration?.inMilliseconds,
       }, true);
