@@ -616,18 +616,12 @@ class NavigationNotifier extends Notifier<NavigationData?> {
             offset <= 22
         ? _laneIndex?.forTurn(remaining, nextTurn.distanceMeters)
         : null;
-    if (fromFix && _snapped && nextTurn != null) {
-      final decision = prepared.firstUpcomingManeuverIndex(match);
-      final side = switch (nextTurn.direction) {
-        TurnDirection.left || TurnDirection.slightLeft => 'left',
-        TurnDirection.right || TurnDirection.slightRight => 'right',
-        TurnDirection.uTurn => nextTurn.uTurnRight ? 'right' : 'left',
-        _ => null,
-      };
-      if (_signalCommand?.decision != decision) _signalCommand = null;
-      if (side != null && nextTurn.distanceMeters <= 100) {
-        _signalCommand = (decision: decision, side: side);
-      }
+    if (fromFix && _snapped) {
+      _signalCommand = maneuverSignalFor(
+        nextTurn,
+        prepared.firstUpcomingManeuverIndex(match),
+        previous: _signalCommand,
+      );
     }
     final signal = approaching ? null : _signalCommand;
     final next = NavigationData(
