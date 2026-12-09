@@ -882,6 +882,8 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         point,
         source: ref.read(preferredLocationServiceProvider).sourceOf(fix),
         progress: _snapped ? prepared.totalDistance - remaining : null,
+        preferNativeMeasurements:
+            PreferredLocationService.forceFusedLocationEnabled,
       );
       _speedKmh = (_movement.speedMps ?? 0) * 3.6;
       _course = _movement.heading ?? _course;

@@ -10,6 +10,8 @@ import '../storage/location_storage.dart';
 import 'browser_location.dart';
 import 'navigation_trace.dart';
 
+const forceFusedLocation = bool.fromEnvironment('FORCE_FUSED_LOCATION');
+
 abstract final class LocationAccuracyPolicy {
   static const mapCenter = 300.0;
   static const parking = 300.0;
@@ -236,7 +238,7 @@ class PreferredLocationService {
            preferAndroidNetwork ??
            (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     _lastNetwork = initialNetworkPosition;
-    if (initialAcceptedPosition != null) {
+    if (initialAcceptedPosition != null && !forceFusedLocationEnabled) {
       _accepted = initialAcceptedPosition;
       _sources[initialAcceptedPosition] =
           initialAcceptedSource ?? 'initial-reference';
@@ -249,6 +251,14 @@ class PreferredLocationService {
   static const _networkRecoveryEvidenceAge = Duration(seconds: 8);
   static const _networkHypothesisLifetime = Duration(seconds: 25);
   static const _logPrefix = '[ParkTrackLocation]';
+  static const _fusedChannel = EventChannel(
+    'com.parktrack.mobile/fused_location',
+  );
+
+  static bool get forceFusedLocationEnabled =>
+      forceFusedLocation &&
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android;
 
   final LocationPlatformClient _platform;
   final Stream<LocationInput>? _locationInput;
@@ -352,7 +362,9 @@ class PreferredLocationService {
         'hasIndependentNetwork': _recoveryHasIndependentNetwork,
       },
       'arbitration': {
-        'preferAndroidNetwork': _preferAndroidNetwork,
+        'preferAndroidNetwork':
+            _preferAndroidNetwork && !forceFusedLocationEnabled,
+        'forceFusedLocation': forceFusedLocationEnabled,
         'networkPriorityMs': networkPriorityWindow.inMilliseconds,
         'networkEvidenceAgeMs': _networkEvidenceAge.inMilliseconds,
         'networkComparisonWindowMs': _networkComparisonWindow.inMilliseconds,
@@ -375,7 +387,9 @@ class PreferredLocationService {
       if (result.isCompleted ||
           !_isValid(fix) ||
           !LocationAccuracyPolicy.isRecent(fix!, _clock()) ||
-          (_preferAndroidNetwork && fix.isMocked)) {
+          (_preferAndroidNetwork &&
+              !forceFusedLocationEnabled &&
+              fix.isMocked)) {
         return;
       }
       result.complete(fix);
@@ -420,7 +434,7 @@ class PreferredLocationService {
   }
 
   Future<Position> getCurrentPosition() async {
-    if (_locationInput != null) {
+    if (forceFusedLocationEnabled || _locationInput != null) {
       return acquirePosition(maximumAccuracy: LocationAccuracyPolicy.mapCenter);
     }
     await _ensureLocationAccess();
@@ -498,6 +512,7 @@ class PreferredLocationService {
   }
 
   Future<Position?> getLastKnownPosition() async {
+    if (forceFusedLocationEnabled) return recentAcceptedPosition;
     if (_locationInput != null) return _accepted;
     if (_preferAndroidNetwork) {
       try {
@@ -546,13 +561,23 @@ class PreferredLocationService {
         if (network && available != null) _setNetworkAvailability(available);
         final position = event.position;
         if (position != null &&
-            _accept(position, network: network, recordedSource: event.source)) {
+            _accept(
+              position,
+              network: network,
+              recordedSource: event.source,
+              fromForcedFused:
+                  forceFusedLocationEnabled && event.source == 'android-fused',
+            )) {
           yield position;
         }
       }
       return;
     }
     await _ensureLocationAccess();
+    if (forceFusedLocationEnabled) {
+      yield* _watchForcedFusedPositions();
+      return;
+    }
     final settings = _preferAndroidNetwork
         ? AndroidSettings(
             accuracy: LocationAccuracy.high,
@@ -586,6 +611,70 @@ class PreferredLocationService {
       'source': 'android-network',
       'available': available,
     }, false);
+  }
+
+  Stream<Position> _watchForcedFusedPositions() {
+    late final StreamController<Position> controller;
+    final subscriptions = <StreamSubscription<dynamic>>[];
+    controller = StreamController<Position>(
+      onListen: () {
+        const diagnosticSettings = LocationSettings(
+          accuracy: LocationAccuracy.high,
+        );
+        subscriptions.addAll([
+          _networkSource.watchPositions().listen((update) {
+            _setNetworkAvailability(update.providerAvailable);
+            if (update.position case final position?) {
+              _accept(position, network: true);
+            }
+          }, onError: (Object _) => _setNetworkAvailability(false)),
+          _platform
+              .getPositionStream(locationSettings: diagnosticSettings)
+              .listen((position) {
+                _accept(
+                  position,
+                  network: false,
+                  gps: true,
+                  recordedSource:
+                      position is AndroidProviderPosition &&
+                          position.provider == 'fused'
+                      ? 'android-system-fused'
+                      : null,
+                );
+              }, onError: (Object _) {}),
+          _fusedChannel
+              .receiveBroadcastStream()
+              .map((data) => AndroidProviderPosition(data as Map))
+              .listen(
+                (position) {
+                  if (_accept(
+                    position,
+                    network: false,
+                    fromForcedFused: true,
+                  )) {
+                    controller.add(position);
+                  }
+                },
+                onError: (Object error, StackTrace stack) {
+                  controller.addError(
+                    error is PlatformException &&
+                            error.code == 'PERMISSION_DENIED'
+                        ? const PermissionDeniedException(null)
+                        : error,
+                    stack,
+                  );
+                },
+                onDone: () => unawaited(controller.close()),
+              ),
+        ]);
+      },
+      onCancel: () async {
+        await Future.wait(
+          subscriptions.map((subscription) => subscription.cancel()),
+        );
+      },
+    );
+    return controller.stream;
   }
 
   Stream<Position> _watchAndroidPositions(LocationSettings fallbackSettings) {
@@ -760,6 +849,7 @@ class PreferredLocationService {
     required bool network,
     bool gps = false,
     String? recordedSource,
+    bool fromForcedFused = false,
   }) {
     final now = _clock();
     final trace = NavigationTrace.sink;
@@ -821,14 +911,32 @@ class PreferredLocationService {
         'correlatedId': correlatedId,
         'accuracy': position.accuracy,
         'freshnessLimitMs':
-            (network && _preferAndroidNetwork
+            (network && _preferAndroidNetwork && !forceFusedLocationEnabled
                     ? _networkEvidenceAge
                     : LocationAccuracyPolicy.maximumFixAge)
                 .inMilliseconds,
-        if (network)
+        if (network && !forceFusedLocationEnabled)
           'comparisonWindowMs': _networkComparisonWindow.inMilliseconds,
       }, false);
       return accepted;
+    }
+
+    if (forceFusedLocationEnabled) {
+      if (!fromForcedFused) return decide('forced_fused_diagnostics_only');
+      if (!_isValid(position)) return decide('invalid_coordinates_or_accuracy');
+      if (!LocationAccuracyPolicy.isRecent(position, now) ||
+          !_isFresh(position, now, LocationAccuracyPolicy.maximumFixAge)) {
+        return decide('stale_or_future');
+      }
+      final previous = _accepted;
+      if (previous != null &&
+          (!position.timestamp.isAfter(previous.timestamp) ||
+              _measurementGap(position, previous) <= Duration.zero)) {
+        return decide('duplicate_or_out_of_order');
+      }
+      _accepted = position;
+      _sources[position] = source;
+      return decide('forced_fused', accepted: true);
     }
 
     if (!_isValid(position)) return decide('invalid_coordinates_or_accuracy');

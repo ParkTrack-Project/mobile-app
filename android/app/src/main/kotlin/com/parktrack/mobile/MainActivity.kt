@@ -24,6 +24,11 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Surface
 import androidx.core.view.WindowCompat
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import com.yandex.mapkit.MapKitFactory
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -40,6 +45,10 @@ class MainActivity : FlutterActivity() {
     private var networkLocationManager: LocationManager? = null
     private var networkLocationListener: LocationListener? = null
     private var gpsLocationListener: LocationListener? = null
+    private val fusedLocationClient by lazy {
+        LocationServices.getFusedLocationProviderClient(this)
+    }
+    private var fusedLocationCallback: LocationCallback? = null
     private var diagnosticExport: Pair<ByteArray, MethodChannel.Result>? = null
 
     private val headingListener = object : SensorEventListener {
@@ -224,6 +233,19 @@ class MainActivity : FlutterActivity() {
             }
         })
 
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.parktrack.mobile/fused_location",
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                startFusedLocationUpdates(events)
+            }
+
+            override fun onCancel(arguments: Any?) {
+                stopFusedLocationUpdates()
+            }
+        })
+
         headingSensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         headingSensor = headingSensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             ?: headingSensorManager?.getDefaultSensor(
@@ -259,6 +281,7 @@ class MainActivity : FlutterActivity() {
         diagnosticExport = null
         stopNetworkLocationUpdates()
         stopGpsLocationUpdates()
+        stopFusedLocationUpdates()
         stopHeadingUpdates()
         super.onDestroy()
     }
@@ -454,6 +477,51 @@ class MainActivity : FlutterActivity() {
                 locationLog("stream unavailable provider=$provider missing")
             }
         }
+    }
+
+    private fun startFusedLocationUpdates(events: EventChannel.EventSink) {
+        stopFusedLocationUpdates()
+        if (!hasLocationPermission()) {
+            events.error("PERMISSION_DENIED", "Location permission is not granted", null)
+            return
+        }
+
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 400L)
+            .setMinUpdateIntervalMillis(200L)
+            .setMaxUpdateAgeMillis(0L)
+            .setWaitForAccurateLocation(false)
+            .build()
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                if (fusedLocationCallback !== this) return
+                for (location in result.locations) {
+                    events.success(location.toChannelMap() + mapOf(
+                        "provider" to "fused",
+                        "accuracy" to if (location.hasAccuracy()) location.accuracy.toDouble() else -1.0,
+                    ))
+                }
+            }
+        }
+        fusedLocationCallback = callback
+        try {
+            fusedLocationClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
+                .addOnFailureListener { error ->
+                    if (fusedLocationCallback === callback) {
+                        fusedLocationCallback = null
+                        val code = if (error is SecurityException) "PERMISSION_DENIED" else "FUSED_UNAVAILABLE"
+                        events.error(code, "Fused Location updates are unavailable", null)
+                    }
+                }
+        } catch (_: SecurityException) {
+            fusedLocationCallback = null
+            events.error("PERMISSION_DENIED", "Location permission is not granted", null)
+        }
+    }
+
+    private fun stopFusedLocationUpdates() {
+        val callback = fusedLocationCallback ?: return
+        fusedLocationCallback = null
+        fusedLocationClient.removeLocationUpdates(callback)
     }
 
     private fun stopGpsLocationUpdates() {

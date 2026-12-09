@@ -45,6 +45,7 @@ class NavigationMovementEstimator {
     Point point, {
     required String source,
     double? progress,
+    bool preferNativeMeasurements = false,
   }) {
     final switched = _source != source;
     if (switched) {
@@ -64,13 +65,14 @@ class NavigationMovementEstimator {
     _history.add((fix: fix, point: point, progress: progress));
     if (_history.length > 32) _history.removeFirst();
     final native = fix.speed;
-    final nativeReliable =
-        native.isFinite &&
-        native > 0.25 &&
-        native <= 65 &&
-        fix.speedAccuracy.isFinite &&
-        fix.speedAccuracy <= math.max(.8, native * .4) &&
-        fix.accuracy <= 55;
+    final nativeReliable = preferNativeMeasurements
+        ? native.isFinite && native >= 0
+        : native.isFinite &&
+              native > 0.25 &&
+              native <= 65 &&
+              fix.speedAccuracy.isFinite &&
+              fix.speedAccuracy <= math.max(.8, native * .4) &&
+              fix.accuracy <= 55;
     final seconds = origin == null
         ? 0.0
         : time.difference(origin.fix.timestamp).inMicroseconds / 1000000;
@@ -90,11 +92,12 @@ class NavigationMovementEstimator {
     );
     final motion =
         seconds >= .65 && distance >= noise && distance / seconds <= 65;
-    final stopped =
-        !nativeReliable &&
-        seconds >= 2.2 &&
-        uncertainty <= 30 &&
-        distance <= math.max(.75, math.min(2.5, uncertainty * .15));
+    final stopped = preferNativeMeasurements && nativeReliable
+        ? native <= .25
+        : !nativeReliable &&
+              seconds >= 2.2 &&
+              uncertainty <= 30 &&
+              distance <= math.max(.75, math.min(2.5, uncertainty * .15));
     final measured = nativeReliable
         ? native
         : motion
@@ -121,12 +124,15 @@ class NavigationMovementEstimator {
       _speedAt = time;
     }
     if (nativeReliable &&
-        native > 1.1 &&
         fix.heading.isFinite &&
         fix.heading >= 0 &&
-        fix.headingAccuracy <= 45) {
+        (preferNativeMeasurements
+            ? !stopped && fix.heading < 360
+            : native > 1.1 && fix.headingAccuracy <= 45)) {
       _heading = fix.heading;
-    } else if (motion && rawDistance >= noise) {
+    } else if (motion &&
+        rawDistance >= noise &&
+        !(preferNativeMeasurements && stopped)) {
       _heading = navBearingDeg(origin!.point, point);
     }
     return NavigationMovement(

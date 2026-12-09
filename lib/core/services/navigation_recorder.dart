@@ -132,6 +132,8 @@ class NavigationRecorder extends ChangeNotifier {
           'markerLights': markerLights,
           'trafficLayer': trafficLayer,
           'diagnostics': true,
+          'forceFusedLocation':
+              PreferredLocationService.forceFusedLocationEnabled,
           'maximumFixAgeMs':
               LocationAccuracyPolicy.maximumFixAge.inMilliseconds,
           'networkPriorityMs':
