@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:mobile/core/services/navigation_trace.dart';
@@ -9,6 +11,79 @@ import 'package:mobile/core/storage/location_storage.dart';
 
 void main() {
   const grace = Duration(milliseconds: 40);
+
+  test(
+    'forced Fused feeds both live and one-shot consumers exclusively',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      MockStreamHandlerEventSink? fused;
+      messenger.setMockStreamHandler(
+        const EventChannel('com.parktrack.mobile/fused_location'),
+        MockStreamHandler.inline(onListen: (_, events) => fused = events),
+      );
+      final gps = StreamController<Position>.broadcast();
+      final legacy = _position(1, 1, timestamp: _fixAfter(-1000));
+      final network = _FakeNetworkSource(position: legacy);
+      final storage = _FakeLocationStorage(position: legacy);
+      final service = PreferredLocationService(
+        platform: _FakeLocationPlatform(
+          current: legacy,
+          cached: legacy,
+          stream: gps.stream,
+        ),
+        networkSource: network,
+        storage: storage,
+        networkStorage: storage,
+        clock: () => _testNow,
+      );
+      final accepted = <Position>[];
+      final rawSources = <String>{};
+      NavigationTrace.sink = (event, fields, _) {
+        if (event == 'raw_location') rawSources.add(fields['source'] as String);
+      };
+      final subscription = service.watchCurrentPosition().listen(accepted.add);
+      addTearDown(() async {
+        NavigationTrace.sink = null;
+        debugDefaultTargetPlatformOverride = null;
+        await subscription.cancel();
+        await gps.close();
+        await network.close();
+      });
+      await _flush();
+      expect(await service.getLastKnownPosition(), isNull);
+      final current = service.getCurrentPosition();
+      await _flush();
+      gps.add(legacy);
+      network.add(legacy);
+      await _flush();
+      expect(accepted, isEmpty);
+      expect(fused, isNotNull);
+
+      void emit(Position fix) =>
+          fused!.success({...fix.toJson(), 'provider': 'fused'});
+      emit(_position(3, 3, timestamp: _fixAfter(-20000)));
+      emit(_position(91, 3, timestamp: _fixAfter(-800)));
+      emit(_position(3, 3, timestamp: _fixAfter(-700)));
+      emit(_position(2, 2, timestamp: _fixAfter(-750)));
+      emit(_position(4, 4, timestamp: _fixAfter(-200), isMocked: true));
+      await _flush();
+      gps.add(_position(5, 5, timestamp: _fixAfter(-100)));
+      network.add(_position(6, 6, timestamp: _fixAfter(-100)));
+      await _flush();
+
+      expect((await current).latitude, 3);
+      expect(accepted.map((fix) => fix.latitude), [3, 4]);
+      expect(service.acceptedSource, 'android-fused');
+      expect(await service.getLastKnownPosition(), same(accepted.last));
+      expect(rawSources, {'android-fused', 'android-gps', 'android-network'});
+      expect(storage.readCalls, 0);
+      expect(storage.writeCalls, 0);
+    },
+    skip: !const bool.fromEnvironment('FORCE_FUSED_LOCATION'),
+  );
 
   test(
     'isolates correlated GNSS and confirms delayed network across fallback updates',

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/core/services/diagnostic_storage.dart';
 import 'package:mobile/core/services/navigation_recorder.dart';
@@ -29,6 +30,23 @@ void main() {
       buildSignature: 'unrelated-private-value',
     );
   });
+
+  test(
+    'forced Fused is identified in the exported manifest',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await recorder.start(markerLights: true, trafficLayer: false);
+      await recorder.stop();
+      final trip = (await recorder.savedTrips()).single;
+      final archive = ZipDecoder().decodeBytes(await recorder.archive(trip.id));
+      final manifest = jsonDecode(
+        utf8.decode(archive.findFile('manifest.json')!.content),
+      );
+      expect(manifest['configuration']['forceFusedLocation'], isTrue);
+    },
+    skip: !const bool.fromEnvironment('FORCE_FUSED_LOCATION'),
+  );
 
   test(
     'exports an ordered ZIP, samples poses, and ignores unlisted fields',
