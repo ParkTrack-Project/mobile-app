@@ -11,9 +11,7 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
-  pull-requests: read
+permissions: {}
 
 jobs:
   create-release:
@@ -24,6 +22,11 @@ jobs:
        (startsWith(github.head_ref, 'release/') ||
         startsWith(github.head_ref, 'release-')))
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      published_tag: ${{ steps.publish.outputs.tag }}
     concurrency:
       group: create-release-${{ github.event.pull_request.number || inputs.pull_request }}
       cancel-in-progress: false
@@ -64,6 +67,7 @@ jobs:
           ref: ${{ steps.release.outputs.merge_commit }}
 
       - name: Create the tag and release
+        id: publish
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,3 +107,18 @@ jobs:
             git push origin "$MERGE_COMMIT:$tag_ref"
           fi
           gh release create "$tag" --verify-tag --title "$tag" --notes-file "$notes"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
+  dispatch-google-play:
+    needs: create-release
+    if: needs.create-release.outputs.published_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Run Google Play publication for the release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.create-release.outputs.published_tag }}
+        run: gh workflow run publish-google-play.yml --ref "$RELEASE_TAG" -f release_tag="$RELEASE_TAG"
