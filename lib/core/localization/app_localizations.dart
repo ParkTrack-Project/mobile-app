@@ -46,6 +46,8 @@ class AppStrings {
       identical(this, ru) ? 'Без подсветки' : 'Without lights';
   String get recentSearches =>
       identical(this, ru) ? 'Недавние поиски' : 'Recent searches';
+  String get startNavigationAction =>
+      identical(this, ru) ? 'Начать навигацию' : 'Start navigation';
   String get continueNavigation =>
       identical(this, ru) ? 'Продолжить' : 'Continue';
   String get routeNoRoad => identical(this, ru)
