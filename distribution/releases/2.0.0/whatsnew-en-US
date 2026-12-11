@@ -1,9 +1,6 @@
-• The navigation panel shows traffic along the remaining route beneath the travel time.
-• The dedicated 2D/3D control was removed. Use a two-finger gesture to tilt the map.
-• Choose a navigation marker with or without lights. The map traffic switch is now in Navigation settings.
-• Navigation has a refreshed exit dialog and fewer positioning warnings during brief interruptions.
-• Recent searches can be cleared from the history header. Search shows loading previews.
-• Navigation recovers from a stale or incorrect location reference without restarting.
-• Off-route snapping and rerouting now use the authoritative 10/20/30 m thresholds, including overlapping U-turn segments.
-• Hold the version label for three seconds to open diagnostics. Navigation settings are in the General section.
-• The status and system navigation bars are black during guidance in the light theme.
+• Compare routes and change parking during guidance.
+• Updated place and parking cards, parking results and route selection.
+• Added lane guidance, next-street names and a traffic strip.
+• The camera adapts zoom and tilt. The marker adds indicators, brake lights, banking, takeoff and landing.
+• Android uses Fused Location. Improved rerouting and smooth movement.
+• Hold the version label for three seconds to open diagnostics.
