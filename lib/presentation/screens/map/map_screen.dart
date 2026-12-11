@@ -5292,9 +5292,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   navigationLongitude: isNavigating
                       ? navState.currentPosition.longitude
                       : null,
-                  navigationHeading: navState?.hasMoved == true
-                      ? navState!.heading
-                      : _deviceHeading,
+                  navigationHeading: navState == null
+                      ? null
+                      : _visualNavigationHeading(navState),
                   navigationHeadingUp:
                       _navigationFollowing && _navigationHeadingUp,
                   destinationLatitude: mapDestinationPoint?.latitude,
