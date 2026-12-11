@@ -928,28 +928,43 @@ class NavigationNotifier extends Notifier<NavigationData?> {
         ? _laneIndex?.forTurn(remaining, nextTurn.distanceMeters)
         : null;
     final trace = NavigationTrace.sink;
-    _signalTracker?.update(
-      remaining: remaining,
-      speedMps: _movement.speedMps,
-      reliableMatch:
-          _lastFixAt != null &&
-          !_locationUncertain &&
-          !_recalculating &&
-          _positionAccuracy <= LocationAccuracyPolicy.navigationPreferred &&
+    final tracker = _signalTracker;
+    if (!kIsWeb && tracker != null && !tracker.hasTopology) {
+      if (approaching || offRoute) {
+        tracker.updateFromManeuver(null, 0);
+      } else if (fromFix &&
           _snapped &&
-          !observation.pendingRematch,
-      applicable: !approaching && !offRoute,
-      trace: trace == null
-          ? null
-          : (data) => trace('turnSignal', {
-              ...data,
-              'remainingMeters':
-                  data['remainingMeters'] ?? nextTurn?.distanceMeters,
-              'routeRevision': _signalRouteRevision,
-              'guidanceManeuver': nextTurn?.direction.name,
-            }, false),
-    );
-    final signal = _signalTracker?.command;
+          !observation.pendingRematch &&
+          !_recalculating) {
+        tracker.updateFromManeuver(
+          nextTurn,
+          prepared.firstUpcomingManeuverIndex(match),
+        );
+      }
+    } else {
+      tracker?.update(
+        remaining: remaining,
+        speedMps: _movement.speedMps,
+        reliableMatch:
+            _lastFixAt != null &&
+            !_locationUncertain &&
+            !_recalculating &&
+            _positionAccuracy <= LocationAccuracyPolicy.navigationPreferred &&
+            _snapped &&
+            !observation.pendingRematch,
+        applicable: !approaching && !offRoute,
+        trace: trace == null
+            ? null
+            : (data) => trace('turnSignal', {
+                ...data,
+                'remainingMeters':
+                    data['remainingMeters'] ?? nextTurn?.distanceMeters,
+                'routeRevision': _signalRouteRevision,
+                'guidanceManeuver': nextTurn?.direction.name,
+              }, false),
+      );
+    }
+    final signal = tracker?.command;
     final next = NavigationData(
       zoneId: _zoneId,
       route: _route,

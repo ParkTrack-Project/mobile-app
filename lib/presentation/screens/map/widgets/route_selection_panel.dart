@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/utils/nav_math.dart';
 import '../route_alternatives.dart';
+import 'parking_result_formatter.dart';
 import 'route_calculation_indicator.dart';
+import 'route_preview_sheet.dart' show resolveRouteArrivalText;
 
 class RouteSelectionPanel extends ConsumerWidget {
   const RouteSelectionPanel({
@@ -20,6 +22,7 @@ class RouteSelectionPanel extends ConsumerWidget {
     this.error,
     this.active = false,
     this.startLabel,
+    this.previewWalkingDistanceMeters,
   });
 
   final List<RouteOption> options;
@@ -33,12 +36,19 @@ class RouteSelectionPanel extends ConsumerWidget {
   final bool active;
   final String? error;
   final String? startLabel;
+  final int? previewWalkingDistanceMeters;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(l10nProvider);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final arrival = active
+        ? null
+        : resolveRouteArrivalText(
+            routeDurationSeconds: selected?.route.durationSeconds.round(),
+            fallbackText: null,
+          );
     return Align(
       heightFactor: 1,
       alignment: Alignment.bottomCenter,
@@ -61,7 +71,14 @@ class RouteSelectionPanel extends ConsumerWidget {
                       tooltip: s.backToResults,
                       icon: const Icon(Icons.arrow_back),
                     ),
-                    const Spacer(),
+                    Expanded(
+                      child: active
+                          ? const SizedBox.shrink()
+                          : Text(
+                              s.routeReady,
+                              style: theme.textTheme.titleMedium,
+                            ),
+                    ),
                     IconButton(
                       onPressed: onClose,
                       tooltip: s.close,
@@ -111,6 +128,27 @@ class RouteSelectionPanel extends ConsumerWidget {
                     },
                   ),
                 if (options.isNotEmpty) ...[
+                  if (arrival != null ||
+                      (!active && previewWalkingDistanceMeters != null))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Wrap(
+                        spacing: 16,
+                        runSpacing: 4,
+                        children: [
+                          if (arrival != null) Text('${s.arrival} $arrival'),
+                          if (previewWalkingDistanceMeters case final distance?
+                              when !active)
+                            Text(
+                              [
+                                s.toDestination,
+                                formatNavDistance(distance, s),
+                                ?formatParkingWalkingDuration(distance, s),
+                              ].join(' • '),
+                            ),
+                        ],
+                      ),
+                    ),
                   const SizedBox(height: 8),
                   FilledButton(
                     onPressed:

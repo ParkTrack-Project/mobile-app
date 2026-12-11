@@ -80,6 +80,7 @@ void main() {
                   child: RouteSelectionPanel(
                     options: options,
                     selected: options.first,
+                    previewWalkingDistanceMeters: 240,
                     onSelect: (_) {},
                     onClose: () {},
                     onStart: () {},
@@ -92,6 +93,12 @@ void main() {
         await tester.pumpAndSettle();
         final cards = find.byType(Card);
         expect(cards, findsNWidgets(3));
+        expect(find.text(AppStrings.ru.routeReady), findsOneWidget);
+        expect(find.textContaining(AppStrings.ru.arrival), findsOneWidget);
+        expect(
+          find.textContaining(AppStrings.ru.toDestination),
+          findsOneWidget,
+        );
         expect(
           tester.getSize(cards.first).height,
           tester.getSize(cards.last).height,

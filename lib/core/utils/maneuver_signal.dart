@@ -82,6 +82,26 @@ class ManeuverSignalTracker {
   SignalCommand? _active;
 
   SignalCommand? get command => _active;
+  bool get hasTopology => _intersections.isNotEmpty;
+
+  void updateFromManeuver(NavTurn? turn, int decision) {
+    final side = switch (turn?.direction) {
+      TurnDirection.left || TurnDirection.slightLeft => SignalSide.left,
+      TurnDirection.right || TurnDirection.slightRight => SignalSide.right,
+      TurnDirection.uTurn =>
+        turn!.uTurnRight ? SignalSide.right : SignalSide.left,
+      _ => null,
+    };
+    final distance = turn?.distanceMeters;
+    if (side == null ||
+        distance == null ||
+        !distance.isFinite ||
+        distance < 0) {
+      _active = null;
+    } else if (_active != (decision: decision, side: side)) {
+      _active = distance <= 100 ? (decision: decision, side: side) : null;
+    }
+  }
 
   void _advanceToManeuver(double remaining) {
     while (_next < _intersections.length &&

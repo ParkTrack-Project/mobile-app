@@ -32,6 +32,18 @@ void main() {
   final target = route.remainingAtRoutePosition(3)!;
   final intersection = route.remainingAtRoutePosition(2)!;
 
+  test('native maneuver signals keep their distance threshold and latch', () {
+    final tracker = ManeuverSignalTracker(route, const []);
+    tracker.updateFromManeuver(const NavTurn(TurnDirection.left, 101), 3);
+    expect(tracker.command, isNull);
+    tracker.updateFromManeuver(const NavTurn(TurnDirection.left, 100), 3);
+    expect(tracker.command?.side, SignalSide.left);
+    tracker.updateFromManeuver(const NavTurn(TurnDirection.left, 104), 3);
+    expect(tracker.command?.side, SignalSide.left);
+    tracker.updateFromManeuver(null, 3);
+    expect(tracker.command, isNull);
+  });
+
   for (final side in SignalSide.values) {
     ManeuverSignalTracker tracker({
       bool earlierLeft = false,

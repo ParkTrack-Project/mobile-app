@@ -7,7 +7,6 @@ import '../../../../core/utils/nav_math.dart';
 import 'parking_result_formatter.dart';
 import 'external_navigation_alert.dart';
 
-@visibleForTesting
 String? resolveRouteArrivalText({
   required int? routeDurationSeconds,
   required String? fallbackText,

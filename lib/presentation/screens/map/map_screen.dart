@@ -5603,6 +5603,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
                               child: RouteSelectionPanel(
                                 options: _previewOptions,
                                 selected: _selectedPreview,
+                                previewWalkingDistanceMeters: routePreview
+                                    .candidates
+                                    .where(
+                                      (candidate) =>
+                                          candidate.zoneId ==
+                                          routePreview.selectedZoneId,
+                                    )
+                                    .firstOrNull
+                                    ?.distanceToDestinationMeters,
                                 onSelect: _selectRouteOption,
                                 onStart:
                                     routePreviewTarget == null ||
