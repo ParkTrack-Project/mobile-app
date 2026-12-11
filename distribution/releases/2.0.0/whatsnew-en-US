@@ -2,5 +2,4 @@
 • Updated place and parking cards, parking results and route selection.
 • Added lane guidance, next-street names and a traffic strip.
 • The camera adapts zoom and tilt. The marker adds indicators, brake lights, banking, takeoff and landing.
-• Android uses Fused Location. Improved rerouting and smooth movement.
-• Hold the version label for three seconds to open diagnostics.
+• Improved rerouting and smooth movement.
