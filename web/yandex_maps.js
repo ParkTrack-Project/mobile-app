@@ -593,6 +593,7 @@
       entry.userAnimationFrame = null;
     }
     stopNavigationMotion(entry);
+    clearNavigationFollow(entry);
     if (entry.zoneRenderTimer != null) {
       clearTimeout(entry.zoneRenderTimer);
       entry.zoneRenderTimer = null;
@@ -626,6 +627,7 @@
     entry.navigationTarget = null;
     entry.navigationFixId = null;
     entry.navigationBodyRoll = null;
+    entry.visualNavigationBearing = null;
     entry.navigationTrail = null;
     entry.navigationFeatures = new Map();
     entry.destinationMarkerObject = null;
@@ -819,7 +821,7 @@
   }
 
   function cameraAzimuth(degrees) {
-    return (((degrees + 540) % 360) - 180) * Math.PI / 180;
+    return longitudeDelta(degrees, 0) * Math.PI / 180;
   }
 
   function normalizedDeviceHeading(event) {
@@ -1569,7 +1571,7 @@
           tilt: entry.navigationFollowCamera?.tilt,
           cameraLatitude: camera?.[1],
           cameraLongitude: camera?.[0],
-          cameraBearing: entry.map ? mapAzimuthDegrees(entry.map) : null,
+          cameraBearing: entry.map ? -mapAzimuthDegrees(entry.map) : null,
           following: entry.latestState.navigationFollowing,
           durationMs: entry.navigationCorrectionMs,
           roll: entry.latestState.navigationBodyRoll,
@@ -1637,30 +1639,46 @@
     entry.navigationAnimationPositionAt = null;
   }
 
+  function clearNavigationFollow(entry) {
+    if (entry.navigationCameraFrame != null) cancelAnimationFrame(entry.navigationCameraFrame);
+    entry.navigationCameraFrame = null;
+    entry.navigationCameraTime = null;
+    entry.navigationCameraEntry = null;
+    entry.navigationFollowCamera = null;
+  }
+
   function scheduleNavigationFollow(entry) {
     if (entry.navigationCameraFrame != null || !entry.navigationFollowCamera) return;
     entry.navigationCameraFrame = requestAnimationFrame(now => {
       entry.navigationCameraFrame = null;
-      if (!entry.map || entry.userGestureActive || !entry.latestState?.navigationFollowing) {
+      const navigation = entry.latestState?.navigation;
+      if (!entry.map || entry.userGestureActive || !entry.latestState?.navigationFollowing || !navigation) {
         entry.navigationCameraTime = null;
+        entry.navigationCameraEntry = null;
         return;
       }
       const desired = entry.navigationFollowCamera;
       if (!desired) return;
       const dt = Math.min(.07, Math.max(.015, (now - (entry.navigationCameraTime ?? now - 32)) / 1000));
       entry.navigationCameraTime = now;
-      const marker = entry.navigationCoordinates || entry.navigationTarget || desired.center;
+      const marker = entry.navigationCoordinates ?? [navigation[1], navigation[0]];
       const center = [marker[0] + desired.offset[0], marker[1] + desired.offset[1]];
-      const bearing = entry.latestState.navigation?.[3] && entry.visualNavigationBearing != null
-        ? entry.visualNavigationBearing : desired.bearing;
+      const targetBearing = entry.visualNavigationBearing ?? navigation[2] ?? desired.bearing;
+      const headingUp = navigation[3];
+      const bearing = headingUp
+        ? entry.navigationMarkerObject?.headingAt(now) ?? targetBearing : 0;
       const zoom = entry.map.zoom;
       const from = entry.map.center;
-      const azimuth = mapAzimuthDegrees(entry.map);
       const tilt = Number(entry.map.tilt || 0);
-      const angle = longitudeDelta(bearing, azimuth);
+      // Yandex rotates the map counter to the clockwise travel bearing.
+      const azimuth = cameraAzimuth(-bearing);
+      const angle = longitudeDelta(-bearing, mapAzimuthDegrees(entry.map));
       const longitude = longitudeDelta(center[0], from[0]);
       const latitude = center[1] - from[1];
-      if (Math.hypot(longitude, latitude) < .000001 && Math.abs(angle) < .25 &&
+      const transition = entry.navigationCameraEntry;
+      const turning = headingUp && Math.abs(longitudeDelta(targetBearing, bearing)) >= .01;
+      if (!transition && !turning &&
+          Math.hypot(longitude, latitude) < .000001 && Math.abs(angle) < .01 &&
           Math.abs(zoom - desired.zoom) < .015 && Math.abs(tilt - desired.tilt) < .003) {
         entry.navigationCameraTime = null;
         return;
@@ -1668,16 +1686,28 @@
       const positionBlend = 1 - Math.exp(-dt / .15);
       const lensBlend = 1 - Math.exp(-dt / .32);
       const step = (value, limit) => Math.max(-dt * limit, Math.min(dt * limit, value));
+      let nextCenter = [from[0] + longitude * positionBlend, from[1] + latitude * positionBlend];
+      let nextZoom = zoom + step((desired.zoom - zoom) * lensBlend, 1.65);
+      let nextTilt = tilt + step((desired.tilt - tilt) * lensBlend, .59);
+      if (transition) {
+        // Incoming fixes can retarget the entry animation without extending it.
+        const progress = Math.min(1, (now - transition.started) / transition.duration);
+        const ease = 1 - (1 - progress) ** 3;
+        nextCenter = interpolateCoordinates(transition.center, center, ease);
+        nextZoom = transition.zoom + (desired.zoom - transition.zoom) * ease;
+        nextTilt = transition.tilt + (desired.tilt - transition.tilt) * ease;
+        if (progress === 1) entry.navigationCameraEntry = null;
+      }
       entry.map.update({
         margin: desired.margin,
         location: {
-          center: [from[0] + longitude * positionBlend, from[1] + latitude * positionBlend],
-          zoom: zoom + step((desired.zoom - zoom) * lensBlend, 1.65),
+          center: nextCenter,
+          zoom: nextZoom,
           duration: 0,
         },
         camera: {
-          azimuth: cameraAzimuth(azimuth + step(angle * (1 - Math.exp(-dt / .16)), 185)),
-          tilt: tilt + step((desired.tilt - tilt) * lensBlend, .59),
+          azimuth,
+          tilt: nextTilt,
           duration: 0,
         },
       });
@@ -1689,6 +1719,7 @@
     const fixId = state.navigationFixId ?? null;
     const correctionDuration = handoff ? 280 : state.navigationCorrectionMs ?? 280;
     const targetChanged = !entry.navigationTarget?.every((value, i) => value === target[i]);
+    if (!state.navigationLeadLines?.length) entry.visualNavigationBearing = null;
     if (!targetChanged && entry.navigationFixId === fixId &&
         entry.navigationCorrectionMs === correctionDuration) return;
     stopNavigationMotion(entry);
@@ -1696,7 +1727,6 @@
     entry.navigationFixId = fixId;
     entry.navigationCorrectionMs = correctionDuration;
     entry.navigationJitterMeters = state.navigationJitterMeters ?? 0;
-    if (!state.navigationLeadLines?.length) entry.visualNavigationBearing = null;
     if (correctionDuration <= 0 || globalThis.document?.hidden) {
       setNavigationCoordinates(entry, target);
       return;
@@ -1757,7 +1787,7 @@
       const current = entry.navigationCoordinates;
       const dx = longitudeDelta(next[0], current[0]) * Math.cos(current[1] * Math.PI / 180);
       const dy = next[1] - current[1];
-      if (state.navigationLeadLines?.length && state.navigationJitterMeters === 0 &&
+      if ((entry.latestState ?? state).navigationLeadLines?.length && state.navigationJitterMeters === 0 &&
           Math.hypot(dx, dy) > 0.0000001) {
         const bearing = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
         const previous = entry.visualNavigationBearing ?? state.navigation?.[2] ?? bearing;
@@ -1799,10 +1829,6 @@
     entry.navigationFixId = null;
     entry.navigationBodyRoll = null;
     entry.visualNavigationBearing = null;
-    entry.navigationFollowCamera = null;
-    if (entry.navigationCameraFrame != null) cancelAnimationFrame(entry.navigationCameraFrame);
-    entry.navigationCameraFrame = null;
-    entry.navigationCameraTime = null;
   }
 
   function renderSafely(entry, component, renderComponent) {
@@ -2062,9 +2088,6 @@
           entry.navigationTarget = start;
         }
         entry.navigationMarkerObject.setLightsEnabled?.(state.navigationMarkerLights !== false);
-        if (entry.visualNavigationBearing == null) {
-          entry.navigationMarkerObject.setHeading(navigationHeading);
-        }
         entry.navigationMarkerObject.setVisualState?.({
           brakeIntensity: state.navigationMarkerLights === false ? 0 : state.navigationBrakeIntensity ?? 0,
           headlightReach: state.navigationMarkerLights === false ? 1 : state.navigationHeadlightReach ?? 1,
@@ -2072,6 +2095,8 @@
         });
         entry.navigationMarkerObject.setManeuverSignal?.(state.navigationSignal);
         animateNavigationMarker(entry, coordinates, state, Boolean(navigationEntry));
+        entry.navigationMarkerObject.setHeading(entry.visualNavigationBearing ?? navigationHeading);
+        if (state.navigationFollowing && state.navigation[3]) scheduleNavigationFollow(entry);
       } catch (error) {
         failNavigationMarker(entry, error);
         return;
@@ -2079,7 +2104,10 @@
     } else if (entry.navigationMarkerObject || entry.navigationMarkerStartup) {
       clearNavigationMarker(entry, true);
     }
-    if (!state.navigation) entry.navigationMarkerFailed = false;
+    if (!state.navigation) {
+      entry.navigationMarkerFailed = false;
+      clearNavigationFollow(entry);
+    }
     const user = state.user || (entry.navigationMarkerFailed ? state.navigation : null);
     if (user && !entry.landingMarkerObject) {
       const coordinates = [Number(user[1]), Number(user[0])];
@@ -2504,10 +2532,19 @@
         const duration = Math.max(0, Number(durationMilliseconds) || 0);
         const tilt = Math.max(0, Math.min(50, Number(tiltDegrees) || 0)) * Math.PI / 180;
         const margin = [top || 0, right || 0, bottom || 0, left || 0];
-        if (entry.latestState?.navigationFollowing && entry.navigationTarget) {
-          const [markerLon, markerLat] = entry.navigationTarget;
+        const navigation = entry.latestState?.navigation;
+        if (entry.latestState?.navigationFollowing && navigation) {
+          const [markerLon, markerLat] = entry.navigationTarget ?? [navigation[1], navigation[0]];
+          if (!entry.navigationFollowCamera) {
+            entry.navigationCameraEntry = {
+              started: performance.now(),
+              duration: Math.min(duration || 800, 1400),
+              center: [...entry.map.center],
+              zoom: entry.map.zoom,
+              tilt: Number(entry.map.tilt || 0),
+            };
+          }
           entry.navigationFollowCamera = {
-            center: [lon, lat],
             offset: [longitudeDelta(lon, markerLon), lat - markerLat],
             bearing: azimuth,
             zoom,
@@ -2521,7 +2558,7 @@
         const held = entry.navigationMarkerObject && entry.navigationJitterMeters > 0
           ? entry.navigationCoordinates : null;
         const center = entry.navigationAnimationPositionAt?.(performance.now() + duration) || held || [lon, lat];
-        const camera = { azimuth: cameraAzimuth(azimuth), tilt };
+        const camera = { azimuth: cameraAzimuth(navigation ? -azimuth : azimuth), tilt };
         entry.map.update({
           margin,
           location: { center, zoom, duration },
