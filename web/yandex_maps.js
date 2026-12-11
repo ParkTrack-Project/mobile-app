@@ -13,10 +13,6 @@
   let searchJsonpSequence = 0;
   const yandexRouteTimeoutMs = 4000;
   const osrmRouteTimeoutMs = 30000;
-  const promoSelectors = [
-    '[class*="-gotoymaps"]',
-    '[class*="-gototech"]',
-  ];
 
   function normalizeLocale(locale) {
     return locale === 'en_RU' ? 'en_RU' : 'ru_RU';
@@ -597,10 +593,6 @@
       entry.userAnimationFrame = null;
     }
     stopNavigationMotion(entry);
-    if (entry.promoFrame != null) {
-      cancelAnimationFrame(entry.promoFrame);
-      entry.promoFrame = null;
-    }
     if (entry.zoneRenderTimer != null) {
       clearTimeout(entry.zoneRenderTimer);
       entry.zoneRenderTimer = null;
@@ -706,35 +698,6 @@
       entry.zoneRenderTimer = null;
       if (entry.latestState) render(entry, entry.latestState);
     }, 400);
-  }
-
-  function hidePromoElements(root) {
-    if (!root || typeof root.querySelectorAll !== 'function') return;
-    for (const selector of promoSelectors) {
-      if (typeof root.matches === 'function' && root.matches(selector)) {
-        root.style.display = 'none';
-        root.style.visibility = 'hidden';
-      }
-      root.querySelectorAll(selector).forEach((element) => {
-        element.style.display = 'none';
-        element.style.visibility = 'hidden';
-      });
-    }
-    root.querySelectorAll('*').forEach((element) => {
-      if (element.shadowRoot) hidePromoElements(element.shadowRoot);
-    });
-  }
-
-  function schedulePromoScan(entry, roots) {
-    if (entry.destroyed) return;
-    for (const root of roots) entry.pendingPromoRoots.add(root);
-    if (entry.promoFrame != null) return;
-    entry.promoFrame = requestAnimationFrame(() => {
-      entry.promoFrame = null;
-      const pendingRoots = [...entry.pendingPromoRoots];
-      entry.pendingPromoRoots.clear();
-      for (const root of pendingRoots) hidePromoElements(root);
-    });
   }
 
   function addObject(entry, object, group) {
@@ -2399,11 +2362,9 @@
         destinationMarkerElement: null,
         center: [...defaultCenter],
         zoom: defaultZoom,
-        pendingPromoRoots: new Set(),
         cameraFrame: null,
         cameraInAction: false,
         zoneRenderTimer: null,
-        promoFrame: null,
         zoneTapAt: 0,
         userGestureActive: false,
         latestStateJson: null,
@@ -2440,19 +2401,6 @@
         element.removeEventListener('wheel', markUserGesture);
         element.removeEventListener('dblclick', markUserGesture);
       };
-
-      const observer = new MutationObserver((mutations) => {
-        const addedRoots = [];
-        for (const mutation of mutations) {
-          for (const node of mutation.addedNodes) {
-            if (node.nodeType === Node.ELEMENT_NODE) addedRoots.push(node);
-          }
-        }
-        if (addedRoots.length) schedulePromoScan(entry, addedRoots);
-      });
-      observer.observe(element, { childList: true, subtree: true });
-      entry.observer = observer;
-      schedulePromoScan(entry, [element]);
 
       initializeMap(entry);
       attachDeviceHeading(entry);
@@ -2607,7 +2555,6 @@
             true
           );
         }
-        if (entry.observer) entry.observer.disconnect();
         document.removeEventListener('visibilitychange', entry.suspendNavigationMotion);
         if (entry.detachGestureListeners) entry.detachGestureListeners();
         destroyMapInstance(entry);
