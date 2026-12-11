@@ -4,44 +4,78 @@ on:
   pull_request:
     branches: [main]
     types: [closed]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Number of the release pull request already merged into main
+        required: true
+        type: string
 
 permissions:
   contents: write
+  pull-requests: read
 
 jobs:
   create-release:
     if: >-
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.head_ref, 'release/')
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       (startsWith(github.head_ref, 'release/') ||
+        startsWith(github.head_ref, 'release-')))
     runs-on: ubuntu-latest
     concurrency:
-      group: create-release-${{ github.head_ref }}
+      group: create-release-${{ github.event.pull_request.number || inputs.pull_request }}
       cancel-in-progress: false
     steps:
+      - name: Resolve release from the pull request
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pull_request }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::Enter a valid pull request number.'
+            exit 1
+          fi
+          details="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq '
+            select(.merged and .base.ref == "main" and .head.repo.full_name == .base.repo.full_name)
+            | [.head.ref, .merge_commit_sha] | @tsv
+          ')"
+          IFS=$'\t' read -r release_branch merge_commit <<< "$details"
+          if [[ ! "$merge_commit" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "::error::PR #$PR_NUMBER must be merged into main from a branch in this repository."
+            exit 1
+          fi
+          shopt -s nocasematch
+          if [[ ! "$release_branch" =~ ^release[/-]([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Expected a source branch named release/<version> or Release-<version>."
+            exit 1
+          fi
+          printf 'version=%s\nmerge_commit=%s\n' "${BASH_REMATCH[1]}" "$merge_commit" >> "$GITHUB_OUTPUT"
+
       - name: Check out the merged commit
         uses: actions/checkout@v7.0.0
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ steps.release.outputs.merge_commit }}
 
       - name: Create the tag and release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_BRANCH: ${{ github.head_ref }}
-          MERGE_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          MERGE_COMMIT: ${{ steps.release.outputs.merge_commit }}
         run: |
           set -euo pipefail
 
-          if [[ ! "$RELEASE_BRANCH" =~ ^release/([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "Skipping branch $RELEASE_BRANCH. Expected release/<major>.<minor>.<patch>."
-            exit 0
-          fi
-          version="${BASH_REMATCH[1]}"
-          tag="v$version"
+          tag="v$RELEASE_VERSION"
           tag_ref="refs/tags/$tag"
-          notes="distribution/releases/$version/github-release-notes.md"
+          notes="distribution/releases/$RELEASE_VERSION/github-release-notes.md"
 
           if [[ "$(git rev-parse HEAD)" != "$MERGE_COMMIT" ]]; then
             echo "::error::Checkout does not match the merged pull request commit."
