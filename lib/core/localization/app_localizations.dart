@@ -3,6 +3,79 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/settings_provider.dart';
 
 class AppStrings {
+  String get placeRoute => identical(this, ru) ? 'Маршрут' : 'Route';
+  String get placeFindParking =>
+      identical(this, ru) ? 'Найти парковку' : 'Find parking';
+  String get openInYandexNavigator =>
+      identical(this, ru) ? 'В Яндекс Навигатор' : 'Open in Yandex Navigator';
+  String get routeTollConfirmation => identical(this, ru)
+      ? 'Маршрут проходит по платным дорогам. Стоимость проезда неизвестна.'
+      : 'This route includes toll roads. The toll amount is unavailable.';
+  String get routeOptions =>
+      identical(this, ru) ? 'Варианты маршрута' : 'Route options';
+  String get startRouteOption =>
+      identical(this, ru) ? 'Поехали' : 'Start navigation';
+  String get recommendedRoute =>
+      identical(this, ru) ? 'Рекомендуемый маршрут' : 'Recommended route';
+  String get currentRoute =>
+      identical(this, ru) ? 'Текущий маршрут' : 'Current route';
+  String get routeTollRoads =>
+      identical(this, ru) ? 'Платные дороги' : 'Toll roads';
+  String get routeFerries => identical(this, ru) ? 'Паромы' : 'Ferries';
+  String get routeUnpaved =>
+      identical(this, ru) ? 'Грунтовые дороги' : 'Unpaved roads';
+  String get routeOptionsExpired => identical(this, ru)
+      ? 'Маршруты обновлены для текущего местоположения'
+      : 'Routes updated for your current location';
+  String get navigationSettings =>
+      identical(this, ru) ? 'Навигация' : 'Navigation';
+  String get generalSettings => identical(this, ru) ? 'Основное' : 'General';
+  String get trafficOnMap =>
+      identical(this, ru) ? 'Пробки на карте' : 'Traffic on map';
+  String get trafficOnMapDescription => identical(this, ru)
+      ? 'Показывать загруженность дорог вне построенного маршрута.'
+      : 'Show traffic congestion on roads outside the selected route.';
+  String get trafficLayerUnavailable => identical(this, ru)
+      ? 'Слой пробок недоступен на этой платформе.'
+      : 'The traffic layer is unavailable on this platform.';
+  String get navigationMarkerAppearance =>
+      identical(this, ru) ? 'Маркер навигации' : 'Navigation marker';
+  String get markerWithLights =>
+      identical(this, ru) ? 'С подсветкой' : 'With lights';
+  String get markerWithoutLights =>
+      identical(this, ru) ? 'Без подсветки' : 'Without lights';
+  String get recentSearches =>
+      identical(this, ru) ? 'Недавние поиски' : 'Recent searches';
+  String get startNavigationAction =>
+      identical(this, ru) ? 'Начать навигацию' : 'Start navigation';
+  String get continueNavigation =>
+      identical(this, ru) ? 'Продолжить' : 'Continue';
+  String get routeNoRoad => identical(this, ru)
+      ? 'Не найдено подходящей дороги для маршрута'
+      : 'No drivable road found for this route';
+  String get clearSearchHistory =>
+      identical(this, ru) ? 'Очистить историю поиска' : 'Clear search history';
+  String get removeSearchHistoryEntry =>
+      identical(this, ru) ? 'Удалить из истории' : 'Remove from history';
+  String get offRoute => identical(this, ru) ? 'Вы вне маршрута' : 'Off route';
+  String get rerouteFailed => identical(this, ru)
+      ? 'Не удалось обновить маршрут'
+      : 'Could not update the route';
+  String get lowLocationAccuracy => identical(this, ru)
+      ? 'Низкая точность геолокации'
+      : 'Low location accuracy';
+  String get unreliablePosition => identical(this, ru)
+      ? 'Данные геолокации могут быть недостоверными'
+      : 'Location readings may be unreliable';
+  String get networkPositionUnavailable => identical(this, ru)
+      ? 'Сетевое позиционирование недоступно'
+      : 'Network positioning unavailable';
+  String get networkPositionDegraded => identical(this, ru)
+      ? 'Местоположение определяется приблизительно'
+      : 'Using an approximate location';
+  String get temporaryLocationUnavailable => identical(this, ru)
+      ? 'Местоположение временно недоступно'
+      : 'Location temporarily unavailable';
   String get insufficientLocationAccuracy => identical(this, ru)
       ? 'Недостаточная точность геолокации. Попробуйте ещё раз.'
       : 'Location accuracy is too low. Please try again.';
@@ -22,8 +95,24 @@ class AppStrings {
   String get enableWifi =>
       identical(this, ru) ? 'Включить Wi-Fi' : 'Enable Wi-Fi';
   String get wifiLocationHint => identical(this, ru)
-      ? 'Wi-Fi улучшает точность геолокации'
-      : 'Wi-Fi improves location accuracy';
+      ? 'Включите Wi-Fi для более точного определения местоположения'
+      : 'Enable Wi-Fi for more accurate positioning';
+  String get speedUnavailable =>
+      identical(this, ru) ? 'Скорость недоступна' : 'Speed unavailable';
+  String get degradedPosition => identical(this, ru)
+      ? 'Показано последнее местоположение'
+      : 'Showing the last location';
+  String get preciseLocationRecommended => identical(this, ru)
+      ? 'Разрешите точное определение местоположения'
+      : 'Allow precise location';
+  String get paidParkingConfirmation =>
+      identical(this, ru) ? 'Платная парковка' : 'Paid parking';
+  String get routeToThisParking =>
+      identical(this, ru) ? 'Маршрут сюда' : 'Route here';
+  String get returnToRoute =>
+      identical(this, ru) ? 'Вернуться к маршруту' : 'Return to route';
+  String get confirmParkingRoute =>
+      identical(this, ru) ? 'Выбрать маршрут' : 'Use this route';
 
   final String appTitle;
   final String findParking;
@@ -169,6 +258,9 @@ class AppStrings {
   final String timeLabel;
   final String distanceLabel;
   final String speedLabel;
+  final String recommendedLane;
+  final String permittedLane;
+  final String otherLane;
   final String selectTheme;
   final String selectLanguage;
   final String metersSign;
@@ -353,6 +445,9 @@ class AppStrings {
     required this.timeLabel,
     required this.distanceLabel,
     required this.speedLabel,
+    required this.recommendedLane,
+    required this.permittedLane,
+    required this.otherLane,
     required this.selectTheme,
     required this.selectLanguage,
     required this.metersSign,
@@ -542,6 +637,9 @@ class AppStrings {
     timeLabel: 'времени',
     distanceLabel: 'до цели',
     speedLabel: 'км/ч',
+    recommendedLane: 'Рекомендуемая полоса',
+    permittedLane: 'Подходящая полоса',
+    otherLane: 'Другая полоса',
     selectTheme: 'Выберите тему',
     selectLanguage: 'Выберите язык',
     metersSign: 'м',
@@ -744,6 +842,9 @@ class AppStrings {
     timeLabel: 'time',
     distanceLabel: 'to goal',
     speedLabel: 'km/h',
+    recommendedLane: 'Recommended lane',
+    permittedLane: 'Permitted lane',
+    otherLane: 'Other lane',
     selectTheme: 'Select theme',
     selectLanguage: 'Select language',
     metersSign: 'm',

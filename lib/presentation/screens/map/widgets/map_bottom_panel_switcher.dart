@@ -26,7 +26,11 @@ class MapBottomPanelSwitcher extends StatelessWidget {
       layoutBuilder: (currentChild, previousChildren) => Stack(
         fit: expand ? StackFit.expand : StackFit.loose,
         alignment: Alignment.bottomCenter,
-        children: [...previousChildren, ?currentChild],
+        children: [
+          for (final child in previousChildren)
+            IgnorePointer(key: child.key, child: child),
+          ?currentChild,
+        ],
       ),
       transitionBuilder: (child, animation) => FadeTransition(
         opacity: animation,

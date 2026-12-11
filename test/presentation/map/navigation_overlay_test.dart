@@ -35,13 +35,59 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await _pumpOverlay(tester, _navigationData(isOffRoute: true));
     expect(find.text(AppStrings.ru.recalculating), findsNothing);
-    expect(find.text(AppStrings.ru.errorCreatingRoute), findsOneWidget);
+    expect(find.text(AppStrings.ru.offRoute), findsOneWidget);
 
     // Reset the scope before providing a different navigation state.
     await tester.pumpWidget(const SizedBox.shrink());
     await _pumpOverlay(tester, _navigationData(remainingMeters: 10));
 
     expect(find.text(AppStrings.ru.arrival), findsOneWidget);
+  });
+
+  testWidgets('turn card fits a long outgoing street on a narrow screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const name = 'Straße der Internationalen Städtepartnerschaften';
+    await _pumpOverlay(
+      tester,
+      _navigationData(
+        nextTurn: const NavTurn(TurnDirection.right, 250, streetName: name),
+      ),
+      textScaler: const TextScaler.linear(2),
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.widget<Text>(find.text(name)).overflow,
+      TextOverflow.ellipsis,
+    );
+    expect(find.text('250 м'), findsOneWidget);
+    expect(find.byIcon(Icons.turn_right_rounded), findsOneWidget);
+    final icon = tester.getRect(find.byIcon(Icons.turn_right_rounded));
+    final distance = tester.getRect(find.text('250 м'));
+    final street = tester.getRect(find.text(name));
+    expect(distance.left, greaterThan(icon.right));
+    expect(street.left, greaterThan(icon.right));
+    expect(street.top, greaterThanOrEqualTo(distance.bottom));
+    expect(
+      tester
+          .widget<FittedBox>(
+            find.ancestor(
+              of: find.text('250 м'),
+              matching: find.byType(FittedBox),
+            ),
+          )
+          .fit,
+      BoxFit.scaleDown,
+    );
+    expect(
+      find.bySemanticsLabel('${AppStrings.ru.turnRight}, $name'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('bottom bar shows distance, duration and ETA', (tester) async {
@@ -57,6 +103,58 @@ void main() {
     expect(find.bySemanticsLabel(AppStrings.ru.distanceLabel), findsOneWidget);
     expect(find.bySemanticsLabel(AppStrings.ru.arrival), findsOneWidget);
     expect(find.byIcon(Icons.speed_rounded), findsNothing);
+  });
+
+  testWidgets('traffic strip paints lighter colors in the light theme', (
+    tester,
+  ) async {
+    final route = PreparedRoute(
+      const [
+        Point(latitude: 0, longitude: 0),
+        Point(latitude: 0, longitude: .001),
+        Point(latitude: 0, longitude: .002),
+        Point(latitude: 0, longitude: .003),
+        Point(latitude: 0, longitude: .004),
+      ],
+      traffic: const [
+        RouteTraffic.free,
+        RouteTraffic.slow,
+        RouteTraffic.heavy,
+        RouteTraffic.jam,
+      ],
+    );
+    final data = _navigationData(
+      preparedRoute: route,
+      remainingMeters: route.totalDistance,
+    );
+    final strip = find.descendant(
+      of: find.byType(NavigationBottomBar),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is CustomPaint && widget.size.height == 9,
+      ),
+    );
+    await _pumpOverlay(tester, data);
+    expect(
+      strip,
+      paints
+        ..rect()
+        ..rect(color: const Color(0xff67b41a))
+        ..rect(color: const Color(0xfff4d44d))
+        ..rect(color: const Color(0xffeb6538))
+        ..rect(color: const Color(0xffde5254)),
+    );
+
+    await _pumpOverlay(tester, data, brightness: Brightness.dark);
+    await tester.pumpAndSettle();
+    expect(
+      strip,
+      paints
+        ..rect()
+        ..rect(color: Color(RouteTraffic.free.argb))
+        ..rect(color: Color(RouteTraffic.slow.argb))
+        ..rect(color: Color(RouteTraffic.heavy.argb))
+        ..rect(color: const Color(0xffbd7956)),
+    );
   });
 
   testWidgets('close control keeps a full-sized target and confirms stopping', (
@@ -134,9 +232,11 @@ NavigationData _navigationData({
   NavTurn? nextTurn,
   bool isOffRoute = false,
   bool isRecalculating = false,
+  PreparedRoute? preparedRoute,
 }) => NavigationData(
   zoneId: 1,
   route: const [],
+  preparedRoute: preparedRoute,
   remainingMeters: remainingMeters,
   remainingSeconds: remainingSeconds,
   speedKmh: speedKmh,
@@ -152,6 +252,7 @@ Future<void> _pumpOverlay(
   NavigationData data, {
   TextScaler textScaler = TextScaler.noScaling,
   VoidCallback? onFinish,
+  Brightness brightness = Brightness.light,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
@@ -160,6 +261,7 @@ Future<void> _pumpOverlay(
         navigationProvider.overrideWith(() => _TestNavigationNotifier(data)),
       ],
       child: MaterialApp(
+        theme: ThemeData(brightness: brightness),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(textScaler: textScaler),
           child: child!,

@@ -31,32 +31,14 @@
 
   <title>ParkTrack</title>
   <link rel="manifest" href="manifest.json">
-  <style>
-    /* suppressMapOpenBlock is the primary switch; this covers delayed promo DOM. */
-    [class*="-gotoymaps"],
-    [class*="-gototech"] {
-      display: none !important;
-      visibility: hidden !important;
-      width: 0 !important;
-      height: 0 !important;
-      max-width: 0 !important;
-      max-height: 0 !important;
-      overflow: hidden !important;
-      pointer-events: none !important;
-    }
-
-    .ymaps3--controls.ymaps3--controls_bottom.ymaps3--controls_left.ymaps3--controls_horizontal {
-      display: none;
-    }
-  </style>
   <script type="application/json" id="yandex-legacy-api" data-src="https://api-maps.yandex.ru/2.1/?apikey=8177fb59-0ad8-4b24-8045-22878697dfbd&lang=ru_RU&load=package.full"></script>
-  <script src="navigation_marker_geometry.js?v=8"></script>
+  <script src="navigation_marker_geometry.js?v=21"></script>
   <!-- Set content to enabled for a JS API key on a paid tariff with traffic access. -->
   <meta name="yandex-traffic-layer" content="disabled">
   <!-- Enable only when the deployment license covers v2.1 route results in this application. -->
   <meta name="yandex-v21-traffic-routing" content="disabled">
-  <script src="navigation_marker.js?v=12"></script>
-  <script src="yandex_maps.js?v=3.29"></script>
+  <script src="navigation_marker.js?v=26"></script>
+  <script src="yandex_maps.js?v=3.42"></script>
 </head>
 <body>
   <!--

@@ -98,6 +98,7 @@ class ParkingCardSheet extends ConsumerWidget {
     required this.onClose,
     this.onShare,
     this.onOpenExternal,
+    this.onReturnToRoute,
     this.originLatitude,
     this.originLongitude,
     this.candidate,
@@ -110,10 +111,11 @@ class ParkingCardSheet extends ConsumerWidget {
 
   final Zone zone;
   final RouteCandidate? candidate;
-  final VoidCallback onBuildRoute;
+  final VoidCallback? onBuildRoute;
   final VoidCallback onClose;
   final ValueChanged<String?>? onShare;
   final VoidCallback? onOpenExternal;
+  final VoidCallback? onReturnToRoute;
   final double? originLatitude;
   final double? originLongitude;
   final VoidCallback? onBack;
@@ -186,7 +188,7 @@ class ParkingCardSheet extends ConsumerWidget {
 
     return Material(
       color: colors.surface,
-      elevation: 14,
+      elevation: 4,
       borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       clipBehavior: Clip.antiAlias,
       child: SingleChildScrollView(
@@ -199,17 +201,6 @@ class ParkingCardSheet extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(
-              child: Container(
-                width: 42,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: colors.outlineVariant,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
             Row(
               children: [
                 if (onBack != null)
@@ -226,8 +217,9 @@ class ParkingCardSheet extends ConsumerWidget {
                         '${s.parkingNumber}${currentZone.zoneId}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                       address.when(
                         data: (value) => value == null || value.trim().isEmpty
@@ -279,13 +271,24 @@ class ParkingCardSheet extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: _AvailabilityFact(zone: currentZone, s: s),
+                ),
+                if (formatParkingPrice(currentZone.pay, s) case final price?)
+                  Flexible(
+                    child: _Fact(icon: Icons.payments_outlined, text: price),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const Divider(height: 1),
+            const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 6,
               children: [
-                _AvailabilityFact(zone: currentZone, s: s),
-                if (formatParkingPrice(currentZone.pay, s) case final price?)
-                  _Fact(icon: Icons.payments_outlined, text: price),
                 if (currentZone.locationType != null)
                   _Fact(
                     icon: Icons.place_outlined,
@@ -356,8 +359,12 @@ class ParkingCardSheet extends ConsumerWidget {
                 Expanded(
                   child: FilledButton.icon(
                     onPressed: onBuildRoute,
-                    icon: const Icon(Icons.navigation_rounded),
-                    label: Text(s.buildRoute),
+                    icon: const Icon(Icons.alt_route),
+                    label: Text(
+                      onReturnToRoute == null
+                          ? s.buildRoute
+                          : s.routeToThisParking,
+                    ),
                   ),
                 ),
                 if (onOpenExternal != null) ...[
@@ -375,6 +382,14 @@ class ParkingCardSheet extends ConsumerWidget {
                 ],
               ],
             ),
+            if (onReturnToRoute case final onReturn?)
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  onPressed: onReturn,
+                  child: Text(s.returnToRoute),
+                ),
+              ),
           ],
         ),
       ),
@@ -544,30 +559,30 @@ class _AvailabilityFact extends StatelessWidget {
       _ => AppColors.primary,
     };
     final spaces = formatParkingSpaces(freeCount, s) ?? s.noForecast;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.local_parking, size: 16, color: color),
-          const SizedBox(width: 5),
-          Text(spaces, style: TextStyle(fontSize: 12, color: color)),
-          if (freeCount != null && zone.capacity > 0) ...[
-            const SizedBox(width: 3),
-            Text(
-              '/ ${zone.capacity}',
-              style: TextStyle(
-                fontSize: 10,
-                color: color.withValues(alpha: 0.72),
-              ),
+    final theme = Theme.of(context);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Icon(Icons.local_parking, size: 20, color: color),
+        Text(
+          spaces,
+          style: theme.textTheme.titleMedium?.copyWith(
+            color: color,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        if (zone.capacity > 0)
+          Text(
+            freeCount == null
+                ? '${s.capacity} ${zone.capacity}'
+                : '/ ${zone.capacity}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
             ),
-          ],
-        ],
-      ),
+          ),
+      ],
     );
   }
 }

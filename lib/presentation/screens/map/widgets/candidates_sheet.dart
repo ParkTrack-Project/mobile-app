@@ -1,6 +1,6 @@
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import '../../../widgets/content_skeleton.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
@@ -13,14 +13,15 @@ import '../../../providers/parking_address_provider.dart';
 import '../../../providers/time_selector_provider.dart';
 import 'parking_zone_layer.dart';
 import 'parking_result_formatter.dart';
+import 'route_calculation_indicator.dart';
 
 enum CandidateAction { go, openExternal }
 
 enum ParkingResultsPanelState { loading, results, routeBuilding, error }
 
 const _resultsHeaderHeight = 114.0;
-const _androidCandidateAddressFontSize = 12.0;
-const _androidCandidateAddressLineHeight = 1.15;
+const _candidateAddressFontSize = 12.0;
+const _candidateAddressLineHeight = 1.15;
 
 class CandidatesSheet extends ConsumerStatefulWidget {
   const CandidatesSheet({
@@ -224,17 +225,30 @@ class _CandidatesSheetState extends ConsumerState<CandidatesSheet> {
                       Divider(height: 1, color: colors.outlineVariant),
                       Expanded(
                         child: switch (widget.panelState) {
-                          ParkingResultsPanelState.loading => _PanelMessage(
-                            key: const Key('parking_search_loading'),
-                            icon: const CircularProgressIndicator(),
-                            message: s.searching,
+                          ParkingResultsPanelState.loading => Column(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: Text(
+                                  '${s.searching.replaceFirst(RegExp(r"[.…]+$"), '')}...',
+                                ),
+                              ),
+                              Expanded(
+                                child: ResultsSkeleton(
+                                  key: const Key('parking_search_loading'),
+                                  label: s.searching,
+                                  parking: true,
+                                ),
+                              ),
+                            ],
                           ),
-                          ParkingResultsPanelState.routeBuilding =>
-                            _PanelMessage(
-                              key: const Key('parking_route_building'),
-                              icon: const CircularProgressIndicator(),
-                              message: s.routeBuilding,
+                          ParkingResultsPanelState.routeBuilding => Align(
+                            key: const Key('parking_route_building'),
+                            alignment: Alignment.topCenter,
+                            child: RouteCalculationIndicator(
+                              label: s.routeBuilding,
                             ),
+                          ),
                           ParkingResultsPanelState.error => _PanelMessage(
                             key: const Key('parking_search_error'),
                             icon: Icon(
@@ -422,8 +436,6 @@ class _CandidateTile extends ConsumerWidget {
             )),
           );
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final useAndroidCandidateLayout =
-        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     final timeColor = switch (resultTier) {
       ParkingResultTier.good =>
         isDark ? const Color(0xFF81C784) : AppColors.primary,
@@ -437,16 +449,10 @@ class _CandidateTile extends ConsumerWidget {
       _ => AppColors.primary,
     };
     final factWidgets = <Widget>[
-      if (!useAndroidCandidateLayout)
+      if (zone != null && zone!.capacity > 0)
         _Fact(
-          icon: Icons.local_parking,
-          text: availabilityText,
-          color: switch (displayedFreeCount) {
-            null => null,
-            <= 0 => colors.error,
-            1 => const Color(0xFFB48409),
-            _ => AppColors.primary,
-          },
+          icon: Icons.local_parking_outlined,
+          text: '${s.capacity} ${zone!.capacity}',
         ),
       if (priceText != null)
         _Fact(
@@ -486,7 +492,7 @@ class _CandidateTile extends ConsumerWidget {
         color: isLastViewed
             ? colors.primaryContainer.withValues(alpha: 0.35)
             : Colors.transparent,
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+        padding: const EdgeInsets.fromLTRB(14, 9, 12, 9),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -534,33 +540,38 @@ class _CandidateTile extends ConsumerWidget {
                       ],
                     ),
                   ),
-                if (useAndroidCandidateLayout) ...[
-                  const SizedBox(height: 6),
-                  _AvailabilityBadge(
-                    key: Key('parking_candidate_spaces_${candidate.zoneId}'),
-                    text: availabilityText,
-                    freeCount: displayedFreeCount,
-                  ),
-                ],
               ],
             ),
             if ((hasDestination && destinationDistanceText != null) ||
-                (!hasDestination && durationText != null) ||
-                useAndroidCandidateLayout)
+                (!hasDestination && durationText != null))
               const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${s.parkingNumber}${candidate.zoneId}',
-                    key: Key('parking_candidate_title_${candidate.zoneId}'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 7,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        '${s.parkingNumber}${candidate.zoneId}',
+                        key: Key('parking_candidate_title_${candidate.zoneId}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      _AvailabilityBadge(
+                        key: Key(
+                          'parking_candidate_spaces_${candidate.zoneId}',
+                        ),
+                        text: availabilityText,
+                        freeCount: displayedFreeCount,
+                      ),
+                    ],
                   ),
                   address.when(
                     data: (value) => value?.trim().isNotEmpty == true
@@ -575,9 +586,9 @@ class _CandidateTile extends ConsumerWidget {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 color: colors.onSurfaceVariant,
-                                fontSize: _androidCandidateAddressFontSize,
+                                fontSize: _candidateAddressFontSize,
                                 fontWeight: FontWeight.w400,
-                                height: _androidCandidateAddressLineHeight,
+                                height: _candidateAddressLineHeight,
                               ),
                             ),
                           )
@@ -590,8 +601,8 @@ class _CandidateTile extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: colors.onSurfaceVariant,
-                          fontSize: _androidCandidateAddressFontSize,
-                          height: _androidCandidateAddressLineHeight,
+                          fontSize: _candidateAddressFontSize,
+                          height: _candidateAddressLineHeight,
                         ),
                       ),
                     ),
@@ -615,29 +626,26 @@ class _CandidateTile extends ConsumerWidget {
               children: [
                 IconButton.filledTonal(
                   key: Key('parking_candidate_go_${candidate.zoneId}'),
-                  tooltip: s.goAction,
+                  tooltip: s.buildRoute,
                   constraints: const BoxConstraints.tightFor(
-                    width: 46,
-                    height: 46,
+                    width: 48,
+                    height: 48,
                   ),
                   onPressed: () => onAction(CandidateAction.go),
-                  icon: const Icon(Icons.navigation_rounded),
+                  icon: const Icon(Icons.alt_route),
                 ),
                 const SizedBox(width: 4),
-                IconButton.outlined(
+                IconButton(
                   key: Key('parking_candidate_yandex_${candidate.zoneId}'),
                   tooltip: s.openInYandexMaps,
                   constraints: const BoxConstraints.tightFor(
-                    width: 46,
-                    height: 46,
+                    width: 48,
+                    height: 48,
                   ),
                   onPressed: zone?.geometry.isNotEmpty == true
                       ? () => onAction(CandidateAction.openExternal)
                       : null,
-                  icon: const Icon(
-                    Icons.open_in_new_rounded,
-                    color: Color(0xFFE53935),
-                  ),
+                  icon: const Icon(Icons.open_in_new_rounded),
                 ),
               ],
             ),

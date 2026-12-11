@@ -9,17 +9,26 @@ plugins {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
+    implementation("com.google.android.gms:play-services-location:21.2.0")
     implementation("com.yandex.android:maps.mobile:4.19.0-full")
 }
 
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
+val diagnosticCommit = providers.exec {
+    workingDir(rootProject.projectDir.parentFile)
+    commandLine("git", "rev-parse", "HEAD")
+    isIgnoreExitValue = true
+}.standardOutput.asText.map { it.trim() }
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
 android {
     namespace = "com.parktrack.mobile"
+    buildFeatures {
+        resValues = true
+    }
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "30.0.14904198"
     compileOptions {
@@ -39,6 +48,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        resValue("string", "diagnostic_git_commit", diagnosticCommit.get().ifEmpty { "unknown" })
     }
 
     signingConfigs {

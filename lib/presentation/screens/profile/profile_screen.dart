@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -8,6 +11,9 @@ import '../../providers/app_version_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/utils/map_traffic_support.dart';
+import 'navigation_diagnostics_screen.dart';
+import '../../widgets/content_skeleton.dart';
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
@@ -33,100 +39,145 @@ class ProfileScreen extends ConsumerWidget {
 
     return PointerInterceptor(
       intercepting: kIsWeb,
-      child: Scaffold(
-        appBar: AppBar(title: Text(s.settings)),
-        body: ListView(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          children: [
-            // --- Account Section ---
-            _buildSectionHeader(s.account),
-            if (user != null)
-              ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.person)),
-                title: Text(user.fullName ?? user.email),
-                subtitle: Text(user.email),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => GoRouter.of(context).push('/profile/edit'),
-              )
-            else
-              ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.person_outline)),
-                title: Text(s.notAuthenticated),
-              ),
-
-            const Divider(),
-
-            // --- Appearance Section ---
-            _buildSectionHeader(s.appearance),
-            ListTile(
-              leading: const Icon(Icons.palette_outlined),
-              title: Text(s.theme),
-              subtitle: Text(_themeModeName(settings.themeMode, s)),
-              onTap: () => _showThemePicker(context, ref, s),
-            ),
-
-            const Divider(),
-
-            // --- Language Section ---
-            _buildSectionHeader(s.language),
-            ListTile(
-              leading: const Icon(Icons.language_outlined),
-              title: Text(s.language),
-              subtitle: Text(_languageName(settings.locale?.languageCode, s)),
-              onTap: () => _showLanguagePicker(context, ref, s),
-            ),
-
-            const Divider(),
-
-            // --- Information Section ---
-            _buildSectionHeader(s.info),
-            ListTile(
-              leading: const Icon(Icons.privacy_tip_outlined),
-              title: Text(s.privacyPolicy),
-              onTap: () => _launchUrl('https://parktrack.app/privacy'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline),
-              title: Text(s.dataErasure),
-              onTap: () => _launchUrl('https://parktrack.app/data-erasure'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.code_outlined),
-              title: Text(s.github),
-              onTap: () => _launchUrl('https://github.com/ParkTrack-Project'),
-            ),
-
-            const SizedBox(height: 32),
-
-            if (user != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: OutlinedButton.icon(
-                  onPressed: () => _showLogoutDialog(context, ref, s),
-                  icon: const Icon(Icons.logout, color: Colors.red),
-                  label: Text(
-                    s.logout,
-                    style: const TextStyle(color: Colors.red),
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: const SystemUiOverlayStyle(
+          systemNavigationBarColor: Colors.black,
+          systemNavigationBarIconBrightness: Brightness.light,
+          systemNavigationBarContrastEnforced: true,
+        ),
+        child: Scaffold(
+          appBar: AppBar(title: Text(s.settings)),
+          body: SafeArea(
+            top: false,
+            bottom: true,
+            child: ListView(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              children: [
+                // --- Account Section ---
+                _buildSectionHeader(s.account),
+                if (authState.maybeWhen(
+                  loading: () => true,
+                  orElse: () => false,
+                ))
+                  const ListTile(
+                    leading: SkeletonBlock(width: 40, height: 40),
+                    title: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: SkeletonBlock(width: 132, height: 14),
+                    ),
+                    subtitle: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: SkeletonBlock(width: 172, height: 11),
+                    ),
+                  )
+                else if (user != null)
+                  ListTile(
+                    leading: const CircleAvatar(child: Icon(Icons.person)),
+                    title: Text(user.fullName ?? user.email),
+                    subtitle: Text(user.email),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => GoRouter.of(context).push('/profile/edit'),
+                  )
+                else
+                  ListTile(
+                    leading: const CircleAvatar(
+                      child: Icon(Icons.person_outline),
+                    ),
+                    title: Text(s.notAuthenticated),
                   ),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: Colors.red),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+
+                const Divider(),
+
+                _buildSectionHeader(s.generalSettings),
+                ListTile(
+                  leading: const Icon(Icons.navigation_outlined),
+                  title: Text(s.navigationSettings),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const NavigationSettingsPage(),
+                    ),
                   ),
                 ),
-              ),
 
-            const SizedBox(height: 24),
-            appVersion.maybeWhen(
-              data: (version) => Center(
-                child: Text(
-                  version.label,
-                  style: TextStyle(color: Colors.grey.shade500, fontSize: 12),
+                const Divider(),
+
+                // --- Appearance Section ---
+                _buildSectionHeader(s.appearance),
+                ListTile(
+                  leading: const Icon(Icons.palette_outlined),
+                  title: Text(s.theme),
+                  subtitle: Text(_themeModeName(settings.themeMode, s)),
+                  onTap: () => _showThemePicker(context, ref, s),
                 ),
-              ),
-              orElse: () => const SizedBox.shrink(),
+
+                const Divider(),
+
+                // --- Language Section ---
+                _buildSectionHeader(s.language),
+                ListTile(
+                  leading: const Icon(Icons.language_outlined),
+                  title: Text(s.language),
+                  subtitle: Text(
+                    _languageName(settings.locale?.languageCode, s),
+                  ),
+                  onTap: () => _showLanguagePicker(context, ref, s),
+                ),
+
+                // --- Information Section ---
+                _buildSectionHeader(s.info),
+                ListTile(
+                  leading: const Icon(Icons.privacy_tip_outlined),
+                  title: Text(s.privacyPolicy),
+                  onTap: () => _launchUrl('https://parktrack.app/privacy'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.delete_outline),
+                  title: Text(s.dataErasure),
+                  onTap: () => _launchUrl('https://parktrack.app/data-erasure'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.code_outlined),
+                  title: Text(s.github),
+                  onTap: () =>
+                      _launchUrl('https://github.com/ParkTrack-Project'),
+                ),
+
+                const SizedBox(height: 32),
+
+                if (user != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: OutlinedButton.icon(
+                      onPressed: () => _showLogoutDialog(context, ref, s),
+                      icon: const Icon(Icons.logout, color: Colors.red),
+                      label: Text(
+                        s.logout,
+                        style: const TextStyle(color: Colors.red),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: Colors.red),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                    ),
+                  ),
+
+                const SizedBox(height: 24),
+                appVersion.maybeWhen(
+                  data: (version) => _VersionHoldLabel(
+                    label: version.label,
+                    onActivated: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const NavigationDiagnosticsScreen(),
+                      ),
+                    ),
+                  ),
+                  orElse: () => const SizedBox.shrink(),
+                ),
+                const SizedBox(height: 16),
+              ],
             ),
-            const SizedBox(height: 16),
-          ],
+          ),
         ),
       ),
     );
@@ -320,6 +371,222 @@ class ProfileScreen extends ConsumerWidget {
             child: Text(s.logout, style: const TextStyle(color: Colors.red)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _VersionHoldLabel extends StatefulWidget {
+  const _VersionHoldLabel({required this.label, required this.onActivated});
+
+  final String label;
+  final VoidCallback onActivated;
+
+  @override
+  State<_VersionHoldLabel> createState() => _VersionHoldLabelState();
+}
+
+class _VersionHoldLabelState extends State<_VersionHoldLabel> {
+  static const _holdDuration = Duration(seconds: 3);
+  static const _cancelDistance = 12.0;
+
+  Timer? _timer;
+  Offset? _downPosition;
+  bool _pressed = false;
+
+  void _start(PointerDownEvent event) {
+    _timer?.cancel();
+    _downPosition = event.position;
+    setState(() => _pressed = true);
+    _timer = Timer(_holdDuration, () {
+      if (!mounted || !_pressed) return;
+      HapticFeedback.mediumImpact();
+      widget.onActivated();
+      _cancel();
+    });
+  }
+
+  void _move(PointerMoveEvent event) {
+    final down = _downPosition;
+    if (down != null && (event.position - down).distance > _cancelDistance) {
+      _cancel();
+    }
+  }
+
+  void _cancel([PointerEvent? _]) {
+    _timer?.cancel();
+    _timer = null;
+    _downPosition = null;
+    if (mounted && _pressed) setState(() => _pressed = false);
+  }
+
+  @override
+  void dispose() {
+    _cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: _start,
+    onPointerMove: _move,
+    onPointerUp: _cancel,
+    onPointerCancel: _cancel,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+      decoration: BoxDecoration(
+        color: _pressed
+            ? Theme.of(context).colorScheme.primary.withValues(alpha: .08)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Center(
+        child: Text(
+          widget.label,
+          style: TextStyle(color: Colors.grey.shade500, fontSize: 12),
+        ),
+      ),
+    ),
+  );
+}
+
+class NavigationSettingsPage extends ConsumerWidget {
+  const NavigationSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final s = ref.watch(l10nProvider);
+    return PointerInterceptor(
+      intercepting: kIsWeb,
+      child: Scaffold(
+        appBar: AppBar(title: Text(s.navigationSettings)),
+        body: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          children: [
+            SwitchListTile(
+              secondary: const Icon(Icons.traffic_outlined),
+              title: Text(s.trafficOnMap),
+              subtitle: Text(
+                mapTrafficSupported
+                    ? s.trafficOnMapDescription
+                    : s.trafficLayerUnavailable,
+              ),
+              value: mapTrafficSupported && settings.trafficLayerVisible,
+              onChanged: mapTrafficSupported
+                  ? ref.read(settingsProvider.notifier).setTrafficLayerVisible
+                  : null,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s.navigationMarkerAppearance,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final stacked =
+                          constraints.maxWidth <
+                          300 * MediaQuery.textScalerOf(context).scale(1);
+                      final width = stacked
+                          ? constraints.maxWidth
+                          : (constraints.maxWidth - 8) / 2;
+                      return Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final enabled in [true, false])
+                            SizedBox(
+                              width: width,
+                              child: _MarkerOption(
+                                enabled: enabled,
+                                selected:
+                                    enabled == settings.navigationMarkerLights,
+                                label: enabled
+                                    ? s.markerWithLights
+                                    : s.markerWithoutLights,
+                                onTap: () => ref
+                                    .read(settingsProvider.notifier)
+                                    .setNavigationMarkerLights(enabled),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MarkerOption extends StatelessWidget {
+  const _MarkerOption({
+    required this.enabled,
+    required this.selected,
+    required this.label,
+    required this.onTap,
+  });
+
+  final bool enabled;
+  final bool selected;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Semantics(
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      child: Card.outlined(
+        margin: EdgeInsets.zero,
+        color: selected ? colors.primaryContainer : colors.surface,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              children: [
+                Image.asset(
+                  enabled
+                      ? 'assets/navigation_marker_preview_lit.png'
+                      : 'assets/navigation_marker_preview_unlit.png',
+                  height: 80,
+                  excludeFromSemantics: true,
+                ),
+                Row(
+                  children: [
+                    Icon(
+                      selected
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                      size: 20,
+                      color: selected
+                          ? colors.primary
+                          : colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(label, style: theme.textTheme.labelLarge),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

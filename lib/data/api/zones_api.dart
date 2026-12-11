@@ -10,6 +10,7 @@ class ZonesApi {
   Future<List<ZoneMapItemDto>> getZones({
     required String bbox,
     String view = 'map',
+    bool? freshOnly,
     bool? isActive,
     int? minFreeCount,
     double? minConfidence,
@@ -24,6 +25,7 @@ class ZonesApi {
         bbox: bbox,
         parameters: {
           'view': view,
+          'fresh_only': freshOnly,
           'is_active': isActive,
           'min_free_count': minFreeCount,
           'min_confidence': minConfidence,

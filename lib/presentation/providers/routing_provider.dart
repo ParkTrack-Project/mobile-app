@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 import '../../core/network/api_exception.dart';
+import '../../core/services/navigation_trace.dart';
 import '../../domain/models/route_result.dart';
+import '../screens/map/route_camera.dart';
 import 'app_providers.dart';
 import 'filters_provider.dart';
 import 'parking_search_provider.dart';
@@ -29,6 +31,7 @@ class Destination with _$Destination {
     required double latitude,
     required double longitude,
     String? name,
+    String? address,
   }) = _Destination;
 }
 
@@ -122,6 +125,11 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
     required Future<void> Function() retry,
   }) {
     final failure = AppFailure.from(error, fallback: fallback);
+    NavigationTrace.sink?.call('route', {
+      'operation': 'planning',
+      'status': 'failed',
+      'failure': failure.kind.name,
+    }, false);
     final cached = _stableState;
     if (failure.isRecoverable && cached != null) {
       state = cached;
@@ -138,6 +146,7 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
   Future<void> searchParking({
     required double originLat,
     required double originLon,
+    Future<void> Function()? retry,
   }) async {
     final generation = ++_requestGeneration;
     _cancelToken?.cancel('Superseded by a newer routing request');
@@ -179,7 +188,9 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
       _publishFailure(
         e,
         fallback: AppFailureKind.network,
-        retry: () => searchParking(originLat: originLat, originLon: originLon),
+        retry:
+            retry ??
+            () => searchParking(originLat: originLat, originLon: originLon),
       );
     }
   }
@@ -192,6 +203,7 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
     int? routeDistanceMeters,
     int? routeDurationSeconds,
     Future<RouteGeometry?> Function()? routeGeometryFallback,
+    Future<void> Function()? retry,
   }) async {
     final generation = ++_requestGeneration;
     _cancelToken?.cancel('Superseded by a newer routing request');
@@ -221,29 +233,34 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
       );
       if (generation != _requestGeneration || cancelToken.isCancelled) return;
       RouteGeometry? fallbackGeometry;
-      final primaryPolyline = routePolyline ?? route.routePolyline;
+      final primaryPolyline =
+          _usablePolyline(routePolyline) ??
+          _usablePolyline(route.routePolyline);
       if ((primaryPolyline == null || primaryPolyline.length < 2) &&
           routeGeometryFallback != null) {
-        fallbackGeometry = await routeGeometryFallback();
+        fallbackGeometry = await _boundedRequest(
+          routeGeometryFallback(),
+          cancelToken,
+        );
         if (generation != _requestGeneration || cancelToken.isCancelled) {
           return;
         }
       }
       final resolvedPolyline =
-          routePolyline ?? route.routePolyline ?? fallbackGeometry?.points;
+          primaryPolyline ?? _usablePolyline(fallbackGeometry?.points);
       if (resolvedPolyline == null || resolvedPolyline.length < 2) {
         throw StateError('The routing services returned no driving route');
       }
       route = route.copyWith(
         routePolyline: resolvedPolyline,
         routeDistanceMeters:
+            fallbackGeometry?.distanceMeters ??
             routeDistanceMeters ??
-            route.routeDistanceMeters ??
-            fallbackGeometry?.distanceMeters,
+            route.routeDistanceMeters,
         routeDurationSeconds:
+            fallbackGeometry?.durationSeconds ??
             routeDurationSeconds ??
-            route.routeDurationSeconds ??
-            fallbackGeometry?.durationSeconds,
+            route.routeDurationSeconds,
       );
       state = RoutingState.routePreview(route);
       _stableState = state;
@@ -254,20 +271,35 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
       _publishFailure(
         e,
         fallback: AppFailureKind.routeLoad,
-        retry: () => buildRoute(
-          originLat: originLat,
-          originLon: originLon,
-          selectedZoneId: selectedZoneId,
-          routePolyline: routePolyline,
-          routeDistanceMeters: routeDistanceMeters,
-          routeDurationSeconds: routeDurationSeconds,
-          routeGeometryFallback: routeGeometryFallback,
-        ),
+        retry:
+            retry ??
+            () => buildRoute(
+              originLat: originLat,
+              originLon: originLon,
+              selectedZoneId: selectedZoneId,
+              routePolyline: routePolyline,
+              routeDistanceMeters: routeDistanceMeters,
+              routeDurationSeconds: routeDurationSeconds,
+              routeGeometryFallback: routeGeometryFallback,
+            ),
       );
     }
   }
 
-  void showDestinationRoutePreview(RouteGeometry geometry) {
+  List<Point>? _usablePolyline(List<Point>? points) {
+    if (points == null || points.length < 2) return null;
+    final valid = validRoutePoints(points);
+    if (valid.length != points.length ||
+        valid.every((point) => point == valid.first)) {
+      return null;
+    }
+    return points;
+  }
+
+  void showDestinationRoutePreview(
+    RouteGeometry geometry, {
+    int zoneId = destinationRouteZoneId,
+  }) {
     if (geometry.points.length < 2) {
       throw ArgumentError.value(
         geometry.points,
@@ -284,7 +316,7 @@ class RoutingNotifier extends StateNotifier<RoutingState> {
       ActiveRoute(
         routeId: 0,
         status: 'ready',
-        selectedZoneId: destinationRouteZoneId,
+        selectedZoneId: zoneId,
         routePolyline: geometry.points,
         routeDistanceMeters: geometry.distanceMeters,
         routeDurationSeconds: geometry.durationSeconds,

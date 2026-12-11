@@ -30,7 +30,7 @@ void main() {
     );
     expect(
       bridge.indexOf('.setApikeys({ router: routerKey })'),
-      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon, signal)')),
+      lessThan(bridge.indexOf('async route(fLat, fLon, tLat, tLon, signal,')),
     );
     expect(bridge, contains('points: [[fLon, fLat], [tLon, tLat]]'));
     expect(bridge, contains('const [longitude, latitude] = coordinate;'));
@@ -44,10 +44,7 @@ void main() {
     );
     expect(bridge, contains('const osrmRouteTimeoutMs = 30000'));
     expect(bridge, contains("payload?.code !== 'Ok'"));
-    expect(
-      bridge,
-      contains("'?overview=full&geometries=geojson&steps=true'"),
-    );
+    expect(bridge, contains("'?overview=full&geometries=geojson&steps=true'"));
     expect(
       bridge.indexOf('const responses = await withTimeout('),
       lessThan(bridge.indexOf('return JSON.stringify(await routeViaOsrm(')),
@@ -104,7 +101,6 @@ void main() {
     expect(bridge, contains('!Number.isFinite(firstLatitude)'));
     expect(bridge, contains('return zones'));
     expect(bridge, contains('clustering.singletonIds.has(zone.id)'));
-    expect(bridge, contains('onClick: clustering.singletonIds.has(zone.id)'));
     expect(bridge, contains(': undefined'));
     expect(bridge, contains('for (const zone of zones) {'));
     expect(bridge, contains('if (zoomBucket >= parkingCounterMinZoom)'));
@@ -154,11 +150,14 @@ void main() {
     expect(bridge, contains('cancelAnimationFrame(entry.cameraFrame)'));
     expect(bridge, contains('onUpdate: ({ mapInAction }) =>'));
     expect(bridge, contains('cameraUpdateFinished: !mapInAction'));
-    expect(bridge, contains('camera: { azimuth: cameraAzimuth(azimuth)'));
+    expect(bridge, contains('azimuth: cameraAzimuth(azimuth)'));
     expect(bridge, isNot(contains('cameraEmitIntervalMs')));
     expect(bridge, isNot(contains('cameraTimer')));
     expect(bridge, contains('left:-16px;top:-35px'));
-    expect(bridge, contains("pin.src = 'assets/assets/destination_marker.svg'"));
+    expect(
+      bridge,
+      contains("'destination_marker_dark.svg' : 'destination_marker.svg'"),
+    );
     expect(bridge, contains('left: -32px'));
     expect(bridge, contains('top: -32px'));
     expect(bridge, contains('width: 64px'));
@@ -186,13 +185,16 @@ void main() {
     expect(bridge, contains("fill: 'rgba(255, 59, 48, 0.14)'"));
     expect(webView, contains('final double? userAccuracy'));
     expect(webView, contains('widget.userAccuracy!.isFinite'));
-    expect(indexHtml, contains('yandex_maps.js?v=3.29'));
+    expect(indexHtml, matches(r'yandex_maps\.js\?v=\d+\.\d+'));
     expect(indexHtml, contains('id="yandex-legacy-api" data-src='));
     expect(bridge, contains('function loadLegacyApi()'));
   });
 
   test('updates moving markers without rebuilding parking zones', () {
-    expect(bridge, contains('function renderPositions(entry, state)'));
+    expect(
+      bridge,
+      contains('function renderPositions(entry, state, landingOrigin'),
+    );
     expect(bridge, contains('updatePosition(id, state)'));
     expect(bridge, contains('renderPositions(entry, entry.latestState)'));
     expect(

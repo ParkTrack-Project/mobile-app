@@ -15,6 +15,9 @@ class DrivingRoute extends Equatable {
 
   /// Section starts with actionable annotations, as edge index plus offset.
   final List<double> maneuverPositions;
+  final bool hasTolls;
+  final bool hasFerries;
+  final bool hasUnpavedRoads;
 
   /// Geometry edge index of the first driving maneuver, if it is a U-turn.
   final int? firstUTurnIndex;
@@ -25,6 +28,11 @@ class DrivingRoute extends Equatable {
   /// Whether to turn right during the U-turn, when MapKit supplies the direction.
   final bool? firstUTurnRight;
 
+  /// Outgoing road names keyed by geometry edge index plus segment offset.
+  final Map<double, String> outgoingStreetNames;
+  /// Lane signs and their associated maneuvers, indexed along [geometry].
+  final List<dynamic> routeLaneSigns;
+
   const DrivingRoute._(
     this.geometry,
     this.metadata,
@@ -33,6 +41,11 @@ class DrivingRoute extends Equatable {
     this.firstUTurnIndex,
     this.firstUTurnSegmentOffset,
     this.firstUTurnRight,
+    this.outgoingStreetNames,
+    this.routeLaneSigns,
+    this.hasTolls,
+    this.hasFerries,
+    this.hasUnpavedRoads,
   );
 
   factory DrivingRoute._fromJson(Map<dynamic, dynamic> json) {
@@ -48,6 +61,16 @@ class DrivingRoute extends Equatable {
       json['firstUTurnIndex'] as int?,
       (json['firstUTurnSegmentOffset'] as num?)?.toDouble() ?? 0,
       json['firstUTurnRight'] as bool?,
+      Map.unmodifiable({
+        for (final entry
+            in (json['outgoingStreetNames'] as Map? ?? const {}).entries)
+          if (entry.key is num && entry.value is String)
+            (entry.key as num).toDouble(): entry.value as String,
+      }),
+      List.unmodifiable(json['routeLaneSigns'] as List? ?? const []),
+      json['hasTolls'] == true,
+      json['hasFerries'] == true,
+      json['hasUnpavedRoads'] == true,
     );
   }
 
@@ -60,6 +83,11 @@ class DrivingRoute extends Equatable {
         firstUTurnIndex,
         firstUTurnSegmentOffset,
         firstUTurnRight,
+        outgoingStreetNames,
+        routeLaneSigns,
+        hasTolls,
+        hasFerries,
+        hasUnpavedRoads,
       ];
 
   @override

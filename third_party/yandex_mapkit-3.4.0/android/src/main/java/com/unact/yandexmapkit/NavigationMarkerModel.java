@@ -40,8 +40,9 @@ final class NavigationMarkerModel {
   /** Immutable snapshot shared between the map and render threads. */
   static final class VisualState {
     final float[] values;
-    final float hover, radius, softness, pitch, roll, internal, rearLeft, rearRight,
-        turnLeft, turnRight;
+    final float hover, radius, softness, shadowOpacity, pitch, roll, front, internal, rearLeft, rearRight,
+        turnLeft, turnRight, brake, headlightReach, bodyScale, groundLightScale;
+    final int turnSide;
 
     VisualState(NavigationMarkerModel model, VisualState previous, Map<?, ?> update) {
       values = new float[model.controls.length];
@@ -54,15 +55,24 @@ final class NavigationMarkerModel {
             : previous == null ? control.initial : previous.values[i];
       }
       hover = value(model, "hoverHeight");
+      bodyScale = value(model, "bodyScale");
+      groundLightScale = value(model, "groundLightScale");
       radius = value(model, "shadowRadius");
       softness = value(model, "shadowSoftness");
+      shadowOpacity = value(model, "shadowOpacity");
       pitch = value(model, "bodyPitch");
       roll = value(model, "bodyRoll");
+      front = value(model, "frontLightIntensity");
       internal = value(model, "internalLightIntensity");
-      rearLeft = value(model, "rearLightLeftIntensity");
-      rearRight = value(model, "rearLightRightIntensity");
+      final Object side = update.get("turnSignalSide");
+      turnSide = side instanceof Number ? Integer.signum(((Number) side).intValue())
+          : previous == null ? 0 : previous.turnSide;
+      rearLeft = turnSide < 0 ? 0 : value(model, "rearLightLeftIntensity");
+      rearRight = turnSide > 0 ? 0 : value(model, "rearLightRightIntensity");
       turnLeft = value(model, "turnSignalLeftIntensity");
       turnRight = value(model, "turnSignalRightIntensity");
+      brake = value(model, "brakeIntensity");
+      headlightReach = value(model, "headlightReach");
     }
 
     private float value(NavigationMarkerModel model, String name) {

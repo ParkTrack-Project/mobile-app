@@ -205,9 +205,11 @@ public class YandexMapController implements
             if (call.method.equals("setNavigationMarkerVisualState")) {
               navigationMarker.setVisualState((Map<?, ?>) call.arguments);
             } else if (call.arguments == null) {
-              navigationMarker.setPosition(null, 0);
+              navigationMarker.endNavigation(() -> result.success(null));
+              return;
             } else {
               Map<String, Object> position = call.arguments();
+              navigationMarker.setLightsEnabled(!Boolean.FALSE.equals(position.get("lightsEnabled")));
               navigationMarker.setPosition(Utils.pointFromJson(position), call.<Double>argument("heading").floatValue());
             }
           }

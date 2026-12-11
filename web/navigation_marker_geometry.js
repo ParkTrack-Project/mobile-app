@@ -14,6 +14,8 @@
   const zoomScale = [[10, 22.4], [12, 26.6], [13, 30.8], [14, 35],
     [15, 39.2], [16, 43.4], [17, 47.6], [18, 51.8]];
   const defaultVisualState = Object.freeze({
+    brakeIntensity: 0,
+    headlightReach: 1,
     frontLightIntensity: 1,
     internalLightIntensity: 1,
     rearLightLeftIntensity: 1,
@@ -21,6 +23,8 @@
     turnSignalLeftIntensity: 0,
     turnSignalRightIntensity: 0,
     hoverHeight: config.clearance,
+    bodyScale: 1,
+    groundLightScale: 1,
     shadowOpacity: .34,
     shadowRadius: .48,
     shadowSoftness: .36,
@@ -59,6 +63,10 @@
       if (this.waitingForVisibility) this.#startedAt = now;
     }
 
+    takeoffElapsed(now) {
+      return this.#startedAt === null || this.#cancelled ? -1 : (this.#pausedAt ?? now) - this.#startedAt - startupTiming.end;
+    }
+
     pause(now) {
       if (this.running && this.#pausedAt === null) this.#pausedAt = now;
     }
@@ -93,6 +101,7 @@
         ...visual,
         frontLightIntensity: 0,
         internalLightIntensity: 0,
+        brakeIntensity: 0,
         rearLightLeftIntensity: rear,
         rearLightRightIntensity: rear,
         turnSignalLeftIntensity: amber,
@@ -108,12 +117,80 @@
   const mix = (a, b, t) => a + (b - a) * t;
   const lerp = (a, b, t) => a.map((v, i) => mix(v, b[i], t));
   const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+  const flightTiming = Object.freeze({ takeoff: 650, landing: 600, rearFade: 200 });
+  function flightEase(input) {
+    const progress = clamp(input, 0, 1);
+    return progress * progress * (3 - 2 * progress);
+  }
+
+  class NavigationMarkerFlight {
+    #landingAt = null;
+    #landingHeight = 0;
+    #fadeDuration = flightTiming.rearFade;
+
+    get landing() {
+      return this.#landingAt !== null;
+    }
+
+    land(now, takeoffElapsed, lightsEnabled = true) {
+      if (this.landing || takeoffElapsed < 0) return false;
+      this.#landingHeight = flightEase(takeoffElapsed / flightTiming.takeoff);
+      this.#landingAt = now;
+      this.#fadeDuration = lightsEnabled ? flightTiming.rearFade : 0;
+      return true;
+    }
+
+    cancel() {
+      this.#landingAt = null;
+    }
+
+    finished(now) {
+      return this.landing && now - this.#landingAt >= flightTiming.landing + this.#fadeDuration;
+    }
+
+    running(now, takeoffElapsed) {
+      return this.landing
+        ? !this.finished(now)
+        : takeoffElapsed >= 0 && takeoffElapsed < flightTiming.takeoff;
+    }
+
+    apply(now, takeoffElapsed, visual) {
+      if (!this.landing && takeoffElapsed >= flightTiming.takeoff) return visual;
+      const elapsed = this.landing ? now - this.#landingAt : 0;
+      const height = this.landing
+        ? this.#landingHeight * (1 - flightEase(elapsed / flightTiming.landing))
+        : flightEase(takeoffElapsed / flightTiming.takeoff);
+      const state = {
+        ...visual,
+        hoverHeight: visual.hoverHeight * height,
+        bodyScale: visual.bodyScale * mix(.98, 1, height),
+        groundLightScale: visual.groundLightScale * mix(.93, 1, height),
+        shadowRadius: visual.shadowRadius * mix(.76, 1, height),
+        shadowSoftness: visual.shadowSoftness * mix(.52, 1, height),
+        shadowOpacity: Math.min(1, visual.shadowOpacity * mix(1.33, 1, height)),
+      };
+      if (this.landing) {
+        const rear = 1 - flightEase((elapsed - flightTiming.landing) / flightTiming.rearFade);
+        state.rearLightLeftIntensity *= rear;
+        state.rearLightRightIntensity *= rear;
+        state.turnSignalLeftIntensity = 0;
+        state.turnSignalRightIntensity = 0;
+        if (elapsed >= flightTiming.landing) {
+          state.frontLightIntensity = 0;
+          state.internalLightIntensity = 0;
+        }
+      }
+      return state;
+    }
+  }
+
   function visualState(previous, update) {
     const state = { ...previous };
     for (const key of Object.keys(defaultVisualState)) {
       if (!Number.isFinite(update[key])) continue;
       if (key === 'bodyPitch' || key === 'bodyRoll') state[key] = clamp(update[key], -Math.PI/2, Math.PI/2);
       else if (key === 'shadowRadius') state[key] = clamp(update[key], .01, 2);
+      else if (key === 'headlightReach') state[key] = clamp(update[key], .85, 1.25);
       else state[key] = clamp(update[key], 0, 1);
     }
     return Object.freeze(state);
@@ -320,6 +397,6 @@
 
   globalThis.parkTrackMarkerGeometry = {
     config, defaultVisualState, visualState, markerLength, model, zoomScale,
-    NavigationMarkerStartup, startupTiming,
+    NavigationMarkerStartup, NavigationMarkerFlight, startupTiming,
   };
 })();

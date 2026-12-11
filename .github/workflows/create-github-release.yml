@@ -1,0 +1,71 @@
+name: Create GitHub release
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: create-release-${{ github.head_ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the merged commit
+        uses: actions/checkout@v7.0.0
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: Create the tag and release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_BRANCH: ${{ github.head_ref }}
+          MERGE_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$RELEASE_BRANCH" =~ ^release/([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "Skipping branch $RELEASE_BRANCH. Expected release/<major>.<minor>.<patch>."
+            exit 0
+          fi
+          version="${BASH_REMATCH[1]}"
+          tag="v$version"
+          tag_ref="refs/tags/$tag"
+          notes="distribution/releases/$version/github-release-notes.md"
+
+          if [[ "$(git rev-parse HEAD)" != "$MERGE_COMMIT" ]]; then
+            echo "::error::Checkout does not match the merged pull request commit."
+            exit 1
+          fi
+          if [[ ! -f "$notes" ]] || ! grep -q '[^[:space:]]' "$notes"; then
+            echo "::error::Missing or empty release notes at $notes."
+            exit 1
+          fi
+
+          tag_commit="$(git ls-remote origin "$tag_ref" "$tag_ref^{}" | awk -v ref="$tag_ref" '
+            $2 == ref { direct = $1 }
+            $2 == ref "^{}" { peeled = $1 }
+            END { print (peeled ? peeled : direct) }
+          ')"
+          if [[ -n "$tag_commit" && "$tag_commit" != "$MERGE_COMMIT" ]]; then
+            echo "::error::Tag $tag already points to a different commit ($tag_commit)."
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "GitHub Release $tag already exists."
+            exit 0
+          fi
+          if [[ -z "$tag_commit" ]]; then
+            git push origin "$MERGE_COMMIT:$tag_ref"
+          fi
+          gh release create "$tag" --verify-tag --title "$tag" --notes-file "$notes"

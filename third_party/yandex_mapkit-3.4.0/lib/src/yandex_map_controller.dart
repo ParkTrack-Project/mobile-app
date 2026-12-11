@@ -211,18 +211,22 @@ class YandexMapController extends ChangeNotifier {
       'latitude': marker.point.latitude,
       'longitude': marker.point.longitude,
       'heading': marker.heading,
+      'lightsEnabled': marker.lightsEnabled,
     });
 
   /// Updates independent visual controls for the Android navigation marker.
   /// Intensities range from 0 to 1. Heights and radius are in body lengths,
   /// pitch and roll in radians. Omitted values retain their current settings.
   Future<void> setAndroidNavigationMarkerVisualState({
+    double? brakeIntensity,
+    double? headlightReach,
     double? frontLightIntensity,
     double? internalLightIntensity,
     double? rearLightLeftIntensity,
     double? rearLightRightIntensity,
     double? turnSignalLeftIntensity,
     double? turnSignalRightIntensity,
+    int? turnSignalSide,
     double? hoverHeight,
     double? shadowOpacity,
     double? shadowRadius,
@@ -232,12 +236,15 @@ class YandexMapController extends ChangeNotifier {
   }) async {
     if (defaultTargetPlatform != TargetPlatform.android) return;
     await _channel.invokeMethod<void>('setNavigationMarkerVisualState', {
+      if (brakeIntensity != null) 'brakeIntensity': brakeIntensity,
+      if (headlightReach != null) 'headlightReach': headlightReach,
       if (frontLightIntensity != null) 'frontLightIntensity': frontLightIntensity,
       if (internalLightIntensity != null) 'internalLightIntensity': internalLightIntensity,
       if (rearLightLeftIntensity != null) 'rearLightLeftIntensity': rearLightLeftIntensity,
       if (rearLightRightIntensity != null) 'rearLightRightIntensity': rearLightRightIntensity,
       if (turnSignalLeftIntensity != null) 'turnSignalLeftIntensity': turnSignalLeftIntensity,
       if (turnSignalRightIntensity != null) 'turnSignalRightIntensity': turnSignalRightIntensity,
+      if (turnSignalSide != null) 'turnSignalSide': turnSignalSide,
       if (hoverHeight != null) 'hoverHeight': hoverHeight,
       if (shadowOpacity != null) 'shadowOpacity': shadowOpacity,
       if (shadowRadius != null) 'shadowRadius': shadowRadius,
