@@ -10,7 +10,10 @@ import '../storage/location_storage.dart';
 import 'browser_location.dart';
 import 'navigation_trace.dart';
 
-const forceFusedLocation = bool.fromEnvironment('FORCE_FUSED_LOCATION');
+const forceFusedLocation = bool.fromEnvironment(
+  'FORCE_FUSED_LOCATION',
+  defaultValue: kReleaseMode,
+);
 
 abstract final class LocationAccuracyPolicy {
   static const mapCenter = 300.0;
