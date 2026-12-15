@@ -13,6 +13,13 @@ class _DelayedSettingsStorage extends SettingsStorage {
   String? savedLanguage;
   bool trafficVisible = true;
   bool markerLights = true;
+  bool voice = false;
+
+  @override
+  Future<bool> getVoiceGuidance() async => voice;
+
+  @override
+  Future<void> saveVoiceGuidance(bool enabled) async => voice = enabled;
 
   @override
   Future<bool> getTrafficLayerVisible() async => trafficVisible;
@@ -62,12 +69,14 @@ void main() {
       await Future.wait([
         notifier.setTrafficLayerVisible(false),
         notifier.setNavigationMarkerLights(false),
+        notifier.setVoiceGuidance(true),
       ]);
       notifier.dispose();
       final reloaded = SettingsNotifier(storage);
       await Future<void>.delayed(Duration.zero);
       expect(reloaded.state.trafficLayerVisible, isFalse);
       expect(reloaded.state.navigationMarkerLights, isFalse);
+      expect(reloaded.state.voiceGuidance, isTrue);
       reloaded.dispose();
     },
   );

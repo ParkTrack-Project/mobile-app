@@ -9,12 +9,14 @@ class SettingsState {
   final ThemeMode themeMode;
   final Locale? locale;
   final bool trafficLayerVisible;
+  final bool voiceGuidance;
   final bool navigationMarkerLights;
 
   SettingsState({
     required this.themeMode,
     this.locale,
     this.trafficLayerVisible = false,
+    this.voiceGuidance = false,
     this.navigationMarkerLights = true,
   });
 
@@ -23,12 +25,14 @@ class SettingsState {
     Locale? locale,
     bool clearLocale = false,
     bool? trafficLayerVisible,
+    bool? voiceGuidance,
     bool? navigationMarkerLights,
   }) {
     return SettingsState(
       themeMode: themeMode ?? this.themeMode,
       locale: clearLocale ? null : (locale ?? this.locale),
       trafficLayerVisible: trafficLayerVisible ?? this.trafficLayerVisible,
+      voiceGuidance: voiceGuidance ?? this.voiceGuidance,
       navigationMarkerLights:
           navigationMarkerLights ?? this.navigationMarkerLights,
     );
@@ -44,11 +48,33 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
   Future<void> _pendingNavigationSave = Future<void>.value();
   int _trafficGeneration = 0;
   int _markerGeneration = 0;
+  int _voiceGeneration = 0;
 
   SettingsNotifier(this._storage)
     : super(SettingsState(themeMode: ThemeMode.system)) {
     _loadSettings();
     _loadNavigationSettings();
+    _loadVoiceGuidance();
+  }
+
+  Future<void> _loadVoiceGuidance() async {
+    final generation = _voiceGeneration;
+    try {
+      final enabled = await _storage.getVoiceGuidance();
+      if (mounted && generation == _voiceGeneration) {
+        state = state.copyWith(voiceGuidance: enabled);
+      }
+    } on PlatformException {
+      // Keep guidance off if storage is unavailable.
+    } on MissingPluginException {
+      // No platform storage.
+    }
+  }
+
+  Future<void> setVoiceGuidance(bool enabled) {
+    _voiceGeneration++;
+    state = state.copyWith(voiceGuidance: enabled);
+    return _saveNavigationSetting(() => _storage.saveVoiceGuidance(enabled));
   }
 
   Future<void> _loadNavigationSettings() async {

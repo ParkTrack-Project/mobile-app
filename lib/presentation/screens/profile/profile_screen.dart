@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../providers/app_version_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../providers/voice_guidance.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/utils/map_traffic_support.dart';
 import 'navigation_diagnostics_screen.dart';
@@ -465,6 +466,54 @@ class NavigationSettingsPage extends ConsumerWidget {
         body: ListView(
           padding: const EdgeInsets.symmetric(vertical: 16),
           children: [
+            SwitchListTile(
+              secondary: const Icon(Icons.record_voice_over_outlined),
+              title: Text(s.voiceGuidance),
+              value: settings.voiceGuidance,
+              onChanged: ref.read(settingsProvider.notifier).setVoiceGuidance,
+            ),
+            if (settings.voiceGuidance)
+              ListTile(
+                leading: const Icon(Icons.graphic_eq),
+                title: Text(s.navigationVoice),
+                subtitle: Text(s.navigationVoiceName),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showModalBottomSheet<void>(
+                  context: context,
+                  showDragHandle: true,
+                  useSafeArea: true,
+                  builder: (context) => PointerInterceptor(
+                    intercepting: kIsWeb,
+                    child: SafeArea(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: [
+                          ListTile(
+                            title: Text(
+                              s.navigationVoice,
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                          ),
+                          ListTile(
+                            leading: Icon(
+                              Icons.check_circle,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            title: Text(s.navigationVoiceName),
+                            onTap: () => Navigator.pop(context),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.play_circle_outline),
+                              tooltip: s.previewVoice,
+                              onPressed: () =>
+                                  ref.read(voiceGuidanceProvider).preview(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             SwitchListTile(
               secondary: const Icon(Icons.traffic_outlined),
               title: Text(s.trafficOnMap),

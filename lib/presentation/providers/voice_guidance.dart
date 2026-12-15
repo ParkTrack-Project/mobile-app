@@ -1,0 +1,139 @@
+import 'dart:async';
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/utils/nav_math.dart';
+import 'navigation_provider.dart';
+import 'settings_provider.dart';
+
+/// One advance warning and one action per turn, even with noisy GPS fixes.
+class VoiceCues {
+  final _warned = <int>{};
+  final _spoken = <int>{};
+  Object? _route;
+  bool _paused = false;
+
+  void reset() {
+    _route = null;
+    _paused = false;
+    _warned.clear();
+    _spoken.clear();
+  }
+
+  bool get paused => _paused;
+
+  String? update(NavigationData nav) {
+    _paused =
+        nav.locationUncertain ||
+        nav.isOffRoute ||
+        nav.isRecalculating ||
+        nav.distanceToRouteStart != null;
+    if (_paused) return null;
+    final changed = !identical(_route, nav.route);
+    final first = _route == null;
+    if (changed) {
+      reset();
+      _route = nav.route;
+    }
+    final turn = nav.nextTurn;
+    if (turn != null && turn.direction != TurnDirection.arrive) {
+      final index = turn.pointIndex ?? -1;
+      final distance = turn.distanceMeters;
+      final speed = nav.speedAvailable ? nav.speedKmh / 3.6 : 0.0;
+      // Give the driver about three seconds at road speed.
+      final now = (speed * 3).clamp(20.0, 95.0);
+      if (!_spoken.contains(index) && distance <= now) {
+        _spoken.add(index);
+        return turn.direction.name;
+      }
+      if (!_warned.contains(index) && !_spoken.contains(index)) {
+        for (final meters in const [50, 100, 200, 300, 500]) {
+          // Leave time to finish the advance message before the action.
+          if (distance < now + speed * 4 ||
+              distance < meters * .85 ||
+              distance > meters * 1.1) {
+            continue;
+          }
+          _warned.add(index);
+          return '${turn.direction.name}_$meters';
+        }
+      }
+      if (distance < now + speed * 3) return null;
+    }
+    if (changed && !nav.hasArrived) return first ? 'start' : 'changed';
+    return null;
+  }
+}
+
+class VoiceGuidance {
+  final _cues = VoiceCues();
+  AudioPlayer? _player;
+  Future<void> _pending = Future.value();
+  int _revision = 0;
+
+  void preview() => _play('right_200');
+
+  void update(NavigationData? nav, {bool arrived = false}) {
+    if (nav == null) {
+      _cues.reset();
+      _play(arrived ? 'arrived' : null);
+      return;
+    }
+    final wasPaused = _cues.paused;
+    final cue = _cues.update(nav);
+    if (cue != null || (!wasPaused && _cues.paused)) _play(cue);
+  }
+
+  // Serialize player commands, dropping stale prompts while assets load.
+  void _play(String? name) {
+    final revision = ++_revision;
+    _pending = _pending.then((_) async {
+      if (revision != _revision) return;
+      try {
+        await _player?.stop();
+        if (name == null || revision != _revision) return;
+        final player = _player ??= AudioPlayer();
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+          await player.setAudioContext(
+            AudioContext(
+              android: const AudioContextAndroid(
+                usageType: AndroidUsageType.media,
+                contentType: AndroidContentType.speech,
+                audioFocus: AndroidAudioFocus.gainTransientMayDuck,
+              ),
+            ),
+          );
+        }
+        await player.setSource(AssetSource('voice/ru/$name.mp3'));
+        if (revision == _revision) await player.resume();
+      } catch (error) {
+        debugPrint('Navigation voice unavailable: $error');
+      }
+    });
+  }
+
+  void dispose() {
+    _revision++;
+    unawaited(_pending.then((_) => _player?.dispose()));
+  }
+}
+
+final voiceGuidanceProvider = Provider<VoiceGuidance>((ref) {
+  final voice = VoiceGuidance();
+  ref.onDispose(voice.dispose);
+  ref.listen(settingsProvider.select((s) => s.voiceGuidance), (_, enabled) {
+    voice.update(enabled ? ref.read(navigationProvider) : null);
+  });
+  ref.listen(navigationProvider, (_, nav) {
+    if (!ref.read(settingsProvider).voiceGuidance) return;
+    voice.update(
+      nav,
+      arrived:
+          nav == null &&
+          ref.read(navigationProvider.notifier).completedByArrival,
+    );
+  });
+  return voice;
+});

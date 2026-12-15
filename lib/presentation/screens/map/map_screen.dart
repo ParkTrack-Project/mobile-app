@@ -31,6 +31,7 @@ import '../../providers/routing_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../profile/navigation_diagnostics_screen.dart';
 import '../../providers/settings_provider.dart';
+import '../../providers/voice_guidance.dart';
 import '../../providers/time_selector_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/adaptive_navigation_tilt.dart';
@@ -4373,6 +4374,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(voiceGuidanceProvider);
     const bottomInset = 0.0;
     final s = ref.watch(l10nProvider);
     final trafficVisible = ref.watch(

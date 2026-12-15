@@ -2,7 +2,7 @@ name: mobile
 description: "ParkTrack — мобильное приложение для поиска парковок"
 publish_to: 'none'
 
-version: 2.0.0+9
+version: 2.1.0+10
 
 environment:
   sdk: ^3.11.5
@@ -48,6 +48,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   pointer_interceptor: ^0.10.1+2
   web: ^1.1.1
+  audioplayers: ^6.7.1
 
 dev_dependencies:
   flutter_test:
@@ -62,6 +63,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/voice/ru/
     - assets/destination_marker.png
     - assets/destination_marker.svg
     - assets/destination_marker_dark.png

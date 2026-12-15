@@ -27,6 +27,13 @@ class AppStrings {
   String get routeOptionsExpired => identical(this, ru)
       ? 'Маршруты обновлены для текущего местоположения'
       : 'Routes updated for your current location';
+  String get voiceGuidance =>
+      identical(this, ru) ? 'Голосовые подсказки' : 'Voice guidance';
+  String get navigationVoice => identical(this, ru) ? 'Голос' : 'Voice';
+  String get navigationVoiceName =>
+      identical(this, ru) ? 'Дмитрий' : 'Dmitry (Russian)';
+  String get previewVoice =>
+      identical(this, ru) ? 'Прослушать пример' : 'Play sample';
   String get navigationSettings =>
       identical(this, ru) ? 'Навигация' : 'Navigation';
   String get generalSettings => identical(this, ru) ? 'Основное' : 'General';
