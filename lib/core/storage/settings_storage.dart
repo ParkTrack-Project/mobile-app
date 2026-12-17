@@ -35,6 +35,11 @@ class SettingsStorage {
   Future<void> saveTrafficLayerVisible(bool visible) =>
       _storage.write(key: 'traffic_layer_visible', value: visible.toString());
 
+  Future<String?> getVoiceName() => _storage.read(key: 'navigation_voice');
+
+  Future<void> saveVoiceName(String name) =>
+      _storage.write(key: 'navigation_voice', value: name);
+
   Future<bool> getVoiceGuidance() async =>
       await _storage.read(key: 'voice_guidance') == 'true';
 

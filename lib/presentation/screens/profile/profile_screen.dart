@@ -11,6 +11,7 @@ import '../../providers/app_version_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/voice_guidance.dart';
+import '../../providers/navigation_voices.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/utils/map_traffic_support.dart';
 import 'navigation_diagnostics_screen.dart';
@@ -459,6 +460,8 @@ class NavigationSettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
     final s = ref.watch(l10nProvider);
+    final voices = ref.watch(voiceSelectionProvider);
+    final russian = identical(s, AppStrings.ru);
     return PointerInterceptor(
       intercepting: kIsWeb,
       child: Scaffold(
@@ -476,7 +479,7 @@ class NavigationSettingsPage extends ConsumerWidget {
               ListTile(
                 leading: const Icon(Icons.graphic_eq),
                 title: Text(s.navigationVoice),
-                subtitle: Text(s.navigationVoiceName),
+                subtitle: Text(voices.selected.label(russian)),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => showModalBottomSheet<void>(
                   context: context,
@@ -494,20 +497,29 @@ class NavigationSettingsPage extends ConsumerWidget {
                               style: Theme.of(context).textTheme.titleLarge,
                             ),
                           ),
-                          ListTile(
-                            leading: Icon(
-                              Icons.check_circle,
-                              color: Theme.of(context).colorScheme.primary,
+                          for (final voice in voices.choices)
+                            ListTile(
+                              selected: voice == voices.selected,
+                              leading: Icon(
+                                voice == voices.selected
+                                    ? Icons.check_circle
+                                    : Icons.circle_outlined,
+                              ),
+                              title: Text(voice.label(russian)),
+                              onTap: () {
+                                ref
+                                    .read(voiceSelectionProvider.notifier)
+                                    .select(voice);
+                                Navigator.pop(context);
+                              },
+                              trailing: IconButton(
+                                icon: const Icon(Icons.play_circle_outline),
+                                tooltip: s.previewVoice,
+                                onPressed: () => ref
+                                    .read(voiceGuidanceProvider)
+                                    .preview(voice),
+                              ),
                             ),
-                            title: Text(s.navigationVoiceName),
-                            onTap: () => Navigator.pop(context),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.play_circle_outline),
-                              tooltip: s.previewVoice,
-                              onPressed: () =>
-                                  ref.read(voiceGuidanceProvider).preview(),
-                            ),
-                          ),
                         ],
                       ),
                     ),

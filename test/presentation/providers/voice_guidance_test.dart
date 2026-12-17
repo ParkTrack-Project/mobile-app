@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/core/storage/settings_storage.dart';
 import 'package:mobile/core/utils/nav_math.dart';
 import 'package:mobile/presentation/providers/navigation_provider.dart';
+import 'package:mobile/presentation/providers/navigation_voices.dart';
 import 'package:mobile/presentation/providers/settings_provider.dart';
 import 'package:mobile/presentation/providers/voice_guidance.dart';
 import 'package:mobile/presentation/screens/profile/profile_screen.dart';
@@ -73,21 +74,50 @@ void main() {
     expect(VoiceCues().update(fix(75, speed: 100)), 'right');
     expect(VoiceCues().update(fix(50, speed: 18)), 'right_50');
   });
-  test('every supported cue has an offline recording', () {
-    final expected = {
-      'start',
-      'changed',
-      'arrived',
-      for (final turn in TurnDirection.values)
-        if (turn != TurnDirection.arrive)
-          for (final suffix in ['', '_50', '_100', '_200', '_300', '_500'])
-            '${turn.name}$suffix',
-    };
-    final files = Directory('assets/voice/ru').listSync().whereType<File>();
+  test('only complete packs appear and replace the test voice', () {
+    final assets = <String>{};
+    for (final voice in NavigationVoice.values.skip(1)) {
+      final files = voice.recordings
+          .map((clip) => 'assets/voice/ru/$clip.mp3')
+          .toList();
+      expect(files.toSet(), hasLength(45));
+      assets.addAll(files.skip(1));
+      expect(NavigationVoice.available(assets), isNot(contains(voice)));
+      assets.add(files.first);
+      expect(NavigationVoice.available(assets), contains(voice));
+    }
     expect(
-      files.map((f) => f.uri.pathSegments.last),
-      unorderedEquals(expected.map((key) => '$key.mp3')),
+      NavigationVoice.available(assets),
+      NavigationVoice.values.skip(1).toList(),
     );
+    expect(NavigationVoice.available({}), [NavigationVoice.dmitry]);
+  });
+
+  test('event lines rotate but turn commands do not', () {
+    final variants = VoiceVariants();
+    for (final voice in NavigationVoice.values.skip(1)) {
+      for (final event in NavigationVoice.events) {
+        String? previous;
+        for (var i = 0; i < 20; i++) {
+          final clip = variants.next(voice, event);
+          expect(voice.recordings, contains(clip));
+          expect(clip, isNot(previous));
+          previous = clip;
+        }
+      }
+      expect(variants.next(voice, 'right_200'), '${voice.name}_right_200');
+    }
+  });
+
+  test('every installed voice has a complete offline pack', () {
+    final files = Directory('assets/voice/ru').listSync().whereType<File>();
+    final names = files.map((file) => file.path.replaceAll('\\', '/')).toSet();
+    final voices = NavigationVoice.available(names);
+    final expected = {
+      for (final voice in {...voices, NavigationVoice.dmitry})
+        for (final clip in voice.recordings) 'assets/voice/ru/$clip.mp3',
+    };
+    expect(names, expected);
     for (final file in files) {
       expect(file.lengthSync(), greaterThan(1000));
     }
@@ -111,8 +141,8 @@ void main() {
     expect(storage.enabled, isTrue);
     await tester.tap(find.text('Голос'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Прослушать пример'), findsOneWidget);
-    await tester.tap(find.text('Дмитрий').last);
+    expect(find.byTooltip('Прослушать пример'), findsWidgets);
+    await tester.tap(find.byType(ListTile).hitTestable().last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Голосовые подсказки'));
     await tester.pumpAndSettle();

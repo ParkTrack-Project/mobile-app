@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/utils/nav_math.dart';
 import 'navigation_provider.dart';
 import 'settings_provider.dart';
+import 'navigation_voices.dart';
 
 /// One advance warning and one action per turn, even with noisy GPS fixes.
 class VoiceCues {
@@ -73,17 +74,26 @@ class VoiceGuidance {
   Future<void> _pending = Future.value();
   int _revision = 0;
 
-  void preview() => _play('right_200');
+  final variants = VoiceVariants();
+  NavigationVoice selected = NavigationVoice.dmitry;
+
+  void preview(NavigationVoice voice) => _play(
+    voice.clip(voice == NavigationVoice.dmitry ? 'right_200' : 'start', 0),
+  );
 
   void update(NavigationData? nav, {bool arrived = false}) {
     if (nav == null) {
       _cues.reset();
-      _play(arrived ? 'arrived' : null);
+      _play(arrived ? variants.next(selected, 'arrived') : null);
       return;
     }
     final wasPaused = _cues.paused;
     final cue = _cues.update(nav);
-    if (cue != null || (!wasPaused && _cues.paused)) _play(cue);
+    if (cue != null) {
+      _play(variants.next(selected, cue));
+    } else if (!wasPaused && _cues.paused) {
+      _play(null);
+    }
   }
 
   // Serialize player commands, dropping stale prompts while assets load.
@@ -123,6 +133,11 @@ class VoiceGuidance {
 final voiceGuidanceProvider = Provider<VoiceGuidance>((ref) {
   final voice = VoiceGuidance();
   ref.onDispose(voice.dispose);
+  ref.listen(
+    voiceSelectionProvider,
+    (_, menu) => voice.selected = menu.selected,
+    fireImmediately: true,
+  );
   ref.listen(settingsProvider.select((s) => s.voiceGuidance), (_, enabled) {
     voice.update(enabled ? ref.read(navigationProvider) : null);
   });

@@ -30,8 +30,6 @@ class AppStrings {
   String get voiceGuidance =>
       identical(this, ru) ? 'Голосовые подсказки' : 'Voice guidance';
   String get navigationVoice => identical(this, ru) ? 'Голос' : 'Voice';
-  String get navigationVoiceName =>
-      identical(this, ru) ? 'Дмитрий' : 'Dmitry (Russian)';
   String get previewVoice =>
       identical(this, ru) ? 'Прослушать пример' : 'Play sample';
   String get navigationSettings =>
