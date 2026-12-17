@@ -3484,6 +3484,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ...options.where((option) => !option.equivalentTo(current)),
         current,
       ];
+      if (choices.length > 1 && ref.read(settingsProvider).voiceGuidance) {
+        ref
+            .read(voiceGuidanceProvider)
+            .alternatives(
+              latest,
+              faster: choices.any(
+                (option) =>
+                    !option.guided &&
+                    option.route.durationSeconds > 0 &&
+                    option.route.durationSeconds < latest.remainingSeconds,
+              ),
+            );
+      }
       setState(() {
         _activeOptionsAt = DateTime.now();
         _activeOptions = List.unmodifiable(choices);

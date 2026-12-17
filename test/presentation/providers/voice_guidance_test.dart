@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/core/storage/settings_storage.dart';
 import 'package:mobile/core/utils/nav_math.dart';
+import 'package:mobile/domain/models/zone.dart';
+import 'package:mobile/presentation/providers/voice_events.dart';
 import 'package:mobile/presentation/providers/navigation_provider.dart';
 import 'package:mobile/presentation/providers/navigation_voices.dart';
 import 'package:mobile/presentation/providers/settings_provider.dart';
@@ -74,34 +76,113 @@ void main() {
     expect(VoiceCues().update(fix(75, speed: 100)), 'right');
     expect(VoiceCues().update(fix(50, speed: 18)), 'right_50');
   });
+  test('dispatch recording sheet matches app and omits informal greeting', () {
+    final sheet = File(
+      'distribution/releases/2.1.0/dispatch.tsv',
+    ).readAsLinesSync();
+    expect(
+      sheet.map((line) => line.split('\t').first),
+      unorderedEquals(
+        NavigationVoice.dispatch.recordings.map((name) => '$name.mp3'),
+      ),
+    );
+    expect(sheet.join(), isNot(contains('Ну что')));
+  });
+  final time = DateTime.utc(2026, 12, 18);
+  Zone zone({int free = 4, int age = 0, int id = 1}) => Zone(
+    zoneId: id,
+    zoneType: ZoneType.standard,
+    capacity: 10,
+    freeCount: free,
+    confidence: 1,
+    pay: 0,
+    geometry: const [Point(latitude: 60, longitude: 30.0002)],
+    occupancyUpdatedAt: time.subtract(Duration(seconds: age)),
+  );
+  test('parking availability ignores stale observations and forecasts', () {
+    final events = VoiceEvents();
+    expect(events.update(fix(200), time, () => [zone(age: 61)]), isNull);
+    expect(
+      events.update(fix(200), time, () => [zone().copyWith(forecastFor: time)]),
+      isNull,
+    );
+    expect(events.update(fix(200), time, () => [zone()]), 'available');
+    expect(events.update(fix(200), time, () => [zone()]), isNull);
+    expect(events.update(fix(200), time, () => [zone(free: 0)]), 'full');
+    expect(
+      events.update(fix(200), time, () => [zone(free: 0), zone(id: 2)]),
+      'nearby',
+    );
+  });
+  test('parking side is relative to the final approach, else neutral', () {
+    const nav = NavigationData(
+      zoneId: 1,
+      route: [Point(latitude: 59.999, longitude: 30), point],
+      remainingMeters: 85,
+      remainingSeconds: 18,
+      speedKmh: 18,
+      currentPosition: point,
+      heading: 0,
+      isSnapped: true,
+    );
+    expect(VoiceEvents().update(nav, time, () => [zone()]), 'parkingRight');
+    expect(VoiceEvents().update(nav, time, () => []), 'parking');
+    expect(
+      VoiceEvents().update(
+        nav,
+        time,
+        () => [
+          zone().copyWith(geometry: [point]),
+        ],
+      ),
+      'parking',
+    );
+  });
+  test(
+    'reliability transitions are announced once, maneuvers take priority',
+    () {
+      final events = VoiceEvents();
+      expect(events.update(fix(200, uncertain: true), time, () => []), 'lost');
+      expect(events.update(fix(200, uncertain: true), time, () => []), isNull);
+      expect(events.update(fix(200), time, () => []), 'recovered');
+      expect(
+        events.update(fix(200, rerouting: true), time, () => []),
+        'rerouting',
+      );
+      expect(events.update(fix(200, rerouting: true), time, () => []), isNull);
+      expect(
+        events.update(fix(200), time, () => [zone()], maneuver: 'right_200'),
+        'right_200',
+      );
+      expect(events.alternatives(fix(20), time, faster: true), isNull);
+      expect(events.alternatives(fix(200), time, faster: true), 'faster');
+    },
+  );
   test('only complete packs appear and replace the test voice', () {
     final assets = <String>{};
     for (final voice in NavigationVoice.values.skip(1)) {
       final files = voice.recordings
           .map((clip) => 'assets/voice/ru/$clip.mp3')
           .toList();
-      expect(files.toSet(), hasLength(45));
+      expect(files.toSet(), hasLength(61));
       assets.addAll(files.skip(1));
       expect(NavigationVoice.available(assets), isNot(contains(voice)));
       assets.add(files.first);
       expect(NavigationVoice.available(assets), contains(voice));
     }
-    expect(
-      NavigationVoice.available(assets),
-      NavigationVoice.values.skip(1).toList(),
-    );
+    expect(NavigationVoice.available(assets), [NavigationVoice.dispatch]);
     expect(NavigationVoice.available({}), [NavigationVoice.dmitry]);
   });
 
   test('event lines rotate but turn commands do not', () {
     final variants = VoiceVariants();
     for (final voice in NavigationVoice.values.skip(1)) {
-      for (final event in NavigationVoice.events) {
+      for (final event in NavigationVoice.events.keys) {
         String? previous;
         for (var i = 0; i < 20; i++) {
           final clip = variants.next(voice, event);
           expect(voice.recordings, contains(clip));
-          expect(clip, isNot(previous));
+          if (NavigationVoice.events[event]! > 1) expect(clip, isNot(previous));
           previous = clip;
         }
       }

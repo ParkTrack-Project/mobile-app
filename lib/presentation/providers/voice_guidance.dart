@@ -8,6 +8,10 @@ import '../../core/utils/nav_math.dart';
 import 'navigation_provider.dart';
 import 'settings_provider.dart';
 import 'navigation_voices.dart';
+import 'voice_events.dart';
+import 'zones_provider.dart';
+import 'time_selector_provider.dart';
+import '../../domain/models/zone.dart';
 
 /// One advance warning and one action per turn, even with noisy GPS fixes.
 class VoiceCues {
@@ -69,7 +73,21 @@ class VoiceCues {
 }
 
 class VoiceGuidance {
+  VoiceGuidance(this.zones);
+  final List<Zone> Function() zones;
   final _cues = VoiceCues();
+  VoiceEvents _events = VoiceEvents();
+
+  void alternatives(NavigationData nav, {required bool faster}) {
+    if (selected != NavigationVoice.dispatch) return;
+    final now = DateTime.now();
+    final cue = _events.alternatives(nav, now, faster: faster);
+    if (cue != null) {
+      _events.mark(now);
+      _play(variants.next(selected, cue));
+    }
+  }
+
   AudioPlayer? _player;
   Future<void> _pending = Future.value();
   int _revision = 0;
@@ -81,15 +99,30 @@ class VoiceGuidance {
     voice.clip(voice == NavigationVoice.dmitry ? 'right_200' : 'start', 0),
   );
 
-  void update(NavigationData? nav, {bool arrived = false}) {
+  void update(
+    NavigationData? nav, {
+    bool arrived = false,
+    bool stopped = false,
+  }) {
     if (nav == null) {
       _cues.reset();
-      _play(arrived ? variants.next(selected, 'arrived') : null);
+      _events = VoiceEvents();
+      final end = arrived
+          ? 'arrived'
+          : stopped && selected == NavigationVoice.dispatch
+          ? 'stopped'
+          : null;
+      _play(end == null ? null : variants.next(selected, end));
       return;
     }
     final wasPaused = _cues.paused;
-    final cue = _cues.update(nav);
+    final now = DateTime.now();
+    final command = _cues.update(nav);
+    final cue = selected == NavigationVoice.dispatch
+        ? _events.update(nav, now, zones, maneuver: command)
+        : command;
     if (cue != null) {
+      _events.mark(now);
       _play(variants.next(selected, cue));
     } else if (!wasPaused && _cues.paused) {
       _play(null);
@@ -131,7 +164,10 @@ class VoiceGuidance {
 }
 
 final voiceGuidanceProvider = Provider<VoiceGuidance>((ref) {
-  final voice = VoiceGuidance();
+  final voice = VoiceGuidance(() {
+    if (ref.read(timeSelectorProvider) != const TimeMode.now()) return const [];
+    return ref.read(rawZonesProvider).asData?.value ?? const [];
+  });
   ref.onDispose(voice.dispose);
   ref.listen(
     voiceSelectionProvider,
@@ -141,10 +177,11 @@ final voiceGuidanceProvider = Provider<VoiceGuidance>((ref) {
   ref.listen(settingsProvider.select((s) => s.voiceGuidance), (_, enabled) {
     voice.update(enabled ? ref.read(navigationProvider) : null);
   });
-  ref.listen(navigationProvider, (_, nav) {
+  ref.listen(navigationProvider, (previous, nav) {
     if (!ref.read(settingsProvider).voiceGuidance) return;
     voice.update(
       nav,
+      stopped: previous != null && nav == null,
       arrived:
           nav == null &&
           ref.read(navigationProvider.notifier).completedByArrival,

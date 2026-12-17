@@ -11,23 +11,21 @@ from navigation_voice import phrases
 
 ROOT = Path(__file__).resolve().parents[1]
 VOICES = json.loads((ROOT / 'distribution/releases/2.1.0/voices.json').read_text())
-EVENTS = ('start', 'changed', 'arrived')
 
 
 def lines(voice):
-    for event in EVENTS:
-        assert len(voice[event]) == 3
+    for event in (key for key in voice if key not in ('id', 'name')):
         for i, text in enumerate(voice[event]):
             yield f'{event}_{i}', text
     for cue, text in phrases():
-        if cue not in EVENTS:
+        if cue not in voice:
             yield cue, text.replace(' метров ', ' метров, ')
 
 
 def render(voice, cue, text, folder):
     data = json.dumps({'text': text, 'model_id': 'eleven_multilingual_v2',
                        'language_code': 'ru', 'voice_settings': {
-                           'speed': 0.85, 'stability': 0.50, 'similarity_boost': 0.75,
+                           'speed': 1.0, 'stability': 0.50, 'similarity_boost': 0.75,
                        }}).encode()
     # Reuse finished takes after a partial generation or a network error.
     cache = folder / 'takes' / hashlib.sha256(voice['id'].encode() + data).hexdigest()
@@ -50,7 +48,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--demo', action='store_true', help='One sample per voice (paid)')
-    mode.add_argument('--full', action='store_true', help='45 clips per voice (paid)')
+    mode.add_argument('--full', action='store_true', help='All clips for the selected voice (paid)')
     parser.add_argument('--voice', choices=VOICES)
     args = parser.parse_args()
     if (args.full or args.demo) and not os.getenv('ELEVENLABS_API_KEY'):
