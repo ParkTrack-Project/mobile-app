@@ -1,0 +1,115 @@
+{
+  "denis_arrived_1.mp3": {
+    "seed": 1287
+  },
+  "denis_available_1.mp3": {
+    "seed": 1552,
+    "text": "Свободные парковочные места! Редкая удача, между прочим."
+  },
+  "denis_left_200.mp3": {
+    "seed": 1287
+  },
+  "denis_right_200.mp3": {
+    "seed": 1340,
+    "text": "Через две́сти метров поверните направо."
+  },
+  "denis_slightLeft_200.mp3": {
+    "seed": 1340,
+    "text": "Через две́сти метров держитесь левее."
+  },
+  "denis_slightRight.mp3": {
+    "seed": 1340
+  },
+  "denis_slightRight_100.mp3": {
+    "seed": 1287
+  },
+  "denis_slightRight_200.mp3": {
+    "seed": 1287
+  },
+  "denis_slightRight_300.mp3": {
+    "seed": 1287
+  },
+  "denis_slightRight_50.mp3": {
+    "seed": 1287
+  },
+  "denis_straight_200.mp3": {
+    "seed": 1340,
+    "text": "Через две́сти метров продолжайте движение прямо."
+  },
+  "mark_arrived_1.mp3": {
+    "seed": 1499
+  },
+  "mark_available_1.mp3": {
+    "seed": 1605,
+    "text": "Свободные парковочные места. Редкая удача — между прочим."
+  },
+  "mark_recovered_0.mp3": {
+    "seed": 1287
+  },
+  "mark_right_200.mp3": {
+    "seed": 1287
+  },
+  "mark_slightLeft_100.mp3": {
+    "seed": 1287
+  },
+  "mark_slightLeft_200.mp3": {
+    "seed": 1340,
+    "text": "Через две́сти метров держитесь левее."
+  },
+  "mark_slightRight.mp3": {
+    "seed": 1340
+  },
+  "mark_slightRight_200.mp3": {
+    "seed": 1340,
+    "text": "Через две́сти метров держитесь правее."
+  },
+  "mark_slightRight_50.mp3": {
+    "seed": 1340,
+    "text": "Через пятьдесят метров держитесь правее."
+  },
+  "mark_straight_200.mp3": {
+    "seed": 1287
+  },
+  "maxim_available_1.mp3": {
+    "seed": 1552,
+    "text": "Свободные парковочные места! Редкая удача, между прочим."
+  },
+  "maxim_rerouting_0.mp3": {
+    "seed": 1287
+  },
+  "maxim_right_200.mp3": {
+    "seed": 1340,
+    "text": "Через две́сти метров поверните направо."
+  },
+  "maxim_slightLeft.mp3": {
+    "seed": 1552,
+    "text": "Держитесь, левее."
+  },
+  "maxim_slightLeft_200.mp3": {
+    "seed": 1340,
+    "text": "Через две́сти метров держитесь левее."
+  },
+  "maxim_slightLeft_50.mp3": {
+    "seed": 1287
+  },
+  "maxim_slightRight.mp3": {
+    "seed": 1499
+  },
+  "maxim_slightRight_100.mp3": {
+    "seed": 1340,
+    "text": "Через сто метров держитесь правее."
+  },
+  "maxim_slightRight_200.mp3": {
+    "seed": 1340,
+    "text": "Через две́сти метров держитесь правее."
+  },
+  "maxim_slightRight_300.mp3": {
+    "seed": 1287
+  },
+  "maxim_slightRight_500.mp3": {
+    "seed": 1287
+  },
+  "maxim_straight_200.mp3": {
+    "seed": 1287
+  }
+}

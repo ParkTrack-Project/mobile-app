@@ -16,6 +16,12 @@ import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 class _Storage extends SettingsStorage {
   bool enabled = false;
+  String? savedVoice;
+  @override
+  Future<String?> getVoiceName() async => savedVoice;
+  @override
+  Future<void> saveVoiceName(String name) async => savedVoice = name;
+
   @override
   Future<bool> getVoiceGuidance() async => enabled;
   @override
@@ -76,16 +82,17 @@ void main() {
     expect(VoiceCues().update(fix(75, speed: 100)), 'right');
     expect(VoiceCues().update(fix(50, speed: 18)), 'right_50');
   });
-  test('dispatch recording sheet matches app and omits informal greeting', () {
+  test('shared recording sheet matches app and omits informal greeting', () {
     final sheet = File(
-      'distribution/releases/2.1.0/dispatch.tsv',
+      'distribution/releases/2.1.0/cues.tsv',
     ).readAsLinesSync();
-    expect(
-      sheet.map((line) => line.split('\t').first),
-      unorderedEquals(
-        NavigationVoice.dispatch.recordings.map((name) => '$name.mp3'),
-      ),
-    );
+    expect(sheet, hasLength(61));
+    for (final voice in NavigationVoice.values) {
+      expect(
+        sheet.map((line) => '${voice.name}_${line.split('\t').first}'),
+        unorderedEquals(voice.recordings.map((name) => '$name.mp3')),
+      );
+    }
     expect(sheet.join(), isNot(contains('Ну что')));
   });
   final time = DateTime.utc(2026, 12, 18);
@@ -158,25 +165,25 @@ void main() {
       expect(events.alternatives(fix(200), time, faster: true), 'faster');
     },
   );
-  test('only complete packs appear and replace the test voice', () {
-    final assets = <String>{};
-    for (final voice in NavigationVoice.values.skip(1)) {
-      final files = voice.recordings
-          .map((clip) => 'assets/voice/ru/$clip.mp3')
-          .toList();
-      expect(files.toSet(), hasLength(61));
-      assets.addAll(files.skip(1));
-      expect(NavigationVoice.available(assets), isNot(contains(voice)));
-      assets.add(files.first);
-      expect(NavigationVoice.available(assets), contains(voice));
-    }
-    expect(NavigationVoice.available(assets), [NavigationVoice.dispatch]);
-    expect(NavigationVoice.available({}), [NavigationVoice.dmitry]);
-  });
+  test(
+    'restores the selected voice and migrates obsolete names to Denis',
+    () async {
+      final storage = _Storage()..savedVoice = 'dmitry';
+      final menu = VoiceSelection(storage);
+      await Future<void>.delayed(Duration.zero);
+      expect(menu.state.selected, NavigationVoice.denis);
+      await menu.select(NavigationVoice.mark);
+      menu.dispose();
+      final restored = VoiceSelection(storage);
+      await Future<void>.delayed(Duration.zero);
+      expect(restored.state.selected, NavigationVoice.mark);
+      restored.dispose();
+    },
+  );
 
   test('event lines rotate but turn commands do not', () {
     final variants = VoiceVariants();
-    for (final voice in NavigationVoice.values.skip(1)) {
+    for (final voice in NavigationVoice.values) {
       for (final event in NavigationVoice.events.keys) {
         String? previous;
         for (var i = 0; i < 20; i++) {
@@ -193,9 +200,8 @@ void main() {
   test('every installed voice has a complete offline pack', () {
     final files = Directory('assets/voice/ru').listSync().whereType<File>();
     final names = files.map((file) => file.path.replaceAll('\\', '/')).toSet();
-    final voices = NavigationVoice.available(names);
     final expected = {
-      for (final voice in {...voices, NavigationVoice.dmitry})
+      for (final voice in NavigationVoice.values)
         for (final clip in voice.recordings) 'assets/voice/ru/$clip.mp3',
     };
     expect(names, expected);
@@ -222,8 +228,14 @@ void main() {
     expect(storage.enabled, isTrue);
     await tester.tap(find.text('Голос'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Прослушать пример'), findsWidgets);
-    await tester.tap(find.byType(ListTile).hitTestable().last);
+    expect(find.byTooltip('Прослушать пример'), findsNWidgets(3));
+    for (final label in ['Денис', 'Марк', 'Максим']) {
+      expect(find.text(label), findsWidgets);
+    }
+    await tester.tap(find.text('Максим'));
+    await tester.pumpAndSettle();
+    expect(storage.savedVoice, 'maxim');
+    expect(find.text('Максим'), findsOneWidget);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Голосовые подсказки'));
     await tester.pumpAndSettle();

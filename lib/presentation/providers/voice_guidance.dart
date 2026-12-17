@@ -79,7 +79,6 @@ class VoiceGuidance {
   VoiceEvents _events = VoiceEvents();
 
   void alternatives(NavigationData nav, {required bool faster}) {
-    if (selected != NavigationVoice.dispatch) return;
     final now = DateTime.now();
     final cue = _events.alternatives(nav, now, faster: faster);
     if (cue != null) {
@@ -93,11 +92,9 @@ class VoiceGuidance {
   int _revision = 0;
 
   final variants = VoiceVariants();
-  NavigationVoice selected = NavigationVoice.dmitry;
+  NavigationVoice selected = NavigationVoice.denis;
 
-  void preview(NavigationVoice voice) => _play(
-    voice.clip(voice == NavigationVoice.dmitry ? 'right_200' : 'start', 0),
-  );
+  void preview(NavigationVoice voice) => _play(voice.clip('right_300', 0));
 
   void update(
     NavigationData? nav, {
@@ -109,7 +106,7 @@ class VoiceGuidance {
       _events = VoiceEvents();
       final end = arrived
           ? 'arrived'
-          : stopped && selected == NavigationVoice.dispatch
+          : stopped
           ? 'stopped'
           : null;
       _play(end == null ? null : variants.next(selected, end));
@@ -118,9 +115,7 @@ class VoiceGuidance {
     final wasPaused = _cues.paused;
     final now = DateTime.now();
     final command = _cues.update(nav);
-    final cue = selected == NavigationVoice.dispatch
-        ? _events.update(nav, now, zones, maneuver: command)
-        : command;
+    final cue = _events.update(nav, now, zones, maneuver: command);
     if (cue != null) {
       _events.mark(now);
       _play(variants.next(selected, cue));

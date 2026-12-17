@@ -8,8 +8,9 @@ import '../../core/utils/nav_math.dart';
 import 'settings_provider.dart';
 
 enum NavigationVoice {
-  dmitry('Дмитрий', 'Dmitry'),
-  dispatch('Станислав', 'Stanislav');
+  denis('Денис', 'Denis'),
+  mark('Марк', 'Mark'),
+  maxim('Максим', 'Maxim');
 
   const NavigationVoice(this.ru, this.en);
   final String ru;
@@ -36,17 +37,12 @@ enum NavigationVoice {
   };
 
   String clip(String cue, int variant) {
-    if (this == dmitry) return cue;
     return '${name}_$cue${events.containsKey(cue) ? '_$variant' : ''}';
   }
 
   Iterable<String> get recordings sync* {
     for (final event in events.keys) {
-      if (this == dmitry &&
-          !const {'start', 'changed', 'arrived'}.contains(event)) {
-        continue;
-      }
-      for (var i = 0; i < (this == dmitry ? 1 : events[event]!); i++) {
+      for (var i = 0; i < events[event]!; i++) {
         yield clip(event, i);
       }
     }
@@ -57,18 +53,6 @@ enum NavigationVoice {
       }
     }
   }
-
-  static List<NavigationVoice> available(Set<String> assets) {
-    final complete = values
-        .skip(1)
-        .where(
-          (voice) => voice.recordings.every(
-            (clip) => assets.contains('assets/voice/ru/$clip.mp3'),
-          ),
-        )
-        .toList();
-    return complete.isEmpty ? const [dmitry] : complete;
-  }
 }
 
 class VoiceVariants {
@@ -78,7 +62,7 @@ class VoiceVariants {
   String next(NavigationVoice voice, String cue) {
     if (!NavigationVoice.events.containsKey(cue)) return voice.clip(cue, 0);
     final count = NavigationVoice.events[cue]!;
-    if (count == 1 || voice == NavigationVoice.dmitry) {
+    if (count == 1) {
       return voice.clip(cue, 0);
     }
     final key = (voice, cue);
@@ -96,18 +80,16 @@ typedef VoiceMenu = ({List<NavigationVoice> choices, NavigationVoice selected});
 class VoiceSelection extends StateNotifier<VoiceMenu> {
   VoiceSelection(this.storage)
     : super(const (
-        choices: [NavigationVoice.dmitry],
-        selected: NavigationVoice.dmitry,
+        choices: NavigationVoice.values,
+        selected: NavigationVoice.denis,
       )) {
     _load();
   }
   final SettingsStorage storage;
+  bool _selectionMade = false;
   Future<void> _write = Future.value();
 
   Future<void> _load() async {
-    final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
-    final choices = NavigationVoice.available(manifest.listAssets().toSet());
-    if (!mounted || choices.first == NavigationVoice.dmitry) return;
     String? saved;
     try {
       saved = await storage.getVoiceName();
@@ -116,7 +98,8 @@ class VoiceSelection extends StateNotifier<VoiceMenu> {
     } on MissingPluginException {
       // Storage is unavailable in some test hosts.
     }
-    if (!mounted) return;
+    if (!mounted || _selectionMade) return;
+    final choices = state.choices;
     state = (
       choices: choices,
       selected: choices.firstWhere(
@@ -127,9 +110,7 @@ class VoiceSelection extends StateNotifier<VoiceMenu> {
   }
 
   Future<void> select(NavigationVoice voice) {
-    if (!state.choices.contains(voice) || voice == state.selected) {
-      return Future.value();
-    }
+    _selectionMade = true;
     state = (choices: state.choices, selected: voice);
     final save = _write.then((_) => storage.saveVoiceName(voice.name));
     _write = save.catchError((Object _) {});
