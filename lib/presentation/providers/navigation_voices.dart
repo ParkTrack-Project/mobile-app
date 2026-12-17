@@ -9,7 +9,7 @@ import 'settings_provider.dart';
 
 enum NavigationVoice {
   dmitry('Дмитрий', 'Dmitry'),
-  dispatch('Диспетчер', 'Dispatch');
+  dispatch('Станислав', 'Stanislav');
 
   const NavigationVoice(this.ru, this.en);
   final String ru;
