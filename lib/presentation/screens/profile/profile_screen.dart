@@ -10,6 +10,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../providers/app_version_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../providers/voice_guidance.dart';
+import '../../providers/navigation_voices.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/utils/map_traffic_support.dart';
 import 'navigation_diagnostics_screen.dart';
@@ -458,6 +460,8 @@ class NavigationSettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
     final s = ref.watch(l10nProvider);
+    final voices = ref.watch(voiceSelectionProvider);
+    final russian = identical(s, AppStrings.ru);
     return PointerInterceptor(
       intercepting: kIsWeb,
       child: Scaffold(
@@ -465,6 +469,63 @@ class NavigationSettingsPage extends ConsumerWidget {
         body: ListView(
           padding: const EdgeInsets.symmetric(vertical: 16),
           children: [
+            SwitchListTile(
+              secondary: const Icon(Icons.record_voice_over_outlined),
+              title: Text(s.voiceGuidance),
+              value: settings.voiceGuidance,
+              onChanged: ref.read(settingsProvider.notifier).setVoiceGuidance,
+            ),
+            if (settings.voiceGuidance)
+              ListTile(
+                leading: const Icon(Icons.graphic_eq),
+                title: Text(s.navigationVoice),
+                subtitle: Text(voices.selected.label(russian)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showModalBottomSheet<void>(
+                  context: context,
+                  showDragHandle: true,
+                  useSafeArea: true,
+                  builder: (context) => PointerInterceptor(
+                    intercepting: kIsWeb,
+                    child: SafeArea(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: [
+                          ListTile(
+                            title: Text(
+                              s.navigationVoice,
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                          ),
+                          for (final voice in voices.choices)
+                            ListTile(
+                              selected: voice == voices.selected,
+                              leading: Icon(
+                                voice == voices.selected
+                                    ? Icons.check_circle
+                                    : Icons.circle_outlined,
+                              ),
+                              title: Text(voice.label(russian)),
+                              onTap: () {
+                                ref
+                                    .read(voiceSelectionProvider.notifier)
+                                    .select(voice);
+                                Navigator.pop(context);
+                              },
+                              trailing: IconButton(
+                                icon: const Icon(Icons.play_circle_outline),
+                                tooltip: s.previewVoice,
+                                onPressed: () => ref
+                                    .read(voiceGuidanceProvider)
+                                    .preview(voice),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             SwitchListTile(
               secondary: const Icon(Icons.traffic_outlined),
               title: Text(s.trafficOnMap),

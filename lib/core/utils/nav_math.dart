@@ -25,6 +25,7 @@ enum TurnDirection {
 class NavTurn {
   final TurnDirection direction;
   final double distanceMeters;
+  final int? pointIndex;
   final bool uTurnRight;
   final String? streetName;
   final ManeuverArrow? Function(double zoom)? _arrowAtZoom;
@@ -32,6 +33,7 @@ class NavTurn {
   const NavTurn(
     this.direction,
     this.distanceMeters, {
+    this.pointIndex,
     this.uTurnRight = false,
     this.streetName,
   }) : _arrowAtZoom = null;
@@ -39,6 +41,7 @@ class NavTurn {
   NavTurn._(
     this.direction,
     this.distanceMeters,
+    this.pointIndex,
     this._arrowAtZoom,
     this.uTurnRight, {
     this.streetName,
@@ -503,6 +506,7 @@ class PreparedRoute {
     return NavTurn._(
       turn.direction,
       max(0, distance),
+      turn.pointIndex,
       (zoom) => _maneuverArrow(
         position: turn.pointIndex.toDouble(),
         previous: turnIndex == 0
