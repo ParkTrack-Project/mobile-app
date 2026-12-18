@@ -25,7 +25,17 @@ function bridgeWithClock() {
     globalThis.exported = { animateNavigationMarker, entries };
     window.parkTrackYandexMaps = {`), context);
   const entry = {
-    map: { update: (command) => { entry.camera = command; } },
+    map: {
+      center: [30, 60], zoom: 10, azimuth: 0, tilt: 0,
+      update(command) {
+        if (!command.location) return;
+        entry.camera = command;
+        this.center = command.location.center;
+        this.zoom = command.location.zoom;
+        this.azimuth = command.camera.azimuth;
+        this.tilt = command.camera.tilt;
+      },
+    },
     navigationCoordinates: [30, 60],
     navigationMarkerObject: { setPosition() {} },
   };
@@ -33,7 +43,8 @@ function bridgeWithClock() {
   return {
     entry,
     motion: (target, state) => context.exported.animateNavigationMarker(entry, target, state),
-    follow: () => context.window.parkTrackYandexMaps.follow('map', 60, 30, 17, 0, 0, 0, 0, 0, 120),
+    follow: (zoom = 17, bearing = 0, duration = 120) =>
+      context.window.parkTrackYandexMaps.follow('map', 60, 30, zoom, bearing, 0, 0, 0, 0, duration),
     frame: (milliseconds) => {
       time = milliseconds;
       const pending = [...callbacks.values()];
@@ -68,4 +79,39 @@ test('reroute cancels the forecast and a stationary fix holds its display positi
   });
   assert.equal(pending(), 0);
   assert.deepEqual(entry.navigationCoordinates, [30.002, 60]);
+});
+
+test('navigation entry reaches the latest zoom within its original duration', () => {
+  const { entry, follow, frame } = bridgeWithClock();
+  entry.latestState = { navigationFollowing: true, navigation: [60, 30, 90, true] };
+  entry.navigationTarget = [30, 60];
+  entry.navigationMarkerObject.headingAt = () => 90;
+  follow(17, 90, 800);
+  frame(400);
+  assert.ok(entry.map.zoom > 10 && entry.map.zoom < 17);
+  follow(18, 90, 800);
+  frame(800);
+  assert.equal(entry.map.zoom, 18);
+});
+
+test('heading-up follows the displayed marker heading from the first frame and through turns', () => {
+  const { entry, follow, frame } = bridgeWithClock();
+  entry.latestState = { navigationFollowing: true, navigation: [60, 30, 90, true] };
+  entry.navigationTarget = [30, 60];
+  entry.navigationMarkerObject.headingAt = (now) => now < 900 ? 90 : now < 1050 ? 135 : 180;
+  follow(17, 90, 800);
+  frame(16);
+  assert.equal(entry.map.azimuth, -Math.PI / 2);
+  frame(800);
+  frame(816);
+  entry.latestState.navigation[2] = 180;
+  follow(17, 180);
+  frame(900);
+  assert.equal(entry.map.azimuth, -3 * Math.PI / 4);
+  frame(1050);
+  assert.equal(entry.map.azimuth, -Math.PI);
+  entry.latestState.navigation[3] = false;
+  follow();
+  frame(1066);
+  assert.equal(entry.map.azimuth, 0);
 });

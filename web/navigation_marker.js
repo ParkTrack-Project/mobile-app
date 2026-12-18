@@ -868,6 +868,7 @@
     return {
       startup,
       requestRender,
+      headingAt: displayedHeading,
       setPosition(coordinates) {
         point = projection.toWorldCoordinates(coordinates);
         requestRender();
