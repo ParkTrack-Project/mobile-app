@@ -18,7 +18,7 @@ enum NavigationVoice {
   String label(bool russian) => russian ? ru : '$en (Russian)';
 
   static const events = {
-    'start': 3,
+    'start': 2,
     'rerouting': 3,
     'changed': 1,
     'arrived': 5,
@@ -31,8 +31,6 @@ enum NavigationVoice {
     'traffic': 1,
     'trafficAlternative': 1,
     'faster': 1,
-    'lost': 1,
-    'recovered': 1,
     'stopped': 1,
   };
 

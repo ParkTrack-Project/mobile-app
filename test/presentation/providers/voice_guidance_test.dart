@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:mobile/core/storage/settings_storage.dart';
 import 'package:mobile/core/utils/nav_math.dart';
 import 'package:mobile/domain/models/zone.dart';
@@ -15,7 +16,7 @@ import 'package:mobile/presentation/screens/profile/profile_screen.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart';
 
 class _Storage extends SettingsStorage {
-  bool enabled = false;
+  bool enabled = true;
   String? savedVoice;
   @override
   Future<String?> getVoiceName() async => savedVoice;
@@ -86,7 +87,7 @@ void main() {
     final sheet = File(
       'distribution/releases/2.1.0/cues.tsv',
     ).readAsLinesSync();
-    expect(sheet, hasLength(61));
+    expect(sheet, hasLength(58));
     for (final voice in NavigationVoice.values) {
       expect(
         sheet.map((line) => '${voice.name}_${line.split('\t').first}'),
@@ -145,26 +146,28 @@ void main() {
       'parking',
     );
   });
-  test(
-    'reliability transitions are announced once, maneuvers take priority',
-    () {
-      final events = VoiceEvents();
-      expect(events.update(fix(200, uncertain: true), time, () => []), 'lost');
-      expect(events.update(fix(200, uncertain: true), time, () => []), isNull);
-      expect(events.update(fix(200), time, () => []), 'recovered');
+  test('GPS transitions are silent, maneuvers take priority', () {
+    final events = VoiceEvents();
+    for (var i = 0; i < 5; i++) {
+      final at = time.add(Duration(seconds: 20 * i));
       expect(
-        events.update(fix(200, rerouting: true), time, () => []),
-        'rerouting',
+        events.update(fix(200, uncertain: true), at, () => [zone()]),
+        isNull,
       );
-      expect(events.update(fix(200, rerouting: true), time, () => []), isNull);
-      expect(
-        events.update(fix(200), time, () => [zone()], maneuver: 'right_200'),
-        'right_200',
-      );
-      expect(events.alternatives(fix(20), time, faster: true), isNull);
-      expect(events.alternatives(fix(200), time, faster: true), 'faster');
-    },
-  );
+      expect(events.update(fix(200), at, () => []), isNull);
+    }
+    expect(
+      events.update(fix(200, rerouting: true), time, () => []),
+      'rerouting',
+    );
+    expect(events.update(fix(200, rerouting: true), time, () => []), isNull);
+    expect(
+      events.update(fix(200), time, () => [zone()], maneuver: 'right_200'),
+      'right_200',
+    );
+    expect(events.alternatives(fix(20), time, faster: true), isNull);
+    expect(events.alternatives(fix(200), time, faster: true), 'faster');
+  });
   test(
     'restores the selected voice and migrates obsolete names to Denis',
     () async {
@@ -209,7 +212,16 @@ void main() {
       expect(file.lengthSync(), greaterThan(1000));
     }
   });
-  testWidgets('voice is opt-in, persisted and selectable on a narrow screen', (
+  test('guidance defaults on and preserves explicit opt-out', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    expect(SettingsState(themeMode: ThemeMode.system).voiceGuidance, isTrue);
+    expect(await SettingsStorage().getVoiceGuidance(), isTrue);
+    await SettingsStorage().saveVoiceGuidance(false);
+    expect(await SettingsStorage().getVoiceGuidance(), isFalse);
+    await SettingsStorage().saveVoiceGuidance(true);
+    expect(await SettingsStorage().getVoiceGuidance(), isTrue);
+  });
+  testWidgets('voice is on by default and selectable on a narrow screen', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(320, 700));
@@ -221,6 +233,9 @@ void main() {
         child: const MaterialApp(home: NavigationSettingsPage()),
       ),
     );
+    await tester.pumpAndSettle();
+    expect(find.text('Голос'), findsOneWidget);
+    await tester.tap(find.text('Голосовые подсказки'));
     await tester.pumpAndSettle();
     expect(find.text('Голос'), findsNothing);
     await tester.tap(find.text('Голосовые подсказки'));

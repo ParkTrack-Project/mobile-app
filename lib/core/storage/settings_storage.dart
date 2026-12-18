@@ -41,7 +41,7 @@ class SettingsStorage {
       _storage.write(key: 'navigation_voice', value: name);
 
   Future<bool> getVoiceGuidance() async =>
-      await _storage.read(key: 'voice_guidance') == 'true';
+      await _storage.read(key: 'voice_guidance') != 'false';
 
   Future<void> saveVoiceGuidance(bool enabled) =>
       _storage.write(key: 'voice_guidance', value: enabled.toString());

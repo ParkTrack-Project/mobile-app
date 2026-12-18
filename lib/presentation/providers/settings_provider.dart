@@ -16,7 +16,7 @@ class SettingsState {
     required this.themeMode,
     this.locale,
     this.trafficLayerVisible = false,
-    this.voiceGuidance = false,
+    this.voiceGuidance = true,
     this.navigationMarkerLights = true,
   });
 
@@ -65,7 +65,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
         state = state.copyWith(voiceGuidance: enabled);
       }
     } on PlatformException {
-      // Keep guidance off if storage is unavailable.
+      // Keep the default if storage is unavailable.
     } on MissingPluginException {
       // No platform storage.
     }

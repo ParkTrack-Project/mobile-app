@@ -42,7 +42,7 @@ def main():
             dest = args.output / f'{voice}_{filename}'
             take = takes.get(dest.name, {})
             np.random.seed(take.get('seed', 421 + 10*(x-1) + y-1))
-            text = take.get('text', text.replace('GPS', 'джи пи эс'))
+            text = take.get('text', text)
             audio, duration = tts(text, 'ru', style, 10, 1.0)
             samples = audio.flatten()[:int(duration[0]*tts.sample_rate)]
             samples = samples / max(.001, np.abs(samples).max()) * .9

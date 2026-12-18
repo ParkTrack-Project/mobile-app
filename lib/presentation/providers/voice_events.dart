@@ -7,7 +7,6 @@ import 'routing_provider.dart';
 
 /// Optional status messages never take priority over driving directions.
 class VoiceEvents {
-  bool _lost = false;
   bool _rerouting = false;
   bool _traffic = false;
   bool _parking = false;
@@ -74,25 +73,14 @@ class VoiceEvents {
       _route = nav.route;
       _traffic = false;
     }
-    final recovered = _lost && !nav.locationUncertain;
-    final lost = !_lost && nav.locationUncertain;
-    _lost = nav.locationUncertain;
     final reroute = !_rerouting && nav.isRecalculating;
     if (nav.isRecalculating) _rerouting = true;
     if (nav.isSnapped && !nav.isOffRoute && !nav.isRecalculating) {
       _rerouting = false;
     }
+    if (nav.locationUncertain) return null;
     if (maneuver != null) return maneuver;
-    if (lost) return 'lost';
-    if (_lost) return null;
     if (reroute) return 'rerouting';
-    if (recovered &&
-        nav.isSnapped &&
-        !nav.isRecalculating &&
-        !nav.isOffRoute &&
-        !nav.hasArrived) {
-      return 'recovered';
-    }
     if (!_safe(nav, now)) return null;
     if (nav.zoneId != destinationRouteZoneId && nav.remainingMeters <= 400) {
       final current = zones();
