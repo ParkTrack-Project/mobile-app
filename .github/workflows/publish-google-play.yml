@@ -7,9 +7,19 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing GitHub release tag to update from the selected branch or tag
+        description: Existing GitHub release tag to build and publish (for example, v2.1.1)
         required: true
         type: string
+      track:
+        description: Google Play track
+        required: true
+        type: choice
+        default: beta
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
 
 permissions:
   contents: write
@@ -24,15 +34,17 @@ env:
 
 jobs:
   publish:
-    name: Build and publish AAB to Beta
+    name: Build and publish AAB to ${{ inputs.track || 'beta' }}
     runs-on: ubuntu-latest
 
     environment:
       name: google-play-release
 
     steps:
-      - name: Checkout repository
+      - name: Checkout release tag
         uses: actions/checkout@v7.0.0
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       - name: Validate release metadata and stage Google Play notes
         run: |
@@ -127,7 +139,7 @@ jobs:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: ${{ env.PACKAGE_NAME }}
           releaseFiles: build/app/outputs/bundle/release/app-release.aab
-          tracks: beta
+          tracks: ${{ inputs.track || 'beta' }}
           status: completed
           releaseName: ${{ env.RELEASE_TAG }}
           whatsNewDirectory: ${{ runner.temp }}/google-play/whatsnew
