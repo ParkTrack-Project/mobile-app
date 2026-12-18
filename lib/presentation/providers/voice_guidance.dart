@@ -92,7 +92,7 @@ class VoiceGuidance {
   int _revision = 0;
 
   final variants = VoiceVariants();
-  NavigationVoice selected = NavigationVoice.denis;
+  NavigationVoice selected = NavigationVoice.defaultVoice;
 
   void preview(NavigationVoice voice) => _play(voice.clip('right_300', 0));
 

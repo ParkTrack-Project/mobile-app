@@ -169,12 +169,14 @@ void main() {
     expect(events.alternatives(fix(200), time, faster: true), 'faster');
   });
   test(
-    'restores the selected voice and migrates obsolete names to Denis',
+    'restores the selected voice and falls back to Oleg for obsolete names',
     () async {
       final storage = _Storage()..savedVoice = 'dmitry';
       final menu = VoiceSelection(storage);
+      expect(menu.state.selected, NavigationVoice.oleg);
+      expect(menu.state.choices.first, NavigationVoice.oleg);
       await Future<void>.delayed(Duration.zero);
-      expect(menu.state.selected, NavigationVoice.denis);
+      expect(menu.state.selected, NavigationVoice.oleg);
       await menu.select(NavigationVoice.mark);
       menu.dispose();
       final restored = VoiceSelection(storage);
@@ -243,8 +245,8 @@ void main() {
     expect(storage.enabled, isTrue);
     await tester.tap(find.text('Голос'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Прослушать пример'), findsNWidgets(3));
-    for (final label in ['Денис', 'Марк', 'Максим']) {
+    expect(find.byTooltip('Прослушать пример'), findsNWidgets(4));
+    for (final label in ['Олег', 'Денис', 'Марк', 'Максим']) {
       expect(find.text(label), findsWidgets);
     }
     await tester.tap(find.text('Максим'));

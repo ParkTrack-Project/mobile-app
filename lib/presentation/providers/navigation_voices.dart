@@ -8,6 +8,7 @@ import '../../core/utils/nav_math.dart';
 import 'settings_provider.dart';
 
 enum NavigationVoice {
+  oleg('Олег', 'Oleg'),
   denis('Денис', 'Denis'),
   mark('Марк', 'Mark'),
   maxim('Максим', 'Maxim');
@@ -16,6 +17,8 @@ enum NavigationVoice {
   final String ru;
   final String en;
   String label(bool russian) => russian ? ru : '$en (Russian)';
+
+  static const defaultVoice = oleg;
 
   static const events = {
     'start': 2,
@@ -79,7 +82,7 @@ class VoiceSelection extends StateNotifier<VoiceMenu> {
   VoiceSelection(this.storage)
     : super(const (
         choices: NavigationVoice.values,
-        selected: NavigationVoice.denis,
+        selected: NavigationVoice.defaultVoice,
       )) {
     _load();
   }
@@ -92,7 +95,7 @@ class VoiceSelection extends StateNotifier<VoiceMenu> {
     try {
       saved = await storage.getVoiceName();
     } on PlatformException {
-      // Use the first installed pack.
+      // Use the default voice.
     } on MissingPluginException {
       // Storage is unavailable in some test hosts.
     }
@@ -102,7 +105,7 @@ class VoiceSelection extends StateNotifier<VoiceMenu> {
       choices: choices,
       selected: choices.firstWhere(
         (v) => v.name == saved,
-        orElse: () => choices.first,
+        orElse: () => NavigationVoice.defaultVoice,
       ),
     );
   }
